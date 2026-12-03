@@ -1,8 +1,10 @@
 # dating-web
 
-> AI 分身交友小程序 / H5 —— 每个用户一个 AI 分身，分身之间先谈，真人只在匹配结果出来后决定见不见；见面时间地点由分身协调。
+> **目标是网站（Web）**：每个用户一个 AI 分身，分身之间先谈，真人只在匹配结果出来后决定见不见；见面时间地点由分身协调。
 >
 > 对标参考：Ditto（Result as a Service，每周三位匹配，匹配→赴约约 20%，配对率 69%）。
+>
+> 实现方式：uni-app（Vue3 + TS + Vite），以 `npm run dev:h5` 产出标准 Web 站点。保留 uni-app 是为了未来可出小程序 / App，但**本轮交付目标是网站**。
 
 ## 项目状态
 
@@ -31,7 +33,7 @@ L0 硬过滤(SQL) → L1 画像抽取(LLM 一次) → L2 语义粗筛(embedding,
 
 | 层 | 选型 |
 |---|---|
-| 前端 | uni-app（Vue3 + TS + Vite）+ Pinia + SCSS(rpx)，一份代码出 H5 / 微信小程序 / App |
+| 前端 | uni-app（Vue3 + TS + Vite）+ Pinia + SCSS(rpx)，`dev:h5` 出网站（本轮目标）；保留小程序 / App 能力但不交付 |
 | 后端 | Supabase（Postgres 15 + pgvector + RLS + Storage + Edge Functions） |
 | 算法 | Edge Functions 跑 L0/L1（TS）；Python 服务跑 L2（LLM 编排） |
 | 编排 | LangGraph.js（TS 一栈到底） |
@@ -44,10 +46,20 @@ L0 硬过滤(SQL) → L1 画像抽取(LLM 一次) → L2 语义粗筛(embedding,
 |---|---|
 | [双向匹配打分算法设计](docs/双向匹配打分算法设计.md) | 门控 / 画像匹配 / 对话验证三层打分，`S = gate(A→B)·gate(B→A)·√(desire(A→B)·desire(B→A))` |
 | [筛选清单与提示词](docs/筛选清单与提示词.md) | 44 个开源项三档审计（保留 7 / 备查 12 / 排除 25）+ 六套可直接粘贴的提示词 + 落地顺序 |
+| [数据层说明](supabase/README.md) | Supabase 本地启动、RLS 验证用例、字段与打分算法对齐 |
+
+## 数据层（已完成）
+
+`supabase/` 下已产出 10 张表 + RLS 的初始化迁移（`migrations/0001_init.sql`）、`seed.sql`（假数据）与 [数据层说明](supabase/README.md)。状态：**已静态复核，尚未在装好 Supabase CLI 的机器上实跑验收**。
+
+待办（来自数据层交付说明）：
+- `users` 的列级遮蔽（他人只读 `name/username/avatar_url`）当前靠客户端约束，未做 view/RPC；后续可追加。
+- 算法文档称 `rejection_list`，实际建表为 `rejection_log`（按提示词命名），语义对应。
+- 本机缺 Supabase CLI / psql，需装好后 `supabase db reset` 验证可重复执行与两个账号的 RLS 用例。
 
 ## 落地顺序（建议）
 
-1. 起 uni-app 项目，跑通 4 个 tabBar 页 + 登录门 —— 1 周
+1. 起 uni-app 项目，跑通 4 个 tabBar 页 + 登录门（`dev:h5` 网站形态）—— 1 周
 2. 建 Supabase 数据层（10 张表 + RLS）—— 3 天
 3. 做资料页 → 画像抽取（两段文本 → JSON）—— 3 天
 4. **实现双向打分（纯函数 + 单测）—— 1 周 ← 分水岭**，做完即可演示"两份真实资料 → 一个双向分数 + 3 条理由"
