@@ -1,0 +1,53 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+out/
+.unpackage/
+.un-mod/
+
+# uni-app / HBuilderX
+unpackage/
+.hbuilderx/
+
+# Env & local config
+.env
+.env.local
+.env.*.local
+*.local
+
+# Supabase / secrets
+.supabase/
+supabase/.branches/
+supabase/.temp/
+*.pem
+*.key
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+.obsidian/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Python (L2 service)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Test coverage
+coverage/
+.coverage
+htmlcov/
