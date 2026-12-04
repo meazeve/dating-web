@@ -157,18 +157,17 @@ function renderAuth(initialStatus) {
   function authNotice() {
     if (!KB.configured) {
       showNotice('warn', '登录服务未配置，暂时无法登录。可以先浏览演示页面。', demoButton);
-      console.warn('[auth] Supabase 未配置（config.local.js 或 ?supabase=）');
+      console.warn('[auth] Supabase 未配置');
       return;
     }
     const state = KB.sdkState ? KB.sdkState() : 'unknown';
     if (state === 'failed') {
       showNotice('warn', '登录服务加载失败，登录暂时不可用。可重试，或先浏览演示页面。', retryButton + demoButton);
       console.warn('[auth] Supabase SDK 加载失败');
-    } else if (state === 'loading' || state === 'idle') {
-      showNotice('info', '正在加载登录服务…', '');
+      return;
     }
-    /* ready / unknown：不显示横幅，让用户直接登录；调试信息仅走 console */
-    else { console.info('[auth] Supabase SDK ready'); }
+    /* loading / idle / ready / unknown：前台不显示任何横幅，只有失败才提示
+       SDK 加载中时按钮会短暂 disabled（submit.disabled=true），用户自己能感知到 loading */
   }
   function selectMode(next) {
     mode = next;
