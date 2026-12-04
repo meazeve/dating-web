@@ -463,6 +463,23 @@ function mountDemo() {
 
 /* ---------- 导航与渲染 ---------- */
 
+/* 游客态路由守卫：底部 4 个 tab + login + policy 允许游客直接访问，
+   其余（匹配/约会流程/我的子页/通知/安全中心/反馈/资料编辑等）一律弹登录。 */
+const GUEST_ALLOWED = new Set([
+  'home', 'dates', 'dates-done', 'dates-cancelled', 'dates-empty',
+  'records', 'records-empty',
+  'me',
+  'login', 'policy'
+]);
+function checkGuestRoute(screenId) {
+  const KB = window.KB;
+  if (!KB || !KB.guestMode) return true;         // 已登录或 demo 模式，放行
+  if (GUEST_ALLOWED.has(screenId)) return true;  // 白名单页面，放行
+  toast('请先登录');
+  renderAuth();
+  return false;
+}
+
 /* 真正接了后端的页面：登录、我的资料、编辑资料、注册引导、规则与隐私。
  * 其余页面都是设计稿复刻的演示界面（写死的样例人物/对话/约会），
  * 打开时会在标题栏挂「演示数据」角标，避免被误当成真实功能。
@@ -486,6 +503,7 @@ function mountScreen(id) {
 }
 function openScreen(id, push = true) {
   if (!findScreen(id)) return;
+  if (!checkGuestRoute(id)) return;
   window.ScreenRuntime?.leave?.(id);
   if (push && state.active !== id) state.history.push(state.active);
   if (id === 'feedback-no') window.PREVIEW_FEEDBACK_MET = false;
@@ -521,8 +539,18 @@ document.addEventListener('click', e => {
     return;
   }
   const go = e.target.closest('[data-go]');
-  if (go) { e.preventDefault(); openScreen(go.dataset.go); return; }
-  if (e.target.closest('[data-back]')) { openScreen(state.history.pop() || 'home', false); return; }
+  if (go) {
+    e.preventDefault();
+    if (!checkGuestRoute(go.dataset.go)) return;
+    openScreen(go.dataset.go);
+    return;
+  }
+  if (e.target.closest('[data-back]')) {
+    const target = state.history[state.history.length - 1] || 'home';
+    if (!checkGuestRoute(target)) { state.history = state.history.filter(x => x !== target); return; }
+    openScreen(state.history.pop() || 'home', false);
+    return;
+  }
   if (e.target.closest('[data-login]')) {
     if (document.querySelector('.consent input')?.checked) openScreen('gender');
     else toast('请先同意用户协议和隐私政策');
