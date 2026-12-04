@@ -1,0 +1,132 @@
+/* 后台样式：桌面端表格布局，刻意不复用前台的"手机壳"样式，也不引入任何外部字体或 CDN。 */
+
+:root {
+  --bg: #10141b;
+  --panel: #182029;
+  --panel-2: #1f2a36;
+  --line: #2c3a49;
+  --text: #dbe5ef;
+  --muted: #8ea0b4;
+  --accent: #4f9cf9;
+  --danger: #f0685f;
+  --ok: #4cc38a;
+  --warn: #e3b341;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+a { color: var(--accent); }
+
+header.topbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+header.topbar h1 { font-size: 16px; margin: 0; font-weight: 600; }
+header.topbar .spacer { flex: 1; }
+header.topbar .who { color: var(--muted); font-size: 12px; }
+
+main { padding: 20px; max-width: 1280px; margin: 0 auto; }
+
+nav.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 18px; }
+
+nav.tabs button {
+  background: var(--panel);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 14px;
+  cursor: pointer;
+  font: inherit;
+}
+
+nav.tabs button.active { color: var(--text); border-color: var(--accent); }
+
+section.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 16px;
+  margin-bottom: 18px;
+}
+
+section.panel h2 { margin: 0 0 12px; font-size: 15px; }
+section.panel p.hint { color: var(--muted); margin: 0 0 12px; font-size: 12px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; white-space: nowrap; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+tbody tr:hover { background: var(--panel-2); }
+
+.kv { display: grid; grid-template-columns: 180px 1fr; gap: 6px 14px; font-size: 13px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; word-break: break-all; }
+
+form.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+
+input, select, textarea {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+  font: inherit;
+  min-width: 180px;
+}
+
+textarea { min-height: 70px; min-width: 320px; }
+
+button {
+  background: var(--accent);
+  color: #08111c;
+  border: 0;
+  border-radius: 4px;
+  padding: 7px 14px;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+
+button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); font-weight: 400; }
+button.danger { background: var(--danger); color: #1b0806; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+
+.notice { padding: 8px 12px; border-radius: 4px; font-size: 13px; margin-bottom: 12px; }
+.notice.info { background: #172433; border: 1px solid #24405c; color: #a9c7e8; }
+.notice.warn { background: #2b2413; border: 1px solid #5b4a1d; color: var(--warn); }
+.notice.err { background: #2b1615; border: 1px solid #5d2a27; color: var(--danger); }
+.notice.ok { background: #142a22; border: 1px solid #245a44; color: var(--ok); }
+.notice:empty { display: none; }
+
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); }
+.badge.new { color: var(--warn); border-color: #5b4a1d; }
+.badge.in_progress { color: var(--accent); border-color: #24405c; }
+.badge.resolved { color: var(--ok); border-color: #245a44; }
+.badge.closed { color: var(--muted); }
+
+.login-wrap { max-width: 360px; margin: 80px auto; }
+.login-wrap form { display: flex; flex-direction: column; gap: 12px; }
+.login-wrap input { min-width: 0; width: 100%; }
+
+.empty { color: var(--muted); padding: 12px 0; }
+code { background: var(--panel-2); padding: 1px 5px; border-radius: 3px; font-size: 12px; }
+
+/* 间距工具类。CSP 是 style-src 'self'，内联 style 属性会被浏览器丢弃，
+ * 所以间距一律走 class，不写 style="..."。 */
+.mt-12 { margin-top: 12px; }
+.mt-14 { margin-top: 14px; }
+.mt-16 { margin-top: 16px; }
+.hint { color: var(--muted); font-size: 12px; }

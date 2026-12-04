@@ -1,0 +1,542 @@
+'use strict';
+
+/**
+ * 纯环境变量读取 + 校验。不做任何网络调用，不读文件，方便单测注入 env。
+ *
+ * 设计约束：
+ *  - 密钥只从 env 读，缺失就抛错，绝不给默认值（与 backend/matching/supabase.cjs 一致）
+ *  - base url 必须是 HTTPS，或 loopback 上的 HTTP（本地推理服务）
+ *  - LLM_BUDGET_CNY 默认空 = 不封顶；设了值才启用熔断。但「不封顶」不等于「不记账」，
+ *    记账由 usage.cjs 无条件执行。
+ *  - **路由是 per-purpose 的 `{ provider, model }`**：chat 用途可以走 DeepSeek，
+ *    embedding 同时走智谱。混合 provider 是必然需求（DeepSeek / 本地模型都可能没有
+ *    embedding 模型），不是可选优化。
+ */
+
+const {
+  MODELS,
+  KNOWN_PROVIDERS,
+  PURPOSES,
+  PURPOSE_KIND,
+  PRICE_NOTE,
+  routeEnvName,
+  isRegistered,
+  isDeprecated,
+  unknownModelHint,
+} = require('./models.cjs');
+
+const DEFAULT_ZHIPU_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4';
+const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
+const DEFAULT_TIMEOUT_MS = 8000; // 单次 HTTP 尝试超时
+const DEFAULT_TOTAL_TIMEOUT_MS = 8000; // 首次尝试 + 全部重试的总墙钟上限（项目文档：单轮 8s）
+const DEFAULT_MAX_RETRIES = 2;
+const MAX_ALLOWED_RETRIES = 5;
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+/**
+ * provider 定义。apiKeyRequired=false 的（local）允许空 key。
+ * 注意：deepseek / local 没有内置默认模型，必须显式配置。
+ * 默认路由留空是故意的 —— 切 provider 有成本后果，不该由一个默认值悄悄发生。
+ */
+const PROVIDERS = Object.freeze({
+  zhipu: Object.freeze({
+    baseUrlEnv: 'ZHIPU_BASE_URL',
+    apiKeyEnv: 'ZHIPU_API_KEY',
+    defaultBaseUrl: DEFAULT_ZHIPU_BASE_URL,
+    apiKeyRequired: true,
+    defaultRoutes: Object.freeze({
+      extract: 'glm-4-flash-250414',
+      // 分身对话是核心体验、也是演示重点，不为省钱降级（team-lead 2026-12-04 拍板）
+      dialogue: 'glm-4-air-250414',
+      reason_card: 'glm-4-air-250414',
+      embedding: 'embedding-3',
+    }),
+  }),
+  deepseek: Object.freeze({
+    baseUrlEnv: 'DEEPSEEK_BASE_URL',
+    apiKeyEnv: 'DEEPSEEK_API_KEY',
+    defaultBaseUrl: DEFAULT_DEEPSEEK_BASE_URL,
+    apiKeyRequired: true,
+    defaultRoutes: Object.freeze({}),
+  }),
+  local: Object.freeze({
+    baseUrlEnv: 'LOCAL_LLM_BASE_URL',
+    apiKeyEnv: 'LOCAL_LLM_API_KEY',
+    defaultBaseUrl: null,
+    apiKeyRequired: false,
+    defaultRoutes: Object.freeze({}),
+  }),
+});
+
+/** provider 自身的端点路径（OpenAI 兼容）。 */
+const ENDPOINTS = Object.freeze({
+  chat: 'chat/completions',
+  embedding: 'embeddings',
+});
+
+/**
+ * 运行时 override 允许的键。
+ * **故意不含** apiKey / baseUrl / budgetCny / timeoutMs / allowUnregisteredModels：
+ * 密钥、预算、安全开关只能来自部署环境，不能被后台写进数据库后生效。
+ */
+const ALLOWED_OVERRIDE_KEYS = Object.freeze(['provider', 'routes']);
+
+/** override.routes[purpose] 允许的键。 */
+const ALLOWED_ROUTE_KEYS = Object.freeze(['provider', 'model']);
+
+function fail(message) {
+  throw new Error(`[llm/config] ${message}`);
+}
+
+function readString(env, name) {
+  const raw = env[name];
+  if (raw === undefined || raw === null) return '';
+  return String(raw).trim();
+}
+
+function parseBoolean(raw, name) {
+  const value = readString({ [name]: raw }, name).toLowerCase();
+  if (value === '') return false;
+  if (['true', '1', 'yes', 'on'].includes(value)) return true;
+  if (['false', '0', 'no', 'off'].includes(value)) return false;
+  fail(`${name} must be a boolean (true/false/1/0), got ${JSON.stringify(raw)}`);
+}
+
+function assertSafeBaseUrl(rawUrl, envName) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    fail(`${envName} is not a valid URL: ${JSON.stringify(rawUrl)}`);
+  }
+  const isLoopbackHttp =
+    url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname);
+  if (url.protocol !== 'https:' && !isLoopbackHttp) {
+    fail(`${envName} must use HTTPS outside loopback, got ${JSON.stringify(rawUrl)}`);
+  }
+  return rawUrl.replace(/\/+$/, '');
+}
+
+function parseTimeoutMs(env) {
+  const raw = readString(env, 'LLM_TIMEOUT_MS');
+  if (raw === '') return DEFAULT_TIMEOUT_MS;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    fail(`LLM_TIMEOUT_MS must be a positive integer (ms), got ${JSON.stringify(raw)}`);
+  }
+  return value;
+}
+
+/**
+ * 总墙钟上限（首次尝试 + 全部重试 + 退避等待）。
+ * 项目文档要求「单轮 LLM 调用超时 8s」，所以默认值也是 8000。
+ */
+function parseTotalTimeoutMs(env) {
+  const raw = readString(env, 'LLM_TOTAL_TIMEOUT_MS');
+  if (raw === '') return DEFAULT_TOTAL_TIMEOUT_MS;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value <= 0) {
+    fail(`LLM_TOTAL_TIMEOUT_MS must be a positive integer (ms), got ${JSON.stringify(raw)}`);
+  }
+  return value;
+}
+
+function parseMaxRetries(env) {
+  const raw = readString(env, 'LLM_MAX_RETRIES');
+  if (raw === '') return DEFAULT_MAX_RETRIES;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0 || value > MAX_ALLOWED_RETRIES) {
+    fail(
+      `LLM_MAX_RETRIES must be an integer between 0 and ${MAX_ALLOWED_RETRIES}, got ${JSON.stringify(raw)}`
+    );
+  }
+  return value;
+}
+
+/** 空 = 不封顶（返回 null）。设了值才启用熔断。 */
+function parseBudgetCny(env) {
+  const raw = readString(env, 'LLM_BUDGET_CNY');
+  if (raw === '') return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) {
+    fail(`LLM_BUDGET_CNY must be a non-negative number when set, got ${JSON.stringify(raw)}`);
+  }
+  return value;
+}
+
+/**
+ * 空 = 不限制（返回 null）。设了值才启用「未计价调用数」熔断。
+ *
+ * 为什么需要第二道闸：成本熔断只累加 `cost_cny` 非 null 的调用。未核价模型
+ * （DeepSeek / 本地模型在登记价格前）与全部失败调用的 cost_cny 都是 null，
+ * 于是它们**完全不计入成本** —— 未核价模型可以无限调用而永不触发成本熔断，
+ * 也就是「花的钱最多、偏偏一分没记账」。
+ *
+ * 所以把 null 折算成假价格是错的（失败调用会伪装成免费，污染成本统计），
+ * 让未核价模型直接报错也是错的（会堵死 per-purpose provider 路由）。
+ * 正确解法是**独立计数维度**。
+ *
+ * @param {Record<string, string|undefined>} env
+ * @returns {number|null} null = 不限制
+ */
+function parseBudgetMaxUnpricedCalls(env) {
+  const raw = readString(env, 'LLM_BUDGET_MAX_UNPRICED_CALLS');
+  if (raw === '') return null;
+  // 只接受纯十进制数字串。不走 Number()：它会把 '1e3' / '0x10' / ' 12 ' 都当成合法数字，
+  // 运维在 env 里写科学计数法却以为设了 1 次，实际是 1000 次 —— 静默放大上限比报错更糟。
+  if (!/^[0-9]+$/.test(raw)) {
+    fail(
+      'LLM_BUDGET_MAX_UNPRICED_CALLS must be a non-negative integer when set, ' +
+        `got ${JSON.stringify(raw)}`
+    );
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) {
+    fail(
+      'LLM_BUDGET_MAX_UNPRICED_CALLS is too large to be a safe integer, ' +
+        `got ${JSON.stringify(raw)}`
+    );
+  }
+  return value;
+}
+
+function assertKnownProvider(providerName, envName) {
+  if (!KNOWN_PROVIDERS.includes(providerName)) {
+    fail(
+      `${envName} must be one of ${KNOWN_PROVIDERS.join(', ')}, got ${JSON.stringify(providerName)}`
+    );
+  }
+}
+
+/** 某 provider 下已登记的指定类型模型 id 列表。 */
+function registeredModelsFor(providerName, kind) {
+  return Object.values(MODELS)
+    .filter(spec => spec.provider === providerName && spec.kind === kind)
+    .map(spec => spec.id);
+}
+
+/**
+ * 校验运行时 override（来自后台 / app_config）。
+ *
+ * `routes[purpose]` 接受两种形状（向后兼容）：
+ *   - 字符串：只覆盖 model，provider 沿用 env
+ *   - 对象 `{ provider?, model? }`：可单独覆盖 provider 或 model
+ *
+ * @param {unknown} overrides
+ * @returns {{provider: string, routes: Record<string, {provider: string, model: string}>}}
+ */
+function normalizeOverrides(overrides) {
+  if (overrides === null || overrides === undefined) return { provider: '', routes: {} };
+  if (typeof overrides !== 'object' || Array.isArray(overrides)) {
+    fail('overrides must be a plain object');
+  }
+  const unknownKeys = Object.keys(overrides).filter(key => !ALLOWED_OVERRIDE_KEYS.includes(key));
+  if (unknownKeys.length > 0) {
+    fail(
+      `overrides may only contain ${ALLOWED_OVERRIDE_KEYS.join(', ')}; ` +
+        `rejected: ${unknownKeys.join(', ')}. Secrets, base urls, budget and safety flags are env-only.`
+    );
+  }
+
+  const provider =
+    overrides.provider === undefined || overrides.provider === null
+      ? ''
+      : String(overrides.provider).trim();
+
+  const routes = {};
+  const rawRoutes = overrides.routes;
+  if (rawRoutes !== undefined && rawRoutes !== null) {
+    if (typeof rawRoutes !== 'object' || Array.isArray(rawRoutes)) {
+      fail('overrides.routes must be a plain object of purpose -> model id or { provider, model }');
+    }
+    for (const [purpose, value] of Object.entries(rawRoutes)) {
+      if (!PURPOSES.includes(purpose)) {
+        fail(`overrides.routes has unknown purpose ${JSON.stringify(purpose)}. Known: ${PURPOSES.join(', ')}`);
+      }
+      const entry = { provider: '', model: '' };
+      if (typeof value === 'string') {
+        entry.model = value.trim();
+      } else if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        const badKeys = Object.keys(value).filter(key => !ALLOWED_ROUTE_KEYS.includes(key));
+        if (badKeys.length > 0) {
+          fail(
+            `overrides.routes.${purpose} may only contain ${ALLOWED_ROUTE_KEYS.join(', ')}; ` +
+              `rejected: ${badKeys.join(', ')}`
+          );
+        }
+        if (value.provider !== undefined && value.provider !== null) {
+          entry.provider = String(value.provider).trim();
+        }
+        if (value.model !== undefined && value.model !== null) {
+          entry.model = String(value.model).trim();
+        }
+      } else if (value !== null && value !== undefined) {
+        fail(
+          `overrides.routes.${purpose} must be a model id string or { provider, model }, ` +
+            `got ${JSON.stringify(value)}`
+        );
+      }
+      if (entry.provider || entry.model) routes[purpose] = entry;
+    }
+  }
+
+  return { provider, routes };
+}
+
+/**
+ * 解析单个用途的 provider + model，并做完整校验。
+ *
+ * provider 优先级：override.routes[p].provider > LLM_PROVIDER_<用途> > LLM_PROVIDER > 'zhipu'
+ * model 优先级：  override.routes[p].model   > LLM_MODEL_<用途>
+ *              > LLM_MODEL_DEFAULT（仅 chat 用途，且仅当本用途 provider === 默认 provider）
+ *              > provider 内置默认
+ */
+function resolveRoute({
+  env,
+  purpose,
+  defaultProvider,
+  overrideRoute,
+  allowUnregistered,
+}) {
+  const kind = PURPOSE_KIND[purpose];
+  const providerEnvName = `LLM_PROVIDER_${purpose.toUpperCase()}`;
+  const modelEnvName = routeEnvName(purpose);
+
+  let providerName;
+  let providerSource;
+  if (overrideRoute && overrideRoute.provider) {
+    providerName = overrideRoute.provider;
+    providerSource = `overrides.routes.${purpose}.provider`;
+  } else if (readString(env, providerEnvName)) {
+    providerName = readString(env, providerEnvName);
+    providerSource = providerEnvName;
+  } else {
+    providerName = defaultProvider;
+    providerSource = 'LLM_PROVIDER';
+  }
+  assertKnownProvider(providerName, providerSource);
+
+  const spec = PROVIDERS[providerName];
+  let modelId = (overrideRoute && overrideRoute.model) || '';
+  let source = 'override';
+
+  if (!modelId) {
+    modelId = readString(env, modelEnvName);
+    source = modelEnvName;
+  }
+  // LLM_MODEL_DEFAULT 只作用于「默认 provider 的 chat 用途」，
+  // 避免把一个 provider 的模型名悄悄安到另一个 provider 上。
+  if (!modelId && kind === 'chat' && providerName === defaultProvider) {
+    const chatDefault = readString(env, 'LLM_MODEL_DEFAULT');
+    if (chatDefault) {
+      modelId = chatDefault;
+      source = 'LLM_MODEL_DEFAULT';
+    }
+  }
+  if (!modelId && spec.defaultRoutes[purpose]) {
+    modelId = spec.defaultRoutes[purpose];
+    source = 'builtin';
+  }
+
+  if (!modelId) {
+    const alternatives = registeredModelsFor(providerName, kind);
+    if (alternatives.length === 0) {
+      fail(
+        `Purpose "${purpose}" needs a ${kind} model, but provider "${providerName}" has NO ` +
+          `registered ${kind} model at all. Either point this purpose at another provider ` +
+          `(LLM_PROVIDER_${purpose.toUpperCase()}=<provider>), register a ${kind} model for ` +
+          `${providerName} in backend/llm/models.cjs, or set ${modelEnvName} to an unregistered ` +
+          `id with LLM_ALLOW_UNREGISTERED_MODELS=true (its cost_cny will be null). ${PRICE_NOTE}.`
+      );
+    }
+    fail(
+      `No model configured for purpose "${purpose}" with provider "${providerName}". ` +
+        `Set ${modelEnvName}${kind === 'chat' ? ' (or LLM_MODEL_DEFAULT)' : ''}. ` +
+        `Registered ${kind} models for ${providerName}: ${alternatives.join(', ')}.`
+    );
+  }
+
+  if (isRegistered(modelId)) {
+    const model = MODELS[modelId];
+    if (model.provider !== providerName) {
+      fail(
+        `${source}="${modelId}" belongs to provider "${model.provider}", ` +
+          `but purpose "${purpose}" is routed to provider "${providerName}". ` +
+          `Either use a ${providerName} model or change ${providerEnvName}.`
+      );
+    }
+    if (model.kind !== kind) {
+      const alternatives = registeredModelsFor(providerName, kind);
+      if (alternatives.length === 0) {
+        fail(
+          `${source}="${modelId}" is a ${model.kind} model, but purpose "${purpose}" needs ${kind} — ` +
+            `and provider "${providerName}" has NO registered ${kind} model at all. ` +
+            `Point this purpose at another provider (LLM_PROVIDER_${purpose.toUpperCase()}=<provider>), ` +
+            `or set ${modelEnvName} to an unregistered id with LLM_ALLOW_UNREGISTERED_MODELS=true ` +
+            `(its cost_cny will be null). ${PRICE_NOTE}.`
+        );
+      }
+      fail(
+        `${source}="${modelId}" is a ${model.kind} model, but purpose "${purpose}" needs ${kind}. ` +
+          `Registered ${kind} models for ${providerName}: ${alternatives.join(', ')}.`
+      );
+    }
+  } else if (isDeprecated(modelId)) {
+    // 弃用 / 已下线的 id 一律拒绝，即使打开了未登记模型开关 ——
+    // 开关是为了放行「还没核价的新模型」，不是为了放行「已经不能用的模型」。
+    fail(`${source}: ${unknownModelHint(modelId)}`);
+  } else if (!allowUnregistered) {
+    fail(
+      `${source}="${modelId}" is not in the model registry (backend/llm/models.cjs). ` +
+        `${unknownModelHint(modelId)} ` +
+        `Register it with a verified price, or set LLM_ALLOW_UNREGISTERED_MODELS=true ` +
+        `to accept it with cost_cny=null (unattributable billing). ${PRICE_NOTE}.`
+    );
+  }
+
+  return { provider: providerName, model: modelId, source };
+}
+
+/** 解析某个 provider 的 baseUrl + apiKey。 */
+function resolveCredentials(env, providerName) {
+  const spec = PROVIDERS[providerName];
+  const baseUrlRaw = readString(env, spec.baseUrlEnv) || spec.defaultBaseUrl;
+  if (!baseUrlRaw) {
+    fail(`${spec.baseUrlEnv} is required to use provider "${providerName}"`);
+  }
+  const baseUrl = assertSafeBaseUrl(baseUrlRaw, spec.baseUrlEnv);
+
+  const apiKey = readString(env, spec.apiKeyEnv);
+  if (spec.apiKeyRequired && !apiKey) {
+    fail(`${spec.apiKeyEnv} is required to use provider "${providerName}"`);
+  }
+
+  return { name: providerName, baseUrl, apiKey };
+}
+
+/**
+ * 读取并校验配置。
+ *
+ * @param {Record<string, string|undefined>} env
+ * @param {{provider?: string, routes?: Record<string, string|{provider?:string, model?:string}>}} [overrides]
+ *        运行时 override（后台写入 app_config 后由调用方读出传入）。
+ *        只允许 provider 与 routes；密钥 / baseUrl / 预算 / 安全开关一律 env-only。
+ *        传入的 override 仍会走与 env 完全相同的校验，不合法就抛错。
+ */
+function loadConfig(env = process.env, overrides = null) {
+  if (!env || typeof env !== 'object') fail('env must be an object');
+  const normalized = normalizeOverrides(overrides);
+
+  const defaultProvider = normalized.provider || readString(env, 'LLM_PROVIDER') || 'zhipu';
+  assertKnownProvider(defaultProvider, normalized.provider ? 'overrides.provider' : 'LLM_PROVIDER');
+
+  const allowUnregisteredModels = parseBoolean(
+    env.LLM_ALLOW_UNREGISTERED_MODELS,
+    'LLM_ALLOW_UNREGISTERED_MODELS'
+  );
+
+  const routes = {};
+  const routeSources = {};
+  const referenced = new Set();
+
+  // 默认 provider 的凭据先校验：缺 key / base url 不安全 是最基础的配置错误，
+  // 不该被「某个用途没配模型」这种次生错误掩盖。
+  const providers = { [defaultProvider]: resolveCredentials(env, defaultProvider) };
+  referenced.add(defaultProvider);
+
+  for (const purpose of PURPOSES) {
+    const route = resolveRoute({
+      env,
+      purpose,
+      defaultProvider,
+      overrideRoute: normalized.routes[purpose],
+      allowUnregistered: allowUnregisteredModels,
+    });
+    routes[purpose] = { provider: route.provider, model: route.model };
+    routeSources[purpose] = route.source;
+    referenced.add(route.provider);
+  }
+
+  // 其余被引用的 provider 也要有凭据
+  for (const providerName of referenced) {
+    if (!providers[providerName]) {
+      providers[providerName] = resolveCredentials(env, providerName);
+    }
+  }
+
+  return {
+    provider: defaultProvider,
+    providers,
+    timeoutMs: parseTimeoutMs(env),
+    totalTimeoutMs: parseTotalTimeoutMs(env),
+    maxRetries: parseMaxRetries(env),
+    budgetCny: parseBudgetCny(env), // null = 不封顶
+    budgetMaxUnpricedCalls: parseBudgetMaxUnpricedCalls(env), // null = 不限制
+    allowUnregisteredModels,
+    routes,
+    routeSources,
+    endpoints: { ...ENDPOINTS },
+  };
+}
+
+/**
+ * 脱敏视图，给后台 / 浏览器用。**绝不包含 apiKey 与 baseUrl 的值。**
+ * @param {ReturnType<typeof loadConfig>} config
+ */
+function toPublicView(config) {
+  if (!config || typeof config !== 'object') fail('toPublicView requires a config object');
+  return {
+    defaultProvider: config.provider,
+    providers: Object.fromEntries(
+      Object.entries(config.providers).map(([name, credentials]) => [
+        name,
+        {
+          hasApiKey: Boolean(credentials.apiKey),
+          baseUrlConfigured: Boolean(credentials.baseUrl),
+          // 只暴露环境变量**名**，不暴露值 —— 后台要提示「缺哪个 key」就必须知道名字。
+          apiKeyEnv: PROVIDERS[name].apiKeyEnv,
+          baseUrlEnv: PROVIDERS[name].baseUrlEnv,
+        },
+      ])
+    ),
+    purposes: Object.fromEntries(
+      PURPOSES.map(purpose => {
+        const route = config.routes[purpose];
+        return [
+          purpose,
+          {
+            provider: route.provider,
+            model: route.model,
+            // 'builtin' | 'override' | 'LLM_MODEL_<PURPOSE>' | 'LLM_MODEL_DEFAULT'
+            source: config.routeSources[purpose],
+            // false 表示该模型未在 models.cjs 登记价格，cost_cny 会是 null
+            priced: isRegistered(route.model),
+          },
+        ];
+      })
+    ),
+    timeoutMs: config.timeoutMs,
+    totalTimeoutMs: config.totalTimeoutMs,
+    maxRetries: config.maxRetries,
+    budgetCny: config.budgetCny,
+    budgetCapped: config.budgetCny !== null,
+    budgetMaxUnpricedCalls: config.budgetMaxUnpricedCalls ?? null,
+    budgetMaxUnpricedCallsCapped: (config.budgetMaxUnpricedCalls ?? null) !== null,
+    allowUnregisteredModels: config.allowUnregisteredModels,
+  };
+}
+
+module.exports = {
+  loadConfig,
+  toPublicView,
+  ALLOWED_OVERRIDE_KEYS,
+  ALLOWED_ROUTE_KEYS,
+  PROVIDERS,
+  ENDPOINTS,
+  DEFAULT_ZHIPU_BASE_URL,
+  DEFAULT_DEEPSEEK_BASE_URL,
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_TOTAL_TIMEOUT_MS,
+  DEFAULT_MAX_RETRIES,
+  LOOPBACK_HOSTS,
+};

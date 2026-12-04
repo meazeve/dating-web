@@ -1,0 +1,1240 @@
+{
+  "kind": "P3_STATIC_ONLY",
+  "notice": "静态检查不代表数据库可执行；本 SQL 未在任何 Supabase 实例运行。",
+  "total": 246,
+  "passed": 246,
+  "failed": 0,
+  "failed_items": [],
+  "checks": [
+    {
+      "name": "文件存在 001_admin.sql",
+      "ok": true,
+      "detail": "D:\\Users\\pyz86\\Desktop\\AI产品\\dating APP\\gitee\\supabase\\p3_admin\\001_admin.sql"
+    },
+    {
+      "name": "文件存在 契约.md",
+      "ok": true,
+      "detail": "D:\\Users\\pyz86\\Desktop\\AI产品\\dating APP\\gitee\\supabase\\p3_admin\\契约.md"
+    },
+    {
+      "name": "文件存在 README.md",
+      "ok": true,
+      "detail": "D:\\Users\\pyz86\\Desktop\\AI产品\\dating APP\\gitee\\supabase\\p3_admin\\README.md"
+    },
+    {
+      "name": "001 使用显式 begin/commit 事务",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "001 含前置检查（auth.users 不存在则失败）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "001 不含 drop table / truncate / 删除 auth 数据",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "001 不使用 force row level security（会拦死 owner 的 RPC）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "全部建表都带 if not exists（幂等）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "建表集合与预期 7 张一致",
+      "ok": true,
+      "detail": "实际=['admin_audit_log', 'admin_roles', 'admin_user_bans', 'llm_model_config', 'llm_usage', 'support_ticket_messages', 'support_tickets']"
+    },
+    {
+      "name": "全部 create table 都在 public schema",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "全部索引都带 if not exists（幂等）",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "全部函数都是 create or replace（幂等）",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "每个 create trigger 都有对应的 drop trigger if exists（幂等）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "不建任何 permissive 策略（默认全拒，读写只走 RPC）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "启用 RLS public.admin_roles",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "表级 revoke anon+authenticated public.admin_roles",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "启用 RLS public.admin_audit_log",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "表级 revoke anon+authenticated public.admin_audit_log",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "启用 RLS public.admin_user_bans",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "表级 revoke anon+authenticated public.admin_user_bans",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "启用 RLS public.support_tickets",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "表级 revoke anon+authenticated public.support_tickets",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "启用 RLS public.support_ticket_messages",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "表级 revoke anon+authenticated public.support_ticket_messages",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "启用 RLS public.llm_model_config",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "表级 revoke anon+authenticated public.llm_model_config",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "启用 RLS public.llm_usage",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "表级 revoke anon+authenticated public.llm_usage",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "不存在任何 grant ... to anon",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "不存在 grant all",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "后台表对 authenticated 零表级授权（唯一入口是 RPC）",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "service_role 对后台表只有 select",
+      "ok": true,
+      "detail": "{}"
+    },
+    {
+      "name": "7 张表都显式授权了 service_role 只读",
+      "ok": true,
+      "detail": "['admin_audit_log', 'admin_roles', 'admin_user_bans', 'llm_model_config', 'llm_usage', 'support_ticket_messages', 'support_tickets']"
+    },
+    {
+      "name": "不存在 using (true) / with check (true) 过宽策略",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_audit_log 有 append-only 触发器",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_audit_log 触发器函数会 raise（不是静默 return）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_audit_log 没有任何 UPDATE/DELETE 授权（含 service_role）",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "admin_audit_log 没有 UPDATE/DELETE 策略",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 有 append-only 触发器",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 触发器函数会 raise（不是静默 return）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 没有任何 UPDATE/DELETE 授权（含 service_role）",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "llm_usage 没有 UPDATE/DELETE 策略",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "append-only 触发器函数对 DELETE 也生效（before update or delete）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_roles 含 revoked_at（软撤销）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_roles 含 revoked_by 与 revoke_reason",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_roles 含自我授予约束（granted_by <> user_id）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_roles 角色枚举为 ops/support/super_admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_roles 有「每用户每角色仅一条有效授予」部分唯一索引",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_roles 守卫触发器拦截 DELETE",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_roles 守卫触发器禁止改 user_id / role / granted_by",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_roles 守卫触发器禁止撤销后再变更",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_roles 没有任何 DELETE 授权",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "每个函数都有 revoke all on function（防止默认 PUBLIC EXECUTE）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "每个 public RPC 都有显式 grant execute",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "函数签名在 create / revoke / grant 三处一致",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "没有任何函数授予 anon 执行",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "所有函数都从 anon 收回执行权",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_record_llm_usage 只授予 service_role",
+      "ok": true,
+      "detail": "('uuid, uuid, text, text, text, text, int, int, int, numeric, boolean, text, text, int, int, timestamptz', 'service_role')"
+    },
+    {
+      "name": "p3_record_llm_usage 从 authenticated 收回执行权",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_record_llm_usage 函数体内再校验一次 service_role（纵深防御）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 只授予 service_role",
+      "ok": true,
+      "detail": "('uuid, text, text, text, text, jsonb, text', 'service_role')"
+    },
+    {
+      "name": "p3_audit_event 从 authenticated 收回执行权",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 函数体内再校验一次 service_role",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 只能追加（不提供改删审计的入口）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 有显式的服务端事件动作白名单",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 白名单含服务端事件 login_success",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 白名单含服务端事件 login_failed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 白名单含服务端事件 login_denied",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 白名单含服务端事件 logout",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 白名单含服务端事件 authz_denied",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 白名单含服务端事件 ops_user_list",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 白名单含服务端事件 ops_user_detail",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 白名单含服务端事件 ticket_transition_rejected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_event 白名单不含任何业务变更动作",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "private.p3_bootstrap_super_admin 不授予任何人（含 service_role）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "所有特权 RPC 都调用 private.p3_require_role",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "用户侧 RPC p3_my_tickets 以 auth.uid() 限定范围且未登录报 42501",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "用户侧 RPC p3_close_ticket 以 auth.uid() 限定范围且未登录报 42501",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "用户侧 RPC p3_create_ticket 以 auth.uid() 限定范围且未登录报 42501",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "用户侧 RPC p3_reply_ticket 以 auth.uid() 限定范围且未登录报 42501",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_grant_role 只允许 super_admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_query 只允许 super_admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_revoke_role 只允许 super_admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_support_list_tickets 允许 support/super_admin（客服可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_support_ticket_detail 允许 support/super_admin（客服可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_support_reply 允许 support/super_admin（客服可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_ban_user 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_list_roles 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_get_model_config 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_ops_user_snapshot 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_llm_usage_summary 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_query_self 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_list_bans 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_export_llm_usage 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_unban_user 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_set_model_config 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_grant_role 禁止操作自己的角色（防自我提权）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_revoke_role 禁止操作自己的角色（防自我提权）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_revoke_role 禁止撤销最后一个超级管理员",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_ban_user 禁止封禁自己",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "角色校验实时查表（撤销后立即失效）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "脱敏函数放在 private schema（不是对外契约）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "脱敏函数只保留 local part 前 2 字符（@ 前字符数上限）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "脱敏函数输出形如 ab***@域名（完整域名保留）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "脱敏函数为 immutable",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "脱敏函数不授予任何角色 EXECUTE",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_support_ticket_detail 用脱敏函数取 email",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_ops_user_snapshot 用脱敏函数取 email",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "全 SQL 不存在把原始 email 直接取进返回变量（select u.email into）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_support_ticket_detail 明文 email 只在 super_admin 分支出现",
+      "ok": true,
+      "detail": "未找到 super_admin 门控的脱敏分支"
+    },
+    {
+      "name": "p3_ops_user_snapshot 明文 email 只在 super_admin 分支出现",
+      "ok": true,
+      "detail": "未找到 super_admin 门控的脱敏分支"
+    },
+    {
+      "name": "intro / expect 不脱敏（用户自己写给平台看，客服判断工单需要）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_query_self 允许 ops/super_admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_query_self 硬约束只看自己（传 v_uid，不接受 actor 参数）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_query_self 签名里没有 actor 参数（无法被调用方绕过）",
+      "ok": true,
+      "detail": "p_limit int default 100, p_action text default null"
+    },
+    {
+      "name": "p3_audit_query 仍是 super_admin only（全量）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_query 全量口径传 null（不限 actor）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "两个审计入口共用 private.p3_audit_rows（避免口径漂移）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "共用逻辑按 actor_id 过滤，且 null 表示不限",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "共用逻辑不授予任何角色 EXECUTE",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_close_ticket 以 auth.uid() 限定为自己的工单",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_close_ticket 要求当前状态必须是 resolved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_close_ticket 写 ticket_status_change 审计",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "用户不能从 open 直接关闭（状态机不含 open -> closed 的用户入口）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_reply_ticket 校验工单归属（user_id = v_uid）",
+      "ok": true,
+      "detail": "缺少归属校验或行锁"
+    },
+    {
+      "name": "p3_close_ticket 校验工单归属（user_id = v_uid）",
+      "ok": true,
+      "detail": "缺少归属校验或行锁"
+    },
+    {
+      "name": "审计动作枚举含 role_grant",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含 role_revoke",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含 user_ban",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含 user_unban",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含 profile_view",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含 data_export",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含 model_config_change",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含服务端事件 login_success",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含服务端事件 login_failed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含服务端事件 login_denied",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含服务端事件 logout",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含服务端事件 authz_denied",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含服务端事件 ops_user_list",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含服务端事件 ops_user_detail",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计动作枚举含服务端事件 ticket_transition_rejected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计表有 detail jsonb（服务端事件载荷）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计表有 phase（intent / result 两段式留痕）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计 target_type 含 app / endpoint（服务端事件用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计 actor_role / actor_type 含 anonymous（登录失败等无会话事件）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "profile_view 由客服读用户信息的唯一入口写入",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "profile_view 也由运维快照入口写入（ops 查看用户资料必须留痕）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "data_export 由导出函数写入",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "model_config_change 由配置变更函数写入",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "角色变更与封禁/解封都写审计",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "审计表 actor_id 不建外键（账号删除后审计仍完整）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "admin_roles.user_id 不建外键（授权事实不随账号删除消失）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 含必需字段 purpose",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 含必需字段 provider",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 含必需字段 model",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 含必需字段 prompt_tokens",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 含必需字段 completion_tokens",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 含必需字段 total_tokens",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 含必需字段 cost_cny",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 含必需字段 status",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 含必需字段 error_kind",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 含必需字段 created_at",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 有 request_id 幂等唯一约束",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 的 request_id 可空（llm 层 entry.requestId 允许 null）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 校验 total_tokens = prompt + completion",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 的 cost_cny 可空（未计价/失败调用不得记 0）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage.cost_cny 小数位 >= 8（llm 层 toFixed(8)，精度不足会静默把成本抹成 0）",
+      "ok": true,
+      "detail": "实际 numeric(18,10)"
+    },
+    {
+      "name": "llm_usage.cost_cny 总长度足够（整数部分 >= 6 位，百万 token 级调用不会溢出）",
+      "ok": true,
+      "detail": "整数部分 8 位"
+    },
+    {
+      "name": "llm_usage.cost_cny 必须写明精度（不用无精度 numeric，存储上限可控）",
+      "ok": true,
+      "detail": "未找到 numeric(p,s)"
+    },
+    {
+      "name": "llm_usage.cost_cny 故意不加 cost_cny > 0（登记价格为 0 的真免费模型会合法写 0）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 有 priced 列且与 cost_cny 一致性约束",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 的 status 只有 ok / error",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 校验 status 与 error_kind 一致",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage error_kind 枚举含 config",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage error_kind 枚举含 unknown_model",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage error_kind 枚举含 budget_exceeded",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage error_kind 枚举含 timeout",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage error_kind 枚举含 rate_limited",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage error_kind 枚举含 client_error",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage error_kind 枚举含 server_error",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage error_kind 枚举含 network",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage error_kind 枚举含 invalid_response",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 的 error_kind 用 text + check（不用 enum 类型，便于加值）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 有 endpoint 约束（chat/completions | embeddings）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 有 attempts（>=1，含重试的实际请求次数）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 有 latency_ms",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_usage 不建 auth.users 外键（账单归因不随账号删除消失）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "llm_model_config 唯一约束 (purpose, provider, model)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "模型配置表注释/约束不含密钥字段（密钥只走环境变量）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "工单状态枚举与预期一致",
+      "ok": true,
+      "detail": "['open', 'in_progress', 'waiting_user', 'resolved', 'closed']"
+    },
+    {
+      "name": "状态机为 open 定义了合法出口",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "状态机为 in_progress 定义了合法出口",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "状态机为 waiting_user 定义了合法出口",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "状态机为 resolved 定义了合法出口",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "closed 是终态（无 when 分支，落到 else array[]）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "非法迁移显式报错（22023）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "工单归属 user_id / created_at 冻结",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "工单消息表禁止 UPDATE",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "工单消息表允许随工单级联删除（不设 append-only delete 触发器）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "每个 create function 都有 language plpgsql",
+      "ok": true,
+      "detail": "33 vs 33"
+    },
+    {
+      "name": "每个函数都固定 search_path = ''",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "security definer 函数全部固定 search_path",
+      "ok": true,
+      "detail": "27"
+    },
+    {
+      "name": "声明为 stable 的函数不含写库语句",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖表 admin_roles",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖表 admin_audit_log",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖表 admin_user_bans",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖表 support_tickets",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖表 support_ticket_messages",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖表 llm_model_config",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖表 llm_usage",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖角色 anon",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖角色 authenticated",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖角色 support",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖角色 ops",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖角色 super_admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖角色 service_role",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖审计动作 role_grant",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖审计动作 role_revoke",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖审计动作 user_ban",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖审计动作 user_unban",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖审计动作 profile_view",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖审计动作 data_export",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖审计动作 model_config_change",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖工单状态 open",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖工单状态 in_progress",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖工单状态 waiting_user",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖工单状态 resolved",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖工单状态 closed",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 使用证据等级标签「已执行验证」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 使用证据等级标签「静态检查通过」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 使用证据等级标签「未验证」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 声明未在任何数据库执行",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 写明 support 与 ops 不可比是设计选择（职责分离）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 写明偏序方案的代价（扩大 ops 权限面）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 含运维→超管的审计升级路径指引（决策 8）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 写明 p3_audit_query 无 target 维度过滤（如实说明局限）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md §5.1 标注 target 维度调查依赖 psql 是已知技术债",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md §8 记录决策 9（ADMIN_OPS_USER_BROWSING 保持默认关闭）及理由",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "README 使用 docker exec -i ... psql",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "README 没有把 supabase db query 当作可执行命令",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "README 提到 P3_EXPECT_PROJECT_REF 门禁",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "README 提到 scrub 脱敏",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "README 明确 service_role 不得出现在前端",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "001_admin.sql 不含硬编码 JWT / secret key",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "契约.md 不含硬编码 JWT / secret key",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "README.md 不含硬编码 JWT / secret key",
+      "ok": true,
+      "detail": "[]"
+    }
+  ]
+}

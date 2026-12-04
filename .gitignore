@@ -51,3 +51,14 @@ venv/
 coverage/
 .coverage
 htmlcov/
+
+# 本地隔离验证产物（不入库：含测试账号邮箱、运行报告、截图）
+local-p1/
+**/verify/**/*.json
+**/verify/*.log
+**/shots/
+**/.tmp/
+# 批量测试用户夹具的生成物（假邮箱/假手机号，生成器与 README 入库存，产物不入库）
+tools/fixtures/fixtures-under-test/
+# 本地覆盖层（前端密钥覆盖，见 app/.gitignore）
+config.local.js

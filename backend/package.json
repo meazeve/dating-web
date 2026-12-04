@@ -1,0 +1,18 @@
+{
+  "name": "backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "dating-web 后端模型服务配置层（智谱 GLM / embedding-3），零第三方依赖",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "doctor": "node scripts/doctor.mjs",
+    "doctor:live": "node scripts/doctor.mjs --live",
+    "selftest": "node scripts/selftest.mjs",
+    "test": "node scripts/selftest.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

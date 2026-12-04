@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>客服后台</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body data-app="support">
+
+<div id="login" class="login-wrap">
+  <h1>客服后台</h1>
+  <p class="hint">需要 support 或 super_admin 角色。权限在服务端与数据库 RPC 双重校验。</p>
+  <div id="login-notice" class="notice err"></div>
+  <form id="login-form">
+    <label>邮箱<input type="email" id="email" autocomplete="username" required></label>
+    <label>密码<input type="password" id="password" autocomplete="current-password" required></label>
+    <button type="submit">登录</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="topbar">
+    <h1>客服后台</h1>
+    <span class="spacer"></span>
+    <span class="who" id="who"></span>
+    <button class="ghost" id="logout">退出</button>
+  </header>
+  <main>
+    <div id="global-notice" class="notice err"></div>
+    <div class="notice info">
+      客服权限范围：处理工单、查看工单关联用户的信息（每次查看都在数据库写 <code>profile_view</code> 审计）。
+      不能改角色、不能改模型配置、不能看用量、不能导出数据、不能浏览用户列表——这些接口在服务端按角色拒绝。
+    </div>
+
+    <section class="panel">
+      <h2>工单列表</h2>
+      <form class="row" id="tickets-form">
+        <label>状态<select id="tickets-status"></select></label>
+        <button type="submit">刷新</button>
+      </form>
+      <div id="tickets-notice" class="notice err"></div>
+      <div id="tickets-body"></div>
+    </section>
+
+    <section class="panel" id="ticket-detail-panel" hidden>
+      <h2>工单详情</h2>
+      <div id="ticket-detail"></div>
+      <form class="row" id="reply-form" hidden>
+        <label>回复内容（必填）<textarea id="reply-body" required maxlength="4000"></textarea></label>
+        <label>流转到（留空=不改状态）<select id="reply-status"></select></label>
+        <label>优先级<select id="reply-priority"></select></label>
+        <button type="submit">提交</button>
+      </form>
+      <div id="reply-notice" class="notice err"></div>
+    </section>
+  </main>
+</div>
+
+<script src="admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>运维后台</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body data-app="ops">
+
+<div id="login" class="login-wrap">
+  <h1>运维后台</h1>
+  <p class="hint">需要 ops 或 super_admin 角色。权限在服务端与数据库 RPC 双重校验。</p>
+  <div id="login-notice" class="notice err"></div>
+  <form id="login-form">
+    <label>邮箱<input type="email" id="email" autocomplete="username" required></label>
+    <label>密码<input type="password" id="password" autocomplete="current-password" required></label>
+    <button type="submit">登录</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="topbar">
+    <h1>运维后台</h1>
+    <span class="spacer"></span>
+    <span class="who" id="who"></span>
+    <button class="ghost" id="logout">退出</button>
+  </header>
+  <main>
+    <nav class="tabs" id="tabs"></nav>
+    <div id="global-notice" class="notice err"></div>
+
+    <section class="panel" data-section="model" hidden>
+      <h2>模型配置</h2>
+      <p class="hint">数据来自 <code>llm_model_config</code> 表（<code>p3_get_model_config</code>）。表内不存任何密钥。</p>
+      <div id="model-notice" class="notice warn"></div>
+      <div id="model-body"></div>
+      <div id="model-effective"></div>
+      <form class="row" id="model-form">
+        <label>用途档位<select id="model-purpose"></select></label>
+        <label>provider<input id="model-provider" required maxlength="60"></label>
+        <label>model<input id="model-model" required maxlength="120"></label>
+        <label>params（JSON）<input id="model-params" value="{}"></label>
+        <label>budget_cny（仅记录）<input id="model-budget" type="number" min="0" step="0.01" placeholder="不填=不限"></label>
+        <label>启用<select id="model-active"><option value="true">是</option><option value="false">否</option></select></label>
+        <label>变更原因（必填）<input id="model-reason" required maxlength="500"></label>
+        <button type="submit">写入</button>
+      </form>
+    </section>
+
+    <section class="panel" data-section="usage" hidden>
+      <h2>LLM 用量与成本</h2>
+      <p class="hint">预算未封顶，这里只统计已花费金额。数据来自 <code>p3_llm_usage_summary</code>。</p>
+      <form class="row" id="usage-form">
+        <label>统计窗口（天）<input id="usage-days" type="number" min="1" max="365" value="30"></label>
+        <button type="submit">刷新</button>
+        <button type="button" class="ghost" id="usage-export">导出 CSV</button>
+      </form>
+      <div id="usage-notice" class="notice warn"></div>
+      <div id="usage-body"></div>
+    </section>
+
+    <section class="panel" data-section="bans" hidden>
+      <h2>用户封禁</h2>
+      <p class="hint">所有变更由数据库写入 <code>user_ban</code> / <code>user_unban</code> 审计。</p>
+      <form class="row" id="ban-form">
+        <label>user_id<input id="ban-user" required placeholder="uuid"></label>
+        <label>原因（必填）<input id="ban-reason" required maxlength="500"></label>
+        <label>到期时间（留空=永久）<input id="ban-expires" type="datetime-local"></label>
+        <button type="submit" class="danger">封禁</button>
+      </form>
+      <form class="row" id="unban-form">
+        <label>user_id<input id="unban-user" required placeholder="uuid"></label>
+        <label>原因（必填）<input id="unban-reason" required maxlength="500"></label>
+        <button type="submit">解封</button>
+      </form>
+      <div id="bans-notice" class="notice err"></div>
+      <div id="bans-body"></div>
+    </section>
+
+    <section class="panel" data-section="roles" hidden>
+      <h2>角色管理</h2>
+      <p class="hint">授予 / 撤销仅 super_admin 可用，且不能改自己的角色。变更由数据库写入 <code>role_grant</code> / <code>role_revoke</code> 审计。</p>
+      <form class="row" id="role-grant-form">
+        <label>user_id<input id="grant-user" required placeholder="uuid"></label>
+        <label>角色<select id="grant-role"></select></label>
+        <label>原因（必填）<input id="grant-reason" required maxlength="500"></label>
+        <button type="submit">授予</button>
+      </form>
+      <form class="row" id="role-revoke-form">
+        <label>user_id<input id="revoke-user" required placeholder="uuid"></label>
+        <label>角色<select id="revoke-role"></select></label>
+        <label>原因（必填）<input id="revoke-reason" required maxlength="500"></label>
+        <button type="submit" class="danger">撤销</button>
+      </form>
+      <div id="roles-notice" class="notice err"></div>
+      <div id="roles-body"></div>
+    </section>
+
+    <section class="panel" data-section="audit" hidden>
+      <h2>审计日志</h2>
+      <p class="hint">全量审计仅 super_admin；「只看自己」ops 与 super_admin 都可用（数据库函数内硬约束
+        <code>actor_id = 你的 uid</code>，无法查他人）。</p>
+      <form class="row" id="audit-form">
+        <label>范围<select id="audit-scope"><option value="all">全量（仅超管）</option><option value="self">只看我自己的操作</option></select></label>
+        <label>条数<input id="audit-limit" type="number" min="1" max="1000" value="100"></label>
+        <label>动作<select id="audit-action"></select></label>
+        <button type="submit">刷新</button>
+      </form>
+      <div id="audit-notice" class="notice err"></div>
+      <div id="audit-body"></div>
+    </section>
+
+    <section class="panel" data-section="users" hidden>
+      <h2>用户浏览（默认关闭）</h2>
+      <p class="hint">详情走 <code>p3_ops_user_snapshot</code>（数据库同事务写 <code>profile_view</code> 审计）；
+        列表没有对应 RPC，只有服务端事件审计。开启后 ops 将能看到 email / intro / expect。</p>
+      <form class="row" id="users-form">
+        <label>页码<input id="users-page" type="number" min="1" value="1"></label>
+        <button type="submit">加载</button>
+      </form>
+      <div id="users-notice" class="notice err"></div>
+      <div id="users-body"></div>
+      <div id="user-detail"></div>
+    </section>
+
+    <section class="panel" data-section="tickets" hidden>
+      <h2>工单（仅 super_admin 可见）</h2>
+      <p class="hint">数据库层工单 RPC 的角色数组是 support / super_admin，ops 无权。</p>
+      <form class="row" id="tickets-form">
+        <label>状态<select id="tickets-status"></select></label>
+        <button type="submit">刷新</button>
+      </form>
+      <div id="tickets-notice" class="notice err"></div>
+      <div id="tickets-body"></div>
+      <div id="ticket-detail"></div>
+      <form class="row" id="reply-form" hidden>
+        <label>回复内容（必填）<textarea id="reply-body" required maxlength="4000"></textarea></label>
+        <label>流转到（留空=不改状态）<select id="reply-status"></select></label>
+        <label>优先级<select id="reply-priority"></select></label>
+        <button type="submit">提交</button>
+      </form>
+      <div id="reply-notice" class="notice err"></div>
+    </section>
+  </main>
+</div>
+
+<script src="admin.js"></script>
+</body>
+</html>
