@@ -460,13 +460,19 @@ const ERROR_HTTP_STATUS = Object.freeze(
 const API_ERROR_CODES = Object.freeze(Object.keys(API_ERRORS));
 
 /**
- * 本周匹配窗口的周键：ISO 周一（UTC）的 YYYY-MM-DD。
- * 活跃匹配池按「本周」隔离：只有本周主动 opt-in 的用户才进候选。
+ * 本周匹配窗口的周键：**产品时区（Asia/Shanghai，UTC+8）周一** 的 YYYY-MM-DD。
+ * 产品决策：每周一 00:00（北京时间）清空匹配池——旧周键自然失效，不需要删除数据。
+ * 注意：不能用 UTC 周，否则北京时间周一 00:00~08:00 之间周键仍指向上周。
  * @param {Date} [now]
+ * @param {{utcOffsetMinutes?:number}} [opts]
  * @returns {string}
  */
-function isoWeekKey(now) {
-  const at = now instanceof Date ? new Date(now.getTime()) : new Date();
+function isoWeekKey(now, opts) {
+  const offsetMinutes = opts && Number.isFinite(opts.utcOffsetMinutes)
+    ? Number(opts.utcOffsetMinutes)
+    : 8 * 60;
+  const source = now instanceof Date ? now : new Date();
+  const at = new Date(source.getTime() + offsetMinutes * 60 * 1000);
   const day = at.getUTCDay(); // 0=Sun
   const diff = (day + 6) % 7;
   at.setUTCDate(at.getUTCDate() - diff);

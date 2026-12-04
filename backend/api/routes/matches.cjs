@@ -79,11 +79,17 @@ async function getOptIn(ctx) {
   const row = typeof ctx.repos.matching.getWeeklyOptIn === 'function'
     ? await ctx.repos.matching.getWeeklyOptIn({ userId: ctx.userId, weekKey })
     : null;
+  const pref = typeof ctx.repos.matching.getOptInPref === 'function'
+    ? await ctx.repos.matching.getOptInPref({ userId: ctx.userId })
+    : null;
   const eligibility = await computeEligibility(ctx);
   return {
     weekKey,
     optedIn: Boolean(row),
     optedInAt: row ? pick(row, 'optedInAt', 'opted_in_at') : null,
+    // 自动每周报名偏好：不存在 = 新用户默认关闭
+    autoWeekly: Boolean(pref && (pref.autoWeekly ?? pref.auto_weekly)),
+    autoWeeklyUpdatedAt: pref ? pick(pref, 'updatedAt', 'updated_at') : null,
     eligibility
   };
 }
@@ -98,14 +104,46 @@ async function optIn(ctx) {
   if (typeof ctx.repos.matching.optInWeekly !== 'function') {
     throw notImplemented('活跃匹配池');
   }
+  const body = ctx.body || {};
+  // 可选：点「配对」时顺带把「自动报名」偏好写下来（前端默认勾选）。
+  let autoWeekly = null;
+  if (body.autoWeekly !== undefined && body.autoWeekly !== null) {
+    autoWeekly = assertBoolean(body.autoWeekly, 'autoWeekly');
+  }
   const weekKey = currentWeekKey(ctx);
   const row = await ctx.repos.matching.optInWeekly({ userId: ctx.userId, weekKey });
+  let pref = null;
+  if (autoWeekly !== null && typeof ctx.repos.matching.setOptInPref === 'function') {
+    pref = await ctx.repos.matching.setOptInPref({ userId: ctx.userId, autoWeekly });
+  }
   return {
     weekKey,
     optedIn: true,
-    optedInAt: row ? pick(row, 'optedInAt', 'opted_in_at') : null
+    optedInAt: row ? pick(row, 'optedInAt', 'opted_in_at') : null,
+    autoWeekly: autoWeekly !== null
+      ? autoWeekly
+      : null,
+    autoWeeklyUpdatedAt: pref ? pick(pref, 'updatedAt', 'updated_at') : null
   };
 }
+
+/**
+ * 报名偏好（自动每周进入配对池）。
+ * 新用户默认关闭：没有记录 = false。只影响调度器每周一是否自动报名，不改变本周报名。
+ */
+async function updateOptInSettings(ctx) {
+  const body = ctx.body || {};
+  const autoWeekly = assertBoolean(body.autoWeekly, 'autoWeekly');
+  if (typeof ctx.repos.matching.setOptInPref !== 'function') {
+    throw notImplemented('报名偏好');
+  }
+  const row = await ctx.repos.matching.setOptInPref({ userId: ctx.userId, autoWeekly });
+  return {
+    autoWeekly: Boolean(row && (row.autoWeekly ?? row.auto_weekly)),
+    updatedAt: row ? pick(row, 'updatedAt', 'updated_at') : null
+  };
+}
+
 
 // ---------------- 读取 ----------------
 
@@ -505,6 +543,7 @@ module.exports = {
   getCurrent,
   getOptIn,
   optIn,
+  updateOptInSettings,
   listMatches,
   getMatch,
   decide,

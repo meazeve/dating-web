@@ -37,6 +37,7 @@ function createMemoryRepositories(deps) {
     runs: new Map(),
     matches: new Map(),
     matchOptins: new Map(), // `${userId}|${weekKey}`：本周主动 opt-in 的用户
+    matchOptinPrefs: new Map(), // userId -> { userId, autoWeekly, updatedAt }：自动每周报名偏好
     decisions: new Map(),
     dialogueSessions: new Map(), // matchId -> session
     dialogueMessages: [],
@@ -763,6 +764,39 @@ function createMemoryRepositories(deps) {
       requireWeekKey(weekKey, 'weekKey');
       return [...db.matchOptins.values()]
         .filter(row => row.weekKey === weekKey)
+        .map(row => row.userId)
+        .sort();
+    },
+
+    // ---------------- 自动每周报名偏好（新用户默认关闭） ----------------
+
+    async getOptInPref({ userId } = {}) {
+      requireUuid(userId, 'userId');
+      return clone(db.matchOptinPrefs.get(userId) || null);
+    },
+
+    async setOptInPref({ userId, autoWeekly } = {}) {
+      requireUuid(userId, 'userId');
+      if (typeof autoWeekly !== 'boolean') {
+        throw repoError('VALIDATION_ERROR', 'autoWeekly 必须是布尔值', { field: 'autoWeekly' });
+      }
+      const existing = db.matchOptinPrefs.get(userId);
+      const row = {
+        userId,
+        autoWeekly,
+        updatedAt: nowIso()
+      };
+      db.matchOptinPrefs.set(userId, row);
+      auditWrite(null, 'match.optin_pref', 'match_optin_pref', userId, {
+        autoWeekly,
+        previous: existing ? existing.autoWeekly : null
+      });
+      return clone(row);
+    },
+
+    async listAutoWeeklyUserIds() {
+      return [...db.matchOptinPrefs.values()]
+        .filter(row => row.autoWeekly)
         .map(row => row.userId)
         .sort();
     },

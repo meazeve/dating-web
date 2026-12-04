@@ -62,6 +62,7 @@ function createMemoryRepositories(opts) {
   const runs = new Map();
   const matches = new Map();
   const matchOptins = new Map(); // `${userId}|${weekKey}`：本周主动 opt-in（活跃匹配池）
+  const matchOptinPrefs = new Map(); // userId -> { userId, autoWeekly, updatedAt }
   const decisions = new Map();
   const dialogueSessions = new Map();
   const dialogueMessages = new Map();
@@ -563,6 +564,21 @@ function createMemoryRepositories(opts) {
     async listWeeklyOptInUserIds({ weekKey }) {
       return [...matchOptins.values()]
         .filter(row => row.weekKey === weekKey)
+        .map(row => row.userId)
+        .sort();
+    },
+    // ---------------- 自动每周报名偏好（新用户默认关闭） ----------------
+    async getOptInPref({ userId }) {
+      return clone(matchOptinPrefs.get(userId) || null);
+    },
+    async setOptInPref({ userId, autoWeekly }) {
+      const row = { userId, autoWeekly: Boolean(autoWeekly), updatedAt: iso() };
+      matchOptinPrefs.set(userId, row);
+      return clone(row);
+    },
+    async listAutoWeeklyUserIds() {
+      return [...matchOptinPrefs.values()]
+        .filter(row => row.autoWeekly)
         .map(row => row.userId)
         .sort();
     },

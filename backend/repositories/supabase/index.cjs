@@ -255,6 +255,14 @@ function createSupabaseRepositories(deps) {
         optedInAt: row.opted_in_at
       };
     },
+    matchOptinPref(row) {
+      if (!row) return null;
+      return {
+        userId: row.user_id,
+        autoWeekly: Boolean(row.auto_weekly),
+        updatedAt: row.updated_at
+      };
+    },
     decision(row) {
       if (!row) return null;
       return {
@@ -1096,6 +1104,43 @@ function createSupabaseRepositories(deps) {
       requireWeekKey(weekKey, 'weekKey');
       const rows = await rest('GET', '/mvp_match_optin', {
         query: { week_key: `eq.${weekKey}`, select: 'user_id', order: 'user_id.asc', limit: '2000' }
+      });
+      return (Array.isArray(rows) ? rows : []).map(row => row.user_id);
+    },
+
+    // ---------------- 自动每周报名偏好（新用户默认关闭） ----------------
+
+    async getOptInPref({ userId } = {}) {
+      requireUuid(userId, 'userId');
+      const row = await selectOne('mvp_match_optin_pref', { user_id: `eq.${userId}`, select: '*' });
+      return map.matchOptinPref(row);
+    },
+
+    async setOptInPref({ userId, autoWeekly } = {}) {
+      requireUuid(userId, 'userId');
+      if (typeof autoWeekly !== 'boolean') {
+        throw repoError('VALIDATION_ERROR', 'autoWeekly 必须是布尔值', { field: 'autoWeekly' });
+      }
+      const existing = await selectOne('mvp_match_optin_pref', { user_id: `eq.${userId}`, select: 'user_id' });
+      let row;
+      if (existing) {
+        row = await patchOne('mvp_match_optin_pref', { user_id: `eq.${userId}` }, {
+          auto_weekly: autoWeekly,
+          updated_at: nowIso()
+        });
+      } else {
+        row = await insertOne('mvp_match_optin_pref', {
+          user_id: userId,
+          auto_weekly: autoWeekly,
+          updated_at: nowIso()
+        });
+      }
+      return map.matchOptinPref(row);
+    },
+
+    async listAutoWeeklyUserIds() {
+      const rows = await rest('GET', '/mvp_match_optin_pref', {
+        query: { auto_weekly: 'eq.true', select: 'user_id', order: 'user_id.asc', limit: '2000' }
       });
       return (Array.isArray(rows) ? rows : []).map(row => row.user_id);
     },

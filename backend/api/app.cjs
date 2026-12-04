@@ -85,6 +85,12 @@ const ROUTES = Object.freeze([
     idempotent: true,
     handler: matchesRoutes.optIn
   },
+  {
+    method: 'PUT',
+    path: '/api/matches/opt-in/settings',
+    write: true,
+    handler: matchesRoutes.updateOptInSettings
+  },
   { method: 'GET', path: '/api/matches/current', handler: matchesRoutes.getCurrent },
   { method: 'GET', path: '/api/matches', handler: matchesRoutes.listMatches },
   { method: 'GET', path: '/api/matches/:id', handler: matchesRoutes.getMatch },

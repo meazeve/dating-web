@@ -347,3 +347,50 @@ test('活跃匹配池：准入用户 opt-in 幂等，GET 回读本周状态', as
     assert.equal(status.body.data.eligibility.canMatch, true);
   });
 });
+
+test('报名偏好：新用户默认关闭，可单独设置，也可在 opt-in 时顺带开启', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await seedUsers(api.repos, [USER_A]);
+    await completeOnboarding(api, USER_A);
+
+    let res = await api.request('GET', '/api/matches/opt-in', { user: USER_A });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.autoWeekly, false, '新用户默认关闭');
+
+    res = await api.request('PUT', '/api/matches/opt-in/settings', {
+      user: USER_A,
+      body: { autoWeekly: true }
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.autoWeekly, true);
+
+    res = await api.request('GET', '/api/matches/opt-in', { user: USER_A });
+    assert.equal(res.body.data.autoWeekly, true);
+
+    res = await api.request('PUT', '/api/matches/opt-in/settings', {
+      user: USER_A,
+      body: { autoWeekly: false }
+    });
+    assert.equal(res.body.data.autoWeekly, false);
+
+    // 点「配对」时顺带开启自动报名（前端该复选框默认勾选）
+    res = await api.request('POST', '/api/matches/opt-in', {
+      user: USER_A,
+      body: { autoWeekly: true }
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.optedIn, true);
+    assert.equal(res.body.data.autoWeekly, true);
+
+    const status = await api.request('GET', '/api/matches/opt-in', { user: USER_A });
+    assert.equal(status.body.data.optedIn, true);
+    assert.equal(status.body.data.autoWeekly, true);
+
+    // 非法类型 → 422
+    res = await api.request('PUT', '/api/matches/opt-in/settings', {
+      user: USER_A,
+      body: { autoWeekly: 'yes' }
+    });
+    assert.equal(res.status, 422);
+  });
+});

@@ -163,6 +163,27 @@ async function main() {
   const host = env.API_HOST || '127.0.0.1';
   const server = http.createServer(runtime.app.handler);
 
+  // 可选：同进程内启用「每周一 00:00（北京时间）自动报名 + 触发匹配」。
+  // 生产更推荐独立进程 `node backend/scripts/matcher.cjs`，避免随 API 重启丢调度。
+  let scheduler = null;
+  if (env.MATCHER_SCHEDULER === '1') {
+    try {
+      const { startWeeklyScheduler } = require('../bootstrap/scheduler.cjs');
+      scheduler = startWeeklyScheduler({
+        repos: runtime.repos,
+        matchingEngine: runtime.engines.matching,
+        logger,
+        clock,
+        limit: Number.parseInt(env.MATCHER_LIMIT || '50', 10)
+      });
+      logger.info('每周匹配调度已启用（Asia/Shanghai 周一 00:00）', {
+        nextRunAt: scheduler.nextRunAt.toISOString()
+      });
+    } catch (error) {
+      logger.warn('每周匹配调度启动失败（API 继续运行）', { code: error && error.code });
+    }
+  }
+
   server.on('error', error => {
     if (error && error.code === 'EADDRINUSE') {
       console.error('[api] 端口 ' + port + ' 已被占用，退出');
@@ -183,6 +204,7 @@ async function main() {
 
   const shutdown = signal => {
     logger.info('收到 ' + signal + '，正在关闭');
+    if (scheduler) scheduler.stop();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
   };
