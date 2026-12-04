@@ -228,15 +228,10 @@ function enterDemoMode(reason) {
   window.REAL_SCREENS.clear();
   state.active = 'home';
   state.history = [];
+  state.banner = null;
   openScreen('home', false);
-  state.banner = {
-    text: reason || '离线演示模式：未连接 Supabase / 产品 API，页面人物与对话均为样例数据。点右上角「退出登录」可回到登录页。',
-    kind: 'warn',
-    action: '回到登录',
-    reload: false,
-    sticky: true
-  };
   render();
+  console.info('[demo] 进入离线演示模式', reason || '');
 }
 
 /* ---------- 我的资料：上两段文本，下照片库 ---------- */
@@ -593,7 +588,7 @@ async function boot() {
     const result = await window.RealFlow.bootstrap().catch(err => ({ error: err }));
     if (result && result.error && result.error.status === 401) {
       state.banner = null;
-      enterDemoMode('开发身份被 API 拒绝：需要本地 loopback + ALLOW_DEV_AUTH=1。当前显示离线演示数据。');
+      enterDemoMode('dev-auth-rejected');
       return;
     }
     if (result && result.error && result.error.network) {

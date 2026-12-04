@@ -119,8 +119,8 @@
   }
   function offlineBlock(id, note) {
     const demo = window.DemoHtml && window.DemoHtml[id] ? window.DemoHtml[id]() : '';
+    console.warn('[offline] 页面 ' + id + ' 显示离线态' + (note ? '：' + note : ''));
     return `<div class="demo-fallback">
-      <div class="notice warn">网络不可用，以下为演示数据，不是你的真实内容。${note ? ' ' + esc(note) : ''}</div>
       ${demo}
       <button class="btn btn-outline" data-retry="__reload" style="margin-top:16px">重新连接</button>
     </div>`;
@@ -2013,15 +2013,15 @@
     } catch (err) {
       if (err.status === 401) return { error: err };
       if (err.network) {
-        setBanner('网络不可用：已切换到演示数据', 'warn', '重新连接');
-        if (state.banner) state.banner.sticky = true;
+        console.warn('[real-flow] 网络不可用，进入离线态', err.message);
+        state.banner = null;
         RS.status.home = 'offline';
         RS.status.profile = 'offline';
         state.profile = state.profile || {};
         return { entry: 'home', offline: true, error: err };
       }
-      setBanner('无法读取账号信息：' + errText(err), 'warn', '重新连接');
-      if (state.banner) state.banner.sticky = true;
+      console.warn('[real-flow] 无法读取账号信息', err.message);
+      state.banner = null;
       RS.status.home = 'error';
       RS.error.home = err;
       return { entry: 'home', error: err };
