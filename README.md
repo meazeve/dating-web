@@ -10,9 +10,10 @@
 
 本仓库处于**准备阶段**，当前内容是前期规划文档（技术选型 + 算法设计 + 落地提示词）。代码尚未开始编写。
 
-- 远端：<https://gitee.com/vast-engineer_0/dating-web>（空仓库）
+- Gitee 远端：<https://gitee.com/vast-engineer_0/dating-web>
+- GitHub 远端：<https://github.com/meazeve/dating-web>
 - 本地路径：`D:\Users\pyz86\Desktop\AI产品\dating APP\gitee`
-- 当前阶段：设计定稿 → 准备首次提交（本轮仅本地准备，不推送）
+- 当前阶段：设计定稿 → 已提交，等待首次推送
 
 ## 核心结论（已定）
 
@@ -70,12 +71,16 @@ L0 硬过滤(SQL) → L1 画像抽取(LLM 一次) → L2 语义粗筛(embedding,
 ## 本地操作
 
 ```bash
-# 状态 / 提交（本轮不推送）
+# 状态 / 提交
 git status
 git add -A
-git commit -m "chore: 初始化仓库，纳入前期规划文档"
+git commit -m "docs: 说明同步远端"
 
-# 将来推送时
-git remote add origin https://gitee.com/vast-engineer_0/dating-web.git
-git push -u origin master
+# 推送：origin = Gitee，github = GitHub（两个远端同时存在）
+git push origin master
+git push github master
+
+# 或在 GitHub Desktop 里直接打开本目录（gitee/），点 Fetch/Push 即同步 GitHub
 ```
+
+未纳入仓库的本地内容：`local-p1/`（本地 Supabase 隔离栈配置与验证脚本）、`supabase/p1_standalone/`（P1 独立验证脚本），保留在本机不入库。
