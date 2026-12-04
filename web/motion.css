@@ -1,0 +1,162 @@
+/* Design preview only. The shared shell owns page/dialog entry animations. */
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .home-motif {
+  animation: match-motif-breathe 2.8s ease-in-out 3;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .home-motif > .icon {
+  animation: match-heart-beat 2.8s ease-in-out 3;
+  transform-origin: center;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .matching-input:first-child {
+  animation: match-input-up 3s ease-in-out infinite;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .matching-input:last-child {
+  animation: match-input-down 3s ease-in-out infinite;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .waiting-dots > i {
+  animation: match-wait-dot 1.35s ease-in-out infinite;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .waiting-dots > i:nth-child(2) {
+  animation-delay: -0.9s;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .waiting-dots > i:nth-child(3) {
+  animation-delay: -0.45s;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .login-art {
+  animation: match-login-float 3.6s ease-in-out 2;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone :is(button, .card[data-go], .record-card) {
+  transition: transform 120ms ease-out, background-color 160ms ease-out,
+    border-color 160ms ease-out, color 160ms ease-out, opacity 160ms ease-out;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone :is(button, .card[data-go], .record-card):not(:disabled):active {
+  transform: scale(0.975);
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone :is(.choice, .choice-button, .gender-option, .option-card[data-choice], .radio-circle) {
+  transition: transform 120ms ease-out, background-color 160ms ease-out,
+    border-color 160ms ease-out, color 160ms ease-out;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .success-mark {
+  animation: match-success-mark 360ms ease-out both;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .success-mark .icon path {
+  stroke-dasharray: 24;
+  animation: match-check-draw 340ms ease-out 100ms both;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .tab-item.active > .icon {
+  animation: match-tab-pop 280ms ease-out;
+  transform-origin: center;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .btn-primary:not(:disabled):hover {
+    background-color: #086be0;
+  }
+
+  body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone :is(.btn-outline, .btn-soft, .card[data-go], .option-card[data-choice]):not(:disabled):hover {
+    border-color: #b8d5ff;
+    background-color: #f5faff;
+  }
+
+  body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone :is(.text-link, .back-button):not(:disabled):hover {
+    opacity: 0.78;
+  }
+}
+
+/* Pausing preserves the current CSS animation frame; the shell pauses WAAPI. */
+body.motion-paused .preview-stage .phone,
+body.motion-paused .preview-stage .phone *,
+body.motion-paused .preview-stage .phone *::before,
+body.motion-paused .preview-stage .phone *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
+/* Explicit off/static modes also keep screenshots free of CSS motion. */
+body:is(.motion-off, .motion-static, .board-shot) .preview-stage .phone,
+body:is(.motion-off, .motion-static, .board-shot) .preview-stage .phone *,
+body:is(.motion-off, .motion-static, .board-shot) .preview-stage .phone *::before,
+body:is(.motion-off, .motion-static, .board-shot) .preview-stage .phone *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preview-stage .phone,
+  .preview-stage .phone *,
+  .preview-stage .phone *::before,
+  .preview-stage .phone *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+
+  .preview-stage .phone :is(button, .card[data-go], .record-card):active {
+    transform: none !important;
+  }
+}
+
+@keyframes match-motif-breathe {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.025); opacity: 0.94; }
+}
+
+@keyframes match-heart-beat {
+  0%, 22%, 46%, 100% { transform: scale(1); }
+  32% { transform: scale(1.08); }
+  39% { transform: scale(1.015); }
+}
+
+@keyframes match-input-up {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes match-input-down {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(3px); }
+}
+
+@keyframes match-wait-dot {
+  0%, 70%, 100% { opacity: 0.35; transform: translateY(0); }
+  35% { opacity: 1; transform: translateY(-2px); }
+}
+
+@keyframes match-login-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@keyframes match-success-mark {
+  0% { transform: scale(0.92); opacity: 0.75; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes match-check-draw {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes match-tab-pop {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+}
+
+.viewer-tools .tool-btn:disabled { opacity: 0.5; cursor: default; }
+@media (max-width: 720px) {
+  .viewer-top { flex-wrap: wrap; gap: 12px; }
+  .viewer-tools { width: 100%; justify-content: flex-start; }
+}

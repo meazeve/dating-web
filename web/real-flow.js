@@ -1,0 +1,2117 @@
+/*
+ * web/real-flow.js —— 把端到端主路径从演示数据切到真实产品 API（Lane E）
+ *
+ * 只依赖 window.API（api-client.js）与 cloud.js 的 KB（Auth/Storage）。
+ * 页面结构、样式与导航沿用原型；未接通的页面继续保留「演示数据」角标。
+ * 每页都有：加载态 / 空态 / 错误态；网络断开时回退到 DemoHtml 并明确标注。
+ */
+(() => {
+  const API = window.API;
+  const { esc, toast, openScreen, render, state } = window;
+  const D = window.D;
+  const KB = window.KB;
+
+  /* ---------- 页面级状态 ---------- */
+  const RS = window.RealState = {
+    data: {},        // 接口返回的数据
+    status: {},      // idle | loading | ready | offline | error
+    error: {},
+    matchId: null,
+    dateId: null,
+    onboard: null,
+    lastAction: null
+  };
+
+  const ICON = (name, size = 20) => D.icon(name, size);
+  const DEV = !!window.DEV_USER_ID || new URLSearchParams(location.search).get('dev') === '1';
+  const CONSENT_VERSION = window.CONSENT_VERSION || '2026-12-01';
+  const CONSENT_TYPES = ['terms', 'privacy', 'ai_agent'];
+
+  const FIELD_LABELS = {
+    display_name: '称呼', gender: '性别', birth_date: '出生日期', city: '常住城市',
+    height_cm: '身高', education_level: '学历', occupation: '职业',
+    relationship_status: '期待的恋爱状态', wants_kids: '是否要孩子',
+    bio_text: '关于我', expect_text: '我想认识的人', gender_preference: '想认识的人的性别'
+  };
+  const MOCK_ONLY = ['gender', 'profile-input', 'photos', 'demo'];
+
+  /* 状态 → 文案的映射放在 flow-logic.js（纯函数，可单测），这里只取别名 */
+  const FL = window.FlowLogic;
+  const { MATCH_TEXT, DATE_TEXT, ADMISSION_TEXT, REPORT_TEXT } = FL;
+  const errText = FL.errText;
+  const { fmtDate, fmtClock, fmtWhen } = FL;
+
+  /* ---------- 通用工具 ---------- */
+
+  /* 日期输入框用上海时区的 YYYY-MM-DD，避免 UTC 跨天把最早可选日算早一天 */
+  function shDate(offsetDays) {
+    const d = new Date(Date.now() + (offsetDays || 0) * 86400000);
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(d);
+    } catch (_) {
+      return d.toISOString().slice(0, 10);
+    }
+  }
+  function newUuid() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+      const r = (Math.random() * 16) | 0;
+      return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+    });
+  }
+  function firstPhoto(peer) {
+    const photo = peer && Array.isArray(peer.photos) ? peer.photos.find(p => p && p.url) : null;
+    return photo ? photo.url : null;
+  }
+  function peerAvatar(peer, size = 44) {
+    const url = firstPhoto(peer);
+    if (url) return `<img class="avatar" src="${esc(url)}" alt="${esc(peer.displayName || '对方')}的照片" style="width:${size}px;height:${size}px">`;
+    const initial = (peer && peer.displayName ? peer.displayName.trim().charAt(0) : '·') || '·';
+    return `<span class="peer-placeholder" aria-hidden="true" style="width:${size}px;height:${size}px">${esc(initial)}</span>`;
+  }
+  function statusTag(text) { return `<span class="tag">${esc(text)}</span>`; }
+
+  /* 匹配理由有两种形状：契约里的字符串，或 {kind,text,evidence} 结构。
+     统一取文本，否则直接 esc(对象) 会渲染成 [object Object]。 */
+  function reasonText(reason) {
+    if (typeof reason === 'string') return reason;
+    if (reason && typeof reason.text === 'string') return reason.text;
+    return '';
+  }
+  function reasonsText(reasons) {
+    return (Array.isArray(reasons) ? reasons : []).map(reasonText).filter(Boolean);
+  }
+
+  /* ---------- 加载 / 错误 / 空态 ---------- */
+
+  function loadingBlock(text) {
+    return `<div class="real-state">
+      <div class="waiting-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+      <p class="small muted">${esc(text || '正在加载…')}</p>
+    </div>`;
+  }
+  function errorBlock(err, retryKey, extra = '') {
+    const consent = err && err.code === 'CONSENT_REQUIRED'
+      ? `<button class="btn btn-outline" data-consent-grant>同意用户协议 / 隐私政策 / AI 对话并继续</button>`
+      : '';
+    return `<div class="stack">
+      <div class="empty-panel" style="padding-top:40px">
+        <div class="status-symbol">${ICON('clock', 30)}</div>
+        <h2>暂时无法加载</h2>
+        <p>${esc(errText(err))}</p>
+      </div>
+      ${extra}
+      ${consent}
+      ${retryKey ? `<button class="btn btn-outline" data-retry="${esc(retryKey)}">重试</button>` : ''}
+      <button class="btn btn-ghost" data-go="home">返回心动</button>
+      ${err && err.requestId ? `<p class="tiny muted" style="text-align:center">requestId: ${esc(err.requestId)}</p>` : ''}
+    </div>`;
+  }
+  function emptyBlock({ icon = 'heart', title, text = '', actions = '' }) {
+    return `<div class="stack">
+      <div class="empty-panel" style="padding-top:40px">
+        <div class="status-symbol">${ICON(icon, 32)}</div>
+        <h2>${esc(title)}</h2>
+        <p>${text}</p>
+      </div>
+      ${actions}
+    </div>`;
+  }
+  function offlineBlock(id, note) {
+    const demo = window.DemoHtml && window.DemoHtml[id] ? window.DemoHtml[id]() : '';
+    return `<div class="demo-fallback">
+      <div class="notice warn">网络不可用，以下为演示数据，不是你的真实内容。${note ? ' ' + esc(note) : ''}</div>
+      ${demo}
+      <button class="btn btn-outline" data-retry="__reload" style="margin-top:16px">重新连接</button>
+    </div>`;
+  }
+  function setBanner(text, kind, action) {
+    state.banner = text ? { text, kind: kind || '', action: action || null } : null;
+  }
+
+  /* ---------- 数据加载 ---------- */
+
+  const FETCHERS = {
+    me: () => API.me(),
+    home: () => API.home(),
+    optin: () => API.optInStatus(),
+    profile: () => API.getProfile(),
+    currentMatch: () => API.currentMatch(),
+    matchDetail: () => API.getMatch(RS.matchId),
+    matches: () => API.listMatches({ status: 'all', limit: 20 }),
+    datesUpcoming: () => API.listDates('upcoming'),
+    datesCompleted: () => API.listDates('completed'),
+    datesCancelled: () => API.listDates('cancelled'),
+    dateDetail: () => API.getDate(RS.dateId),
+    feedbackList: () => API.listFeedback(),
+    notifications: () => API.notifications({ limit: 20 })
+  };
+  const inflight = {};
+
+  async function load(key, fetcher, options = {}) {
+    if (inflight[key] && !options.force) return inflight[key];
+    if (!options.silent) { RS.status[key] = 'loading'; render(); }
+    const task = (async () => {
+      try {
+        const data = await fetcher();
+        RS.data[key] = data;
+        RS.error[key] = null;
+        RS.status[key] = 'ready';
+        return { ok: true, data };
+      } catch (err) {
+        RS.error[key] = err;
+        RS.status[key] = err && err.network ? 'offline' : 'error';
+        return { ok: false, error: err };
+      } finally {
+        delete inflight[key];
+        if (!options.silent) render();
+      }
+    })();
+    inflight[key] = task;
+    return task;
+  }
+
+  async function ensure(key, fetcher) {
+    const status = RS.status[key];
+    /* 只有「没加载过」才自动拉取；loading/ready/offline/error 都交给重试按钮，
+       否则 mount → load → render → mount 会形成死循环。 */
+    if (status && status !== 'idle') return { ok: status === 'ready', cached: true };
+    return load(key, fetcher);
+  }
+
+  function bindRetries(refresh) {
+    document.querySelectorAll('[data-retry]').forEach(btn => {
+      btn.onclick = () => {
+        if (btn.dataset.retry === '__reload') {
+          const key = refresh ? refresh() : null;
+          if (key) { RS.status[key] = 'idle'; ensure(key, FETCHERS[key]); }
+          return;
+        }
+        retry(btn.dataset.retry);
+      };
+    });
+    /* 缺授权时（CONSENT_REQUIRED）给一个明确的「同意并继续」，不靠静默自动授权 */
+    document.querySelectorAll('[data-consent-grant]').forEach(btn => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await API.consents(CONSENT_TYPES);
+          toast('已记录授权');
+          const key = refresh ? refresh() : null;
+          if (key) { RS.status[key] = 'idle'; retry(key); }
+        } catch (err) {
+          toast(errText(err));
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    });
+  }
+  function retry(key) {
+    RS.status[key] = 'idle';
+    const fetcher = FETCHERS[key];
+    if (fetcher) load(key, fetcher, { force: true });
+  }
+
+  /* 写操作成功后让聚合页失效，避免回到首页/约会列表看到旧状态 */
+  function invalidateHome() {
+    RS.status.home = 'idle';
+    RS.error.home = null;
+  }
+  function invalidateDates() {
+    ['datesUpcoming', 'datesCompleted', 'datesCancelled'].forEach(key => {
+      RS.status[key] = 'idle';
+      RS.error[key] = null;
+    });
+  }
+
+  /* ---------- 轮询 ---------- */
+  let pollTimer = null;
+  function stopPoll() { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } }
+  function schedulePoll(fn, ms) {
+    stopPoll();
+    pollTimer = setTimeout(() => {
+      pollTimer = null;
+      if (document.hidden) { schedulePoll(fn, ms); return; }
+      Promise.resolve().then(fn).catch(err => console.error('[poll]', err));
+    }, ms);
+  }
+  window.ScreenRuntime = {
+    leave() {
+      stopPoll();
+      watchingMatch = false;
+      waitingPoll = false;
+      /* 开发者/离线演示的横幅是全局的（sticky），只清页面级网络错误提示 */
+      if (!state.banner || !state.banner.sticky) setBanner(null);
+    }
+  };
+
+  /* ---------- 首页 ---------- */
+
+  function devPanel() {
+    return `<div class="soft-card stack-sm" style="margin-top:6px">
+      <div class="row between"><strong class="small">开发调试</strong>${DEV ? statusTag('DEV') : ''}</div>
+      <p class="tiny muted">触发一次匹配（POST /api/matching/run，需要 admin 或 ops 角色）。仅本地开发使用，失败会明确提示。</p>
+      <button class="btn btn-soft btn-sm" id="dev-run-match" ${DEV ? '' : 'disabled'}>触发匹配（仅开发）</button>
+      <p class="tiny muted" id="dev-run-result" role="status" aria-live="polite"></p>
+    </div>`;
+  }
+
+  function homeHtml() {
+    const status = RS.status.home;
+    if (status === 'offline') return offlineBlock('home');
+    if (status === 'error') return errorBlock(RS.error.home, 'home');
+    if (status !== 'ready') return loadingBlock('正在读取你的匹配状态…');
+    const home = RS.data.home || {};
+    const me = home.me || {};
+    const onboarding = home.onboarding || {};
+    const eligibility = home.eligibility || {};
+    const match = home.match;
+    const unread = home.notifications && home.notifications.unread ? Number(home.notifications.unread) : 0;
+    const upcoming = (home.dates && home.dates.upcoming) || [];
+    const pending = (home.dates && home.dates.pendingFeedback) || [];
+
+    let onboardingCard = '';
+    if (!onboarding.completed) {
+      onboardingCard = `<div class="notice warn">
+        资料还没收集完，补齐后才能进入匹配池。
+        <button class="text-link" data-go="onboard-chat">继续资料收集</button>
+      </div>`;
+    } else if (!onboarding.eligible) {
+      const reason = ADMISSION_TEXT[onboarding.reason] || onboarding.reason || '暂不满足入池条件';
+      onboardingCard = `<div class="notice warn">${esc(reason)}<button class="text-link" data-go="onboard-chat">查看资料</button></div>`;
+    }
+
+    let matchCard = '';
+    if (match) {
+      const reasons = reasonsText(match.reasons).slice(0, 3);
+      matchCard = `<section class="card stack-sm">
+        <div class="row between">
+          <div class="person-line">${peerAvatar(match.peer, 48)}<div>
+            <strong>${esc(match.peer && match.peer.displayName || '对方')}</strong>
+            <p class="tiny muted">${esc([match.peer && match.peer.ageBand, match.peer && match.peer.city].filter(Boolean).join(' · ') || '资料对方已隐藏')}</p>
+          </div></div>
+          ${statusTag(MATCH_TEXT[match.status] || match.status)}
+        </div>
+        ${reasons.length ? `<ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : '<p class="tiny muted">分身还没给出理由</p>'}
+        <div class="action-pair">
+          <button class="btn btn-outline" data-open-match="${esc(match.id)}" data-open-match-target="dialogue">完整分身对话</button>
+          <button class="btn btn-primary" data-open-match="${esc(match.id)}" data-open-match-target="recommendation">看匹配结果</button>
+        </div>
+      </section>`;
+    } else {
+      const canMatch = eligibility.canMatch;
+      const optin = RS.data.optin || {};
+      const optedIn = Boolean(optin.optedIn);
+      const autoWeekly = Boolean(optin.autoWeekly);
+      const statusText = !canMatch ? '暂不可匹配' : (optedIn ? '已报名' : '未报名');
+      matchCard = `<section class="card stack-sm">
+        <div class="row between"><strong>本周匹配</strong>${statusTag(statusText)}</div>
+        <p class="small muted">${canMatch
+          ? (optedIn
+            ? '你已报名本周匹配。匹配在每周一 00:00 自动运行，有合适的人会出现在这里。'
+            : '报名后才能进入本周匹配池；匹配在每周一 00:00 自动运行。')
+          : esc(ADMISSION_TEXT[eligibility.reason] || eligibility.reason || '资料或授权还不完整')}</p>
+        ${canMatch ? `
+        <div class="action-pair">
+          <button class="btn ${optedIn ? 'btn-soft' : 'btn-primary'}" data-optin-enroll ${optedIn ? 'disabled' : ''}>${optedIn ? '已报名本周匹配' : '报名本周匹配'}</button>
+        </div>
+        <label class="optin-check"><input type="checkbox" data-optin-auto-enroll ${autoWeekly ? 'checked' : ''}><span>自动每周进入配对池子</span></label>
+        <div class="action-pair" style="margin-top:6px">
+          <button class="btn btn-outline" data-optin-pair>开始配对</button>
+        </div>
+        <label class="optin-check"><input type="checkbox" data-optin-auto-pair checked><span>自动报名（点击配对即报名进入配对池）</span></label>
+        ` : `<div class="action-pair"><button class="btn btn-primary" data-go="onboard-chat">完善资料</button></div>`}
+      </section>`;
+    }
+
+    const summary = [];
+    if (upcoming.length) summary.push(`待赴约 ${upcoming.length} 个`);
+    if (pending.length) summary.push(`待反馈 ${pending.length} 个`);
+
+    return `<section class="stack home-real">
+      <header class="row between">
+        <div>
+          <p class="tiny muted">我的分身</p>
+          <h1 class="page-title">你好，${esc(me.displayName || state.profile?.display_name || '你')}</h1>
+        </div>
+        <button class="btn btn-soft btn-sm" style="width:auto" data-go="notifications">通知${unread ? ` · ${unread}` : ''}</button>
+      </header>
+      ${onboardingCard}
+      ${matchCard}
+      ${summary.length ? `<p class="small muted">${esc(summary.join('，'))} · <button class="text-link" data-go="dates">查看约会</button></p>` : ''}
+      <div class="row" style="gap:10px">
+        <button class="btn btn-soft btn-sm" data-go="me">我的资料</button>
+        <button class="btn btn-soft btn-sm" data-go="records">匹配记录</button>
+        <button class="btn btn-soft btn-sm" data-go="safety">安全中心</button>
+      </div>
+      ${DEV ? devPanel() : ''}
+    </section>`;
+  }
+
+  /* 本周报名 + 自动报名偏好（产品决策：每周一 00:00 清空，重新报名） */
+  async function doOptIn(btn, autoWeekly) {
+    if (btn) btn.disabled = true;
+    try {
+      await API.optIn(autoWeekly);
+      toast('已报名本周匹配');
+      RS.status.optin = 'idle';
+      RS.error.optin = null;
+      invalidateHome();
+      await Promise.all([
+        load('optin', FETCHERS.optin, { force: true, silent: true }),
+        load('home', FETCHERS.home, { force: true, silent: true })
+      ]);
+      render();
+      return true;
+    } catch (err) {
+      toast(errText(err));
+      return false;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function bindOptin() {
+    document.querySelectorAll('[data-optin-enroll]').forEach(btn => {
+      btn.onclick = () => {
+        const auto = document.querySelector('[data-optin-auto-enroll]');
+        doOptIn(btn, auto ? Boolean(auto.checked) : false);
+      };
+    });
+    document.querySelectorAll('[data-optin-pair]').forEach(btn => {
+      btn.onclick = async () => {
+        const auto = document.querySelector('[data-optin-auto-pair]');
+        const ok = await doOptIn(btn, auto ? Boolean(auto.checked) : true);
+        if (ok) openScreen('matching');
+      };
+    });
+    document.querySelectorAll('[data-optin-auto-enroll]').forEach(cb => {
+      cb.onchange = async () => {
+        const next = Boolean(cb.checked);
+        cb.disabled = true;
+        try {
+          await API.updateOptInSettings(next);
+          toast(next ? '已开启：每周一自动进入配对池' : '已关闭每周自动报名');
+          await load('optin', FETCHERS.optin, { force: true, silent: true });
+          render();
+        } catch (err) {
+          cb.checked = !next;
+          toast(errText(err));
+        } finally {
+          cb.disabled = false;
+        }
+      };
+    });
+  }
+
+  window.ScreenHooks.home = () => {
+    bindRetries(() => 'home');
+    bindOpeners();
+    document.getElementById('dev-run-match')?.addEventListener('click', runMatching);
+    bindOptin();
+    ensure('home', FETCHERS.home);
+    ensure('optin', FETCHERS.optin);
+  };
+
+  /* 统一绑定「点开某个匹配 / 约会」，首页与记录页共用 */
+  function bindOpeners() {
+    document.querySelectorAll('[data-open-match]').forEach(node => {
+      node.onclick = () => {
+        RS.matchId = node.dataset.openMatch;
+        RS.status.matchDetail = 'idle';
+        openScreen(node.dataset.openMatchTarget || 'match-detail');
+      };
+    });
+    document.querySelectorAll('[data-open-date]').forEach(node => {
+      node.onclick = () => {
+        RS.dateId = node.dataset.openDate;
+        RS.status.dateDetail = 'idle';
+        const active = state.active;
+        openScreen(active === 'dates-done' ? 'date-history' : 'date-confirmed');
+      };
+    });
+  }
+
+  async function runMatching() {
+    const btn = document.getElementById('dev-run-match');
+    const out = document.getElementById('dev-run-result');
+    if (btn) btn.disabled = true;
+    if (out) out.textContent = '正在触发匹配…';
+    try {
+      const result = await API.matchingRun('all');
+      const counts = (result && result.counts) || {};
+      const text = `已完成：候选 ${counts.candidates ?? 0}，入围 ${counts.dialoguesStarted ?? 0}，发布 ${counts.matchesPublished ?? 0}`;
+      if (out) out.textContent = text;
+      toast('匹配已运行');
+      RS.status.home = 'idle';
+      ensure('home', FETCHERS.home);
+    } catch (err) {
+      const text = `触发失败：${errText(err)}${err.status === 403 ? '（需要 admin/ops 角色）' : ''}`;
+      if (out) out.textContent = text;
+      toast(text);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /* ---------- 匹配中（轮询 /matches/current，不假跳转） ---------- */
+  let watchingMatch = false;
+
+  function matchingHtml() {
+    const status = RS.status.currentMatch;
+    if (status === 'offline') return offlineBlock('matching');
+    if (status === 'error' && RS.error.currentMatch && !RS.error.currentMatch.network) {
+      return errorBlock(RS.error.currentMatch, 'currentMatch', '<p class="tiny muted" style="text-align:center">匹配服务暂时不可用，资料已保留。</p>');
+    }
+    const hasMatch = !!(RS.data.currentMatch && RS.data.currentMatch.match);
+    const phase = FL.matchPhase({ status, hasMatch });
+    const scanning = `<section class="matching-page matching-refined">
+      <header class="matching-heading"><h1>正在查询<br>本周的匹配结果</h1></header>
+      <div class="matching-scene" aria-hidden="true">
+        <div class="matching-halo"></div><div class="matching-orbit"></div>
+        <article class="match-profile-card match-card-self"><span class="match-card-icon">${ICON('person', 25)}</span><strong>我是谁</strong><span class="match-card-lines"><i></i><i></i><i></i></span></article>
+        <article class="match-profile-card match-card-wish"><span class="match-card-icon">${ICON('heart', 25)}</span><strong>我想找谁</strong><span class="match-card-lines"><i></i><i></i><i></i></span></article>
+        <div class="matching-heart">${ICON('heart', 28)}</div>
+      </div>
+      <div class="matching-status" role="status"><div class="waiting-dots" aria-hidden="true"><i></i><i></i><i></i></div><p>首次结果加载中，之后每 4 秒自动刷新一次</p></div>
+      <div class="matching-exit">${D.link('稍后再看', 'home')}</div>
+      ${DEV ? devPanel() : ''}
+    </section>`;
+    if (phase !== 'waiting') return scanning;
+    return `<section class="stack matching-page matching-refined">
+      <header class="matching-heading"><h1>本周还没有<br>新的匹配结果</h1></header>
+      <div class="soft-card stack-sm">
+        <div class="row between"><strong class="small">当前状态</strong>${statusTag('等待中')}</div>
+        <p class="small muted">匹配按周期在后台运行。有合适的人时，结果会出现在这里，也会发通知给你。</p>
+        <p class="tiny muted">已经刷新 3 次，暂时没有新结果。可以稍后再来看，或让运营/开发触发一次匹配。</p>
+      </div>
+      <button class="btn btn-primary" data-retry="currentMatch">再刷新一次</button>
+      <button class="btn btn-outline" data-go="home">返回心动</button>
+      ${DEV ? devPanel() : ''}
+    </section>`;
+  }
+
+  window.ScreenHooks.matching = () => {
+    bindRetries(() => 'currentMatch');
+    document.getElementById('dev-run-match')?.addEventListener('click', runMatching);
+    if (!watchingMatch) { watchingMatch = true; watchMatch.attempts = 0; watchMatch(); }
+  };
+
+  async function watchMatch() {
+    if (!watchingMatch) return;
+    if (state.active !== 'matching') { watchingMatch = false; return; }
+    const res = await load('currentMatch', FETCHERS.currentMatch, { silent: true });
+    if (!watchingMatch) return;
+    if (state.active !== 'matching') { watchingMatch = false; return; }
+    if (!res.ok) {
+      watchingMatch = false;
+      if (res.error && res.error.network) { RS.status.currentMatch = 'offline'; render(); }
+      else { RS.status.currentMatch = 'error'; RS.error.currentMatch = res.error; render(); }
+      return;
+    }
+    const match = res.data && res.data.match;
+    if (match) {
+      watchingMatch = false;
+      RS.matchId = match.id;
+      openScreen('recommendation');
+      return;
+    }
+    watchMatch.attempts = (watchMatch.attempts || 0) + 1;
+    RS.status.currentMatch = 'ready';
+    if (watchMatch.attempts >= 3) {
+      /* 不假跳转成功页：停在匹配页展示真实「暂无匹配」状态与刷新/触发入口 */
+      watchingMatch = false;
+      watchMatch.attempts = 0;
+      render();
+      return;
+    }
+    render();
+    schedulePoll(watchMatch, 4000);
+  }
+
+  /* ---------- 匹配详情 ---------- */
+
+  async function ensureMatchDetail(force) {
+    if (!force) {
+      const st = RS.status.matchDetail;
+      const detail = RS.data.matchDetail;
+      /* 详情还没落到 RS.data 时也算「同一目标」：否则 matchId 已设置、detail 为空会让
+         same 变成 falsy，loading 守卫失效 → mount→load→render 无限循环。 */
+      const same = !RS.matchId || !detail || (detail.match && detail.match.id === RS.matchId);
+      if (st === 'ready' && same) return { ok: true, cached: true };
+      /* loading/offline/error 时不再自动重拉，避免 mount→load→render 死循环 */
+      if (st && st !== 'idle' && same) return { ok: false, cached: true, error: RS.error.matchDetail };
+    }
+    if (!RS.matchId) {
+      const cur = await load('currentMatch', FETCHERS.currentMatch, { force: true, silent: true });
+      if (!cur.ok) return cur;
+      RS.matchId = cur.data && cur.data.match ? cur.data.match.id : null;
+    }
+    if (!RS.matchId) return { ok: false, error: { code: 'NOT_FOUND', message: '当前没有可查看的匹配' } };
+    return load('matchDetail', FETCHERS.matchDetail, { force });
+  }
+
+  function matchDetailStatusBlock(id) {
+    const status = RS.status.matchDetail;
+    if (status === 'offline') return offlineBlock(id || 'recommendation');
+    if (status === 'error') {
+      const err = RS.error.matchDetail;
+      if (err && err.code === 'NOT_FOUND') {
+        return emptyBlock({
+          icon: 'heart', title: '这次匹配暂时看不了',
+          text: '可能已经被取消或过期。',
+          actions: '<button class="btn btn-outline" data-go="home">返回心动</button>'
+        });
+      }
+      return errorBlock(err, 'matchDetail');
+    }
+    return null;
+  }
+
+  function reasonsList(reasons) {
+    const list = reasonsText(reasons);
+    if (!list.length) return '<p class="tiny muted">分身还没有给出匹配理由。</p>';
+    return `<section class="recommend-reasons">
+      <h2 class="reason-heading">${ICON('heart', 17)}为什么值得见</h2>
+      <ul class="reasons">${list.map(r => `<li><span class="reason-mark">${ICON('check', 12)}</span><span class="reason-copy">${esc(r)}</span></li>`).join('')}</ul>
+    </section>`;
+  }
+
+  /* ---------- 决策辅助面板（dialogue.decisionSupport，追加信息） ---------- */
+
+  /* 归一化后的中文档位（低/中/高）→ 徽标配色用的小写档位 */
+  const DS_LEVEL = { '低': 'low', '中': 'medium', '高': 'high' };
+  const DS_MAX_EVIDENCE_ROWS = 2;
+
+  /*
+   * 只读展示：不参与 accept/decline、不显示分数或百分比、不把推断写成事实。
+   * 无数据（null / 旧会话 / 开关关闭）时返回空串，不留空卡片。
+   */
+  function decisionSupportHtml(ds) {
+    const view = FL.decisionSupportView(ds);
+    if (!view) return '';
+    if (!view.inferences.length && !view.tradeoffs.length) return '';
+    const inferences = view.inferences.map(item => {
+      const level = DS_LEVEL[item.confidenceLabel] || 'low';
+      const quotes = item.evidence.slice(0, DS_MAX_EVIDENCE_ROWS).map(entry => `<p class="ds-quote">「${esc(entry.quote)}」${entry.round ? `<span class="ds-round">第 ${esc(entry.round)} 轮</span>` : ''}</p>`).join('');
+      const needsReview = item.sensitive === true || item.decisionUseLabel === 'human_review_only';
+      const warn = needsReview ? `<p class="ds-warn">${ICON('shield', 13)}<span>这条涉及敏感判断，需你本人确认，不作为决策依据</span></p>` : '';
+      return `<li class="ds-item">
+          <div class="ds-item-head"><strong class="ds-label">${esc(item.label)}</strong><span class="ds-confidence ${level}">置信度 ${esc(item.confidenceLabel)}</span></div>
+          <p class="ds-hypothesis">${esc(item.hypothesis)}</p>
+          ${quotes ? `<blockquote class="ds-evidence">${quotes}</blockquote>` : ''}
+          ${warn}
+        </li>`;
+    }).join('');
+    const tradeoffs = view.tradeoffs.map(item => {
+      const level = DS_LEVEL[item.severityLabel] || 'low';
+      return `<li class="ds-tradeoff">
+          <div class="ds-tradeoff-head"><span class="ds-type">${esc(item.typeLabel)}</span><span class="ds-severity ${level}">程度 ${esc(item.severityLabel)}</span></div>
+          <p class="ds-summary">${esc(item.summary)}</p>
+        </li>`;
+    }).join('');
+    return `<section class="ds-panel" aria-label="AI 的额外观察">
+        <header class="ds-head"><strong class="ds-title">AI 的额外观察</strong><span class="ds-sub">仅供参考，不是结论</span></header>
+        <p class="ds-disclaimer">${esc(view.disclaimer)}</p>
+        ${inferences ? `<ul class="ds-list">${inferences}</ul>` : ''}
+        ${tradeoffs ? `<ul class="ds-list ds-tradeoffs">${tradeoffs}</ul>` : ''}
+        <p class="ds-foot">AI 不做取舍，见不见由你决定</p>
+      </section>`;
+  }
+
+  function decisionBlock(detail) {
+    const match = detail.match || {};
+    const my = (detail.me && detail.me.decision) || match.myDecision || 'pending';
+    const peer = detail.peerDecision || (RS.data.decision && RS.data.decision.peerDecision) || null;
+    const date = detail.date;
+    const summary = FL.decisionSummary({ matchStatus: match.status, myDecision: my, peerDecision: peer });
+    /* 双方状态：本人未表态前不展示对方的具体选择（契约 §9.7） */
+    const statusRow = `<div class="decision-row" role="group" aria-label="双方的见面意愿">
+      <span class="${my === 'accept' ? 'on' : ''}">${esc(summary.mine)}</span>
+      <span class="${summary.peerVisible ? 'on' : ''}">${esc(summary.peer)}</span>
+    </div>`;
+    if (match.status === 'awaiting_decision' || match.status === 'dialogue_running' || match.status === 'pending_dialogue') {
+      if (my === 'accept') {
+        return `${statusRow}<div class="saved-decision"><strong>你已选择愿意见面</strong>等待对方回应</div>
+          <button class="btn btn-outline" data-go="waiting">查看见面进展</button>`;
+      }
+      if (match.status !== 'awaiting_decision') {
+        return `${statusRow}<div class="notice warn">分身对话还在进行中，完成后才能表态。</div>
+          <button class="btn btn-outline" data-go="matching">刷新状态</button>`;
+      }
+      return `${statusRow}<div class="action-pair">
+        <button class="btn btn-outline" id="dec-decline">暂时不见</button>
+        <button class="btn btn-primary" id="dec-accept">${ICON('heart', 17)}<span>愿意见面</span></button>
+      </div>
+      <p class="tiny muted" style="text-align:center">对方只有在你表态后才会看到你的选择</p>`;
+    }
+    if (match.status === 'mutual_yes') {
+      if (date && date.proposals && date.proposals.length) {
+        const mine = date.proposerId === (detail.me && detail.me.userId);
+        return `${statusRow}<div class="saved-decision"><strong>你们都愿意见面</strong>${date.selectedProposalId ? '方案已选定' : (mine ? '等待对方选择方案' : '对方已提供方案，去选择')}</div>
+          <button class="btn btn-primary" data-go="${date.selectedProposalId ? 'date-confirmed' : (mine ? 'date-sent' : 'date-pick')}">${date.selectedProposalId ? '查看约会' : (mine ? '查看我的方案' : '选择见面方案')}</button>`;
+      }
+      return `${statusRow}<div class="saved-decision"><strong>你们都愿意见面</strong>接下来提供 3–5 个时间和地点</div>
+        <button class="btn btn-primary" data-go="date-edit">安排约会</button>`;
+    }
+    return `${statusRow}<div class="notice warn">${esc(MATCH_TEXT[match.status] || '本次匹配已结束')}</div>
+      <button class="btn btn-outline" data-go="records">查看匹配记录</button>`;
+  }
+
+  function recommendationHtml() {
+    const blocked = matchDetailStatusBlock('recommendation');
+    if (blocked) return blocked;
+    const detail = RS.data.matchDetail || {};
+    if (RS.status.matchDetail !== 'ready') return loadingBlock('正在读取这次匹配…');
+    const peer = detail.peer || {};
+    const match = detail.match || {};
+    const photo = firstPhoto(peer);
+    return `<div class="stack">
+      <article class="recommend-card recommend-refined">
+        ${photo ? `<img class="recommend-photo" src="${esc(photo)}" alt="${esc(peer.displayName || '对方')}的照片">` : `<div class="recommend-photo peer-photo-empty">${ICON('person', 42)}</div>`}
+        <div class="recommend-identity">
+          <div class="person-line"><h1 class="person-name">${esc(peer.displayName || '对方')}</h1><span class="person-age">${esc(peer.ageBand || '')}</span></div>
+          <p class="person-meta">${esc([peer.city, peer.occupation].filter(Boolean).join(' · ') || '城市未公开')}</p>
+        </div>
+        <div class="recommend-body">
+          ${match.score ? `<p class="tiny muted">匹配度 ${Math.round(Number(match.score) * 100)}%</p>` : ''}
+          ${reasonsList(match.reasons)}
+          ${decisionSupportHtml(detail.dialogue && detail.dialogue.decisionSupport)}
+          ${detail.dialogue && detail.dialogue.summary ? `<aside class="attention"><div class="attention-title">${ICON('message', 15)}<strong>分身对话的结论</strong></div><p>${esc(detail.dialogue.summary)}</p></aside>` : ''}
+          ${decisionBlock(detail)}
+        </div>
+      </article>
+      <div class="row" style="gap:10px">
+        <button class="btn btn-soft btn-sm" data-go="dialogue">完整分身对话</button>
+        <button class="btn btn-soft btn-sm" data-go="safety">举报 / 拉黑</button>
+      </div>
+    </div>`;
+  }
+
+  window.ScreenHooks.recommendation = () => {
+    bindRetries(() => 'matchDetail');
+    ensureMatchDetail().catch(() => {});
+    document.getElementById('dec-accept')?.addEventListener('click', () => decide('accept'));
+    document.getElementById('dec-decline')?.addEventListener('click', () => decide('decline'));
+  };
+
+  window.ScreenHooks['match-detail'] = window.ScreenHooks.recommendation;
+
+  async function decide(decision) {
+    if (!RS.matchId) return toast('没有可操作的匹配');
+    const buttons = document.querySelectorAll('#dec-accept,#dec-decline');
+    buttons.forEach(b => { b.disabled = true; });
+    try {
+      const result = await API.decide(RS.matchId, decision);
+      toast(decision === 'accept' ? '已表达见面意愿' : '已选择暂时不见');
+      RS.data.decision = result;
+      RS.status.matchDetail = 'idle';
+      invalidateHome();
+      invalidateDates();
+      if (result && (result.mutual || result.status === 'mutual_yes')) openScreen('female-ready');
+      else if (decision === 'accept') openScreen('waiting');
+      else openScreen('records');
+    } catch (err) {
+      toast(errText(err));
+      if (err.code === 'DECISION_CLOSED' || err.code === 'CONFLICT' || err.code === 'STATE_INVALID') {
+        RS.status.matchDetail = 'idle';
+        ensureMatchDetail(true);
+      }
+    } finally {
+      buttons.forEach(b => { b.disabled = false; });
+    }
+  }
+
+  /* ---------- 分身对话 ---------- */
+
+  function dialogueHtml() {
+    const blocked = matchDetailStatusBlock('dialogue');
+    if (blocked) return blocked;
+    if (RS.status.matchDetail !== 'ready') return loadingBlock('正在读取分身对话…');
+    const detail = RS.data.matchDetail || {};
+    const peer = detail.peer || {};
+    const match = detail.match || {};
+    const dialogue = detail.dialogue || {};
+    const messages = Array.isArray(dialogue.messages) ? dialogue.messages : [];
+    /* speaker 是 a_agent/b_agent，对应 match 的 user_a/user_b。契约里没有回传
+       “我是 a 还是 b”，只有能被证实时才标「我的/对方」，否则用中性代号，不猜。 */
+    const myId = (detail.me && detail.me.userId) || (RS.data.me && RS.data.me.id) || null;
+    const aId = match.userA || match.user_a || null;
+    const bId = match.userB || match.user_b || null;
+    let mySide = match.mySide || (detail.me && detail.me.side) || null;
+    if (!mySide && myId && aId) mySide = myId === aId ? 'a' : (myId === bId ? 'b' : null);
+    const speakerLabel = speaker => {
+      const side = String(speaker || '').charAt(0).toLowerCase();
+      if (!(side === 'a' || side === 'b')) return '分身';
+      if (mySide === 'a' || mySide === 'b') return side === mySide ? '我的 AI 分身' : '对方的 AI 分身';
+      return `AI 分身 ${side.toUpperCase()}`;
+    };
+    const body = messages.length
+      ? messages.map(m => {
+        const side = String(m.speaker || '').charAt(0).toLowerCase();
+        const mine = mySide && side === mySide;
+        return `<div class="chat-message${mine ? ' right' : ''}">
+          <p class="speaker">${speakerLabel(m.speaker)}</p>
+          <div class="chat-bubble"><p>${esc(m.content || '')}</p></div>
+        </div>`;
+      }).join('')
+      : `<div class="notice warn">分身对话还没生成${dialogue.status ? `（状态：${esc(dialogue.status)}）` : ''}，稍后再来。</div>`;
+    return `<div class="dialogue-screen">
+      <div class="dialogue-intro"><h1>先听听彼此的期待</h1><p class="tiny muted">${esc(peer.displayName || '对方')} · 共 ${dialogue.rounds || 0} 轮</p></div>
+      <div class="dialogue-controls"><div class="dialogue-state"><i></i><span>${esc(dialogue.status === 'done' ? '对话结束' : (dialogue.status || '准备中'))}</span></div></div>
+      ${mySide ? '' : '<p class="tiny muted">A / B 是两个 AI 分身的代号，顺序不对外暴露。</p>'}
+      <div class="dialogue-chat" role="log" aria-label="AI 分身对话">${body}${decisionSupportHtml(dialogue.decisionSupport)}</div>
+      ${dialogue.summary ? `<aside class="attention"><strong>结论</strong><p>${esc(dialogue.summary)}</p></aside>` : ''}
+      <div class="dialogue-footer"><button class="btn btn-primary" data-go="recommendation">认识真实的对方</button></div>
+      <button class="btn btn-ghost" data-go="safety" style="margin-top:10px">举报 / 拉黑</button>
+    </div>`;
+  }
+
+  window.ScreenHooks.dialogue = () => {
+    bindRetries(() => 'matchDetail');
+    ensureMatchDetail().catch(() => {});
+  };
+
+  /* ---------- 见面进展（waiting / female-ready / male-waiting） ---------- */
+  let waitingPoll = false;
+
+  function progressState() {
+    const detail = RS.data.matchDetail || {};
+    const match = detail.match || {};
+    const date = detail.date;
+    const myId = (detail.me && detail.me.userId) || (RS.data.me && RS.data.me.id) || null;
+    const myDecision = (detail.me && detail.me.decision) || match.myDecision || 'pending';
+    const isProposer = !!(date && date.proposerId && myId && date.proposerId === myId);
+    return { detail, match, date, myId, myDecision, isProposer };
+  }
+
+  function progressHtml() {
+    const status = RS.status.matchDetail;
+    if (status === 'offline') return offlineBlock('waiting');
+    if (status === 'error') return errorBlock(RS.error.matchDetail, 'matchDetail');
+    if (status !== 'ready') return loadingBlock('正在读取见面进展…');
+    const { detail, match, date, myDecision, isProposer } = progressState();
+    const peer = detail.peer || {};
+    if (match.status === 'awaiting_decision' || match.status === 'dialogue_running' || match.status === 'pending_dialogue') {
+      return `<section class="wait-card">
+        <div class="wait-portraits">${peerAvatar(peer, 72)}</div>
+        <h1>${myDecision === 'accept' ? '已表达见面意向' : '等待你表态'}</h1>
+        <p>${myDecision === 'accept' ? '等待对方回应' : '对方还在考虑'}</p>
+        <div class="wait-note">状态每 5 秒自动刷新，有新进展会显示在这里。</div>
+        <button class="btn btn-outline" data-retry="matchDetail">立即刷新</button>
+        ${D.link('查看匹配结果', 'recommendation')}
+      </section>`;
+    }
+    if (match.status === 'mutual_yes') {
+      if (!date || !date.proposals || !date.proposals.length) {
+        return `<section class="wait-card">
+          <div class="status-symbol">${ICON('check', 34)}</div>
+          <h1>你们都愿意见面</h1>
+          <p>提供 3–5 个方便的时间和地点，由对方选择一个</p>
+          <button class="btn btn-primary" data-go="date-edit">安排约会</button>
+          ${D.link('查看匹配结果', 'recommendation')}
+        </section>`;
+      }
+      const selected = date.selectedProposalId;
+      const proposal = (date.proposals || []).find(p => p.id === selected) || null;
+      if (selected) {
+        const confirmed = date.status === 'confirmed';
+        return `<section class="wait-card">
+          <div class="status-symbol">${ICON('calendar', 34)}</div>
+          <h1>${confirmed ? '约会已确认' : (isProposer ? '等待你确认方案' : '方案已选定')}</h1>
+          <p>${proposal ? `${esc(fmtDate(proposal.startAt))} ${esc(fmtClock(proposal.startAt))} · ${esc(proposal.place && proposal.place.name || '地点待定')}` : '时间地点已选定'}</p>
+          <button class="btn btn-primary" data-go="${confirmed ? 'date-confirmed' : (isProposer ? 'date-confirmed' : 'date-confirmed')}">查看约会详情</button>
+          ${D.link('返回心动', 'home')}
+        </section>`;
+      }
+      return `<section class="wait-card">
+        <div class="wait-portraits">${peerAvatar(peer, 72)}</div>
+        <h1>${isProposer ? '等待对方选择' : '对方已提供方案'}</h1>
+        <p>${isProposer ? '你提供的方案正在等待对方选择' : '从对方的方案中选一个最合适的'}</p>
+        <div class="wait-note">${(date.proposals || []).length} 个可选方案</div>
+        <button class="btn btn-primary" data-go="${isProposer ? 'date-sent' : 'date-pick'}">${isProposer ? '查看我的方案' : '选择方案'}</button>
+      </section>`;
+    }
+    return emptyBlock({
+      icon: 'heart', title: MATCH_TEXT[match.status] || '本次匹配已结束',
+      text: '可以回到心动继续等待下一次匹配。',
+      actions: '<button class="btn btn-outline" data-go="home">返回心动</button>'
+    });
+  }
+
+  window.ScreenHooks.waiting = () => mountProgress();
+  window.ScreenHooks['female-ready'] = () => mountProgress();
+  window.ScreenHooks['male-waiting'] = () => mountProgress();
+
+  const PROGRESS_SCREENS = ['waiting', 'female-ready', 'male-waiting'];
+  function mountProgress() {
+    bindRetries(() => 'matchDetail');
+    if (!waitingPoll) {
+      waitingPoll = true;
+      schedulePoll(async () => {
+        waitingPoll = false;
+        if (!PROGRESS_SCREENS.includes(state.active)) return;
+        if (!RS.matchId) {
+          const cur = await load('currentMatch', FETCHERS.currentMatch, { force: true, silent: true });
+          RS.matchId = cur.ok && cur.data && cur.data.match ? cur.data.match.id : null;
+        }
+        if (!RS.matchId) return;
+        const res = await load('matchDetail', FETCHERS.matchDetail, { force: true, silent: true });
+        render();
+        if (!res.ok) return;
+        const match = (RS.data.matchDetail && RS.data.matchDetail.match) || {};
+        if (match.status === 'mutual_yes' && state.active === 'waiting') openScreen('female-ready');
+      }, 5000);
+    }
+    ensureMatchDetail().catch(err => console.error('[progress]', err));
+  }
+
+  /* ---------- 约会提案 ---------- */
+
+  function optionCard(index) {
+    const tomorrow = shDate(1);
+    const nextWeek = shDate(3);
+    return `<section class="option-card" data-option>
+      <div class="option-top"><strong>方案 ${index}</strong>${index > 1 ? '<button type="button" class="text-link" data-remove-option>移除</button>' : ''}</div>
+      <div class="stack-sm">
+        <div class="field-grid">
+          <label class="stack-sm"><span class="form-label">日期</span><input class="input" type="date" data-f="date" value="${index === 1 ? tomorrow : nextWeek}" min="${tomorrow}"></label>
+          <label class="stack-sm"><span class="form-label">开始时间</span><input class="input" type="time" data-f="time" value="${index === 1 ? '14:00' : '15:00'}"></label>
+        </div>
+        <div class="field-grid">
+          <label class="stack-sm"><span class="form-label">时长（分钟）</span><input class="input" type="number" min="30" max="240" step="15" data-f="duration" value="90"></label>
+          <label class="stack-sm"><span class="form-label">地点名称</span><input class="input" maxlength="120" data-f="place" placeholder="如：静安嘉里中心 1F 咖啡区"></label>
+        </div>
+        <label class="stack-sm"><span class="form-label">地点区域</span><input class="input" maxlength="120" data-f="area" placeholder="如：静安区南京西路"></label>
+        <label class="stack-sm"><span class="form-label">备注（选填）</span><textarea class="textarea" rows="2" maxlength="200" data-f="note" placeholder="靠窗、好找"></textarea></label>
+      </div>
+    </section>`;
+  }
+
+  function dateEditHtml() {
+    const status = RS.status.matchDetail;
+    if (status === 'offline') return offlineBlock('date-edit');
+    if (status === 'error') return errorBlock(RS.error.matchDetail, 'matchDetail');
+    if (status !== 'ready') return loadingBlock('正在读取约会信息…');
+    const { detail, match } = progressState();
+    if (match.status !== 'mutual_yes') {
+      return emptyBlock({ icon: 'calendar', title: '还不能安排约会', text: '需要双方都表达见面意愿后才能提案。', actions: '<button class="btn btn-outline" data-go="home">返回心动</button>' });
+    }
+    const peer = detail.peer || {};
+    return `<div class="stack">
+      ${D.head('你什么时候方便见面？', '提供 3–5 个时间和地点，由对方选择一个。')}
+      <div class="person-line">${peerAvatar(peer, 40)}<div><strong>${esc(peer.displayName || '对方')}</strong><p class="tiny muted">${esc([peer.ageBand, peer.city].filter(Boolean).join(' · '))}</p></div></div>
+      <div class="stack-sm" data-option-list>${[1, 2, 3].map(optionCard).join('')}</div>
+      <button class="btn btn-outline" type="button" data-add-option data-max-options="5">${ICON('plus', 18)} 添加可选方案</button>
+      <button class="btn btn-primary" id="proposal-submit">提交可选方案</button>
+      <p class="tiny muted" id="proposal-hint" role="status" aria-live="polite"></p>
+    </div>`;
+  }
+
+  function readProposals() {
+    const cards = [...document.querySelectorAll('[data-option]')];
+    return cards.map(card => {
+      const get = key => card.querySelector(`[data-f="${key}"]`)?.value?.trim() || '';
+      const date = get('date');
+      const time = get('time');
+      const duration = Number(get('duration') || 90);
+      return {
+        startAt: date && time ? new Date(`${date}T${time}:00+08:00`).toISOString() : null,
+        endAt: date && time ? new Date(new Date(`${date}T${time}:00+08:00`).getTime() + duration * 60000).toISOString() : null,
+        timezone: 'Asia/Shanghai',
+        placeName: get('place'),
+        placeArea: get('area'),
+        placeNote: get('note') || null,
+        _duration: duration
+      };
+    });
+  }
+
+  window.ScreenHooks['date-edit'] = () => {
+    bindRetries(() => 'matchDetail');
+    ensureMatchDetail().catch(() => {});
+    const submit = document.getElementById('proposal-submit');
+    if (!submit) return;
+    submit.onclick = async () => {
+      const hint = document.getElementById('proposal-hint');
+      const raw = readProposals();
+      const list = raw.filter(p => p.startAt && p.placeName && p.placeArea);
+      if (raw.length < 3 || raw.length > 5) { if (hint) hint.textContent = '需要 3–5 个方案'; return; }
+      if (list.length !== raw.length) { if (hint) hint.textContent = '每个方案都要填日期、时间、地点名称和区域'; return; }
+      /* 与服务端同一套规则：30–240 分钟、结束晚于开始、至少提前 2 小时 */
+      const issue = FL.proposalIssue(list, Date.now());
+      if (!issue.ok) { if (hint) hint.textContent = issue.message; return; }
+      submit.disabled = true;
+      if (hint) hint.textContent = '正在提交…';
+      try {
+        const proposals = list.map(({ _duration, ...rest }) => rest);
+        const result = await API.proposeDate(RS.matchId, proposals);
+        RS.data.dateDetail = result && result.date ? { date: result.date } : result;
+        RS.dateId = (result && result.date && result.date.id) || (result && result.id) || RS.dateId;
+        RS.status.matchDetail = 'idle';
+        invalidateHome();
+        invalidateDates();
+        toast('方案已提交');
+        openScreen('date-success');
+      } catch (err) {
+        if (hint) hint.textContent = errText(err);
+        toast(errText(err));
+      } finally {
+        submit.disabled = false;
+      }
+    };
+  };
+
+  /* ---------- 约会列表 ---------- */
+
+  function dateCardDate(date) {
+    const peer = date.peer || {};
+    const proposal = (date.proposals || []).find(p => p.id === date.selectedProposalId) || (date.proposals || [])[0] || null;
+    const when = proposal ? `${fmtDate(proposal.startAt)} ${fmtClock(proposal.startAt)}` : fmtWhen(date.createdAt);
+    return `<section class="card date-card stack" data-open-date="${esc(date.id)}" role="button" tabindex="0">
+      <div><div class="between"><strong class="appointment-date">${esc(when)}</strong>${statusTag(DATE_TEXT[date.status] || date.status)}</div></div>
+      <div class="person-line">${peerAvatar(peer, 40)}<div><strong>${esc(peer.displayName || '对方')}</strong><p class="tiny muted">${esc([peer.ageBand, peer.city].filter(Boolean).join(' · ') || '资料对方已隐藏')}</p></div></div>
+      ${proposal && proposal.place ? `<div class="place row">${ICON('location', 20)}<p class="small muted">${esc(proposal.place.name || '')}${proposal.place.area ? ' · ' + esc(proposal.place.area) : ''}</p></div>` : ''}
+      ${date.status === 'completed' ? '<p class="tiny muted">点击填写见面反馈</p>' : ''}
+    </section>`;
+  }
+
+  function datesListHtml(scope) {
+    const key = scope === 'completed' ? 'datesCompleted' : scope === 'cancelled' ? 'datesCancelled' : 'datesUpcoming';
+    const status = RS.status[key];
+    if (status === 'offline') return offlineBlock('dates');
+    if (status === 'error') return errorBlock(RS.error[key], key);
+    const tabs = `<nav class="list-tabs" aria-label="约会分类">
+      <button class="list-tab ${key === 'datesUpcoming' ? 'active' : ''}" data-go="dates">待赴约</button>
+      <button class="list-tab ${key === 'datesCompleted' ? 'active' : ''}" data-go="dates-done">已完成</button>
+      <button class="list-tab ${key === 'datesCancelled' ? 'active' : ''}" data-go="dates-cancelled">已取消</button>
+    </nav>`;
+    if (status !== 'ready') return `<div class="stack">${D.head('我的约会')}${tabs}${loadingBlock('正在读取你的约会…')}</div>`;
+    const items = (RS.data[key] && RS.data[key].items) || [];
+    if (!items.length) {
+      const emptyText = key === 'datesUpcoming' ? '还没有确定的约会<br>双方确认时间和地点后，约会就会出现在这里。'
+        : key === 'datesCompleted' ? '还没有已完成的约会。' : '没有已取消的约会。';
+      return `<div class="stack dates-empty-page">${D.head('我的约会')}${tabs}
+        <section class="dates-empty-state"><div class="dates-empty-art" aria-hidden="true"><div class="dates-empty-orbit"></div><div class="dates-empty-calendar">${ICON('calendar', 42)}</div><span class="dates-empty-heart">${ICON('heart', 16)}</span></div>
+        <h2>${key === 'datesUpcoming' ? '还没有确定的约会' : '这里是空的'}</h2><p>${emptyText}</p>
+        <div class="dates-empty-action"><button class="btn btn-outline" data-go="home">去心动看看</button></div></section>
+      </div>`;
+    }
+    return `<div class="stack">${D.head('我的约会')}${tabs}
+      <div class="stack-sm">${items.map(dateCardDate).join('')}</div>
+      <button class="btn btn-ghost" data-retry="${key}">刷新</button>
+    </div>`;
+  }
+
+  function mountDates(scope) {
+    const key = scope === 'completed' ? 'datesCompleted' : scope === 'cancelled' ? 'datesCancelled' : 'datesUpcoming';
+    bindRetries(() => key);
+    bindOpeners();
+    ensure(key, FETCHERS[key]);
+  }
+
+  window.ScreenHooks.dates = () => mountDates('upcoming');
+  window.ScreenHooks['dates-empty'] = () => mountDates('upcoming');
+  window.ScreenHooks['dates-done'] = () => mountDates('completed');
+  window.ScreenHooks['dates-cancelled'] = () => mountDates('cancelled');
+
+  /* ---------- 约会详情 ---------- */
+
+  function dateDetail() {
+    const payload = RS.data.dateDetail || {};
+    return payload.date ? payload : { date: payload, me: payload.me || null };
+  }
+
+  async function ensureDateDetail(force) {
+    if (!force) {
+      const st = RS.status.dateDetail;
+      const detail = RS.data.dateDetail;
+      const same = !RS.dateId || !detail || (detail.date && detail.date.id === RS.dateId);
+      if (st === 'ready' && same) return { ok: true, cached: true };
+      if (st && st !== 'idle' && same) return { ok: false, cached: true, error: RS.error.dateDetail };
+    }
+    if (!RS.dateId) {
+      /* 从匹配详情点进来时，约会 ID 只存在于 matchDetail.date 里；
+         不取出来会因为「本周待赴约」不含 proposed 方案而卡在加载态。 */
+      const fromMatch = RS.data.matchDetail && RS.data.matchDetail.date;
+      if (fromMatch && fromMatch.id) RS.dateId = fromMatch.id;
+    }
+    if (!RS.dateId) {
+      const key = RS.status.datesUpcoming === 'ready' ? 'datesUpcoming' : null;
+      let items = [];
+      if (key) items = (RS.data[key] && RS.data[key].items) || [];
+      if (!items.length) {
+        const res = await load('datesUpcoming', FETCHERS.datesUpcoming, { silent: true });
+        if (res.ok) items = (res.data && res.data.items) || [];
+      }
+      const active = items.find(d => d.status === 'confirmed') || items.find(d => d.status === 'selected') || items.find(d => d.status === 'proposed') || items[0];
+      RS.dateId = active ? active.id : null;
+    }
+    if (!RS.dateId) {
+      /* 没有约会可看时落到空态，不要一直停在「正在读取…」 */
+      RS.status.dateDetail = 'error';
+      RS.error.dateDetail = { code: 'NOT_FOUND', message: '没有可查看的约会' };
+      setTimeout(() => render(), 0);
+      return { ok: false, error: RS.error.dateDetail };
+    }
+    return load('dateDetail', FETCHERS.dateDetail, { force });
+  }
+
+  function dateScreenHtml(mode) {
+    if (mode === 'success') {
+      return `<div class="stack">
+        <div class="empty-panel" style="padding-top:48px">
+          <div class="success-mark">${ICON('check', 28)}</div>
+          <h2>方案已提交</h2>
+          <p>等待对方选择时间和地点。有新安排时会显示在约会页。</p>
+        </div>
+        <button class="btn btn-primary" data-go="dates">查看我的约会</button>
+        <button class="btn btn-ghost" data-go="home">返回心动</button>
+      </div>`;
+    }
+    const status = RS.status.dateDetail;
+    if (status === 'offline') return offlineBlock('date-confirmed');
+    if (status === 'error') {
+      const err = RS.error.dateDetail;
+      if (err && err.code === 'NOT_FOUND') {
+        return emptyBlock({ icon: 'calendar', title: '还没有可查看的约会', text: '双方确认方案后才会生成约会。', actions: '<button class="btn btn-outline" data-go="dates">查看我的约会</button>' });
+      }
+      return errorBlock(err, 'dateDetail');
+    }
+    if (status !== 'ready') return loadingBlock('正在读取约会详情…');
+    const detail = dateDetail();
+    const date = detail.date || {};
+    const peer = date.peer || detail.peer || {};
+    const selected = (date.proposals || []).find(p => p.id === date.selectedProposalId) || null;
+    const firstProposal = (date.proposals || [])[0] || null;
+    const startAt = selected && selected.startAt;
+    /* 提案阶段还没有选中方案时，用第一个方案的时间占位，避免出现「--:--」 */
+    const heroStart = startAt || (date.status === 'proposed' && firstProposal ? firstProposal.startAt : null);
+    const mine = dateDetail().me || {};
+    const isProposer = date.proposerId && date.proposerId === (detail.me && detail.me.userId || (RS.data.me && RS.data.me.id));
+    const statusText = DATE_TEXT[date.status] || date.status || '';
+
+    let actions = '';
+    if (date.status === 'proposed') {
+      actions = isProposer
+        ? `<p class="small muted">方案已提交，等待对方选择。</p><button class="btn btn-outline" data-go="date-sent">查看我的方案</button>`
+        : `<button class="btn btn-primary" data-go="date-pick">去选择方案</button>`;
+    } else if (date.status === 'selected') {
+      if (isProposer) {
+        actions = `<button class="btn btn-primary" id="date-confirm">确认这个安排</button><button class="btn btn-outline" id="date-cancel-by-proposer">取消约会</button>`;
+      } else if (date.proposerId) {
+        actions = `<p class="small muted">已选择方案，等待对方确认。</p><button class="btn btn-outline" data-retry="dateDetail">刷新状态</button>`;
+      } else {
+        /* 契约暂未回传 proposerId（约会行只存在提案行上）：不能判定谁提案，
+           给提案方留确认入口，非提案方会收到「只有提案方可确认」的明确错误。 */
+        actions = `<p class="small muted">已选择方案，需要提出方案的一方确认。如果方案是你提出的，点下面确认。</p>
+          <button class="btn btn-primary" id="date-confirm">确认这个安排</button>
+          <button class="btn btn-outline" data-retry="dateDetail">刷新状态</button>`;
+      }
+    } else if (date.status === 'confirmed') {
+      const started = startAt && new Date(startAt).getTime() <= Date.now();
+      actions = `${started ? `<button class="btn btn-primary" id="date-complete">标记已完成</button>` : ''}
+        <button class="btn btn-soft btn-sm" id="checkin-safe">我已安全到达</button>
+        <button class="btn btn-soft btn-sm" id="checkin-help">我需要帮助</button>
+        <button class="btn btn-outline" id="checkin-cancel">取消约会</button>
+        <button class="btn btn-ghost" data-go="safety">举报 / 拉黑</button>`;
+    } else if (date.status === 'completed' || date.status === 'no_show') {
+      actions = `<button class="btn btn-primary" data-go="feedback-list">填写见面反馈</button>
+        <button class="btn btn-outline" data-go="safety">举报 / 拉黑</button>`;
+    } else {
+      actions = `<button class="btn btn-outline" data-go="dates">查看我的约会</button>`;
+    }
+
+    return `<div class="stack">
+      <div class="date-hero stack-sm">
+        <span class="tag">${esc(statusText)}</span>
+        <strong class="appointment-date">${esc(heroStart ? fmtDate(heroStart) : fmtDate(date.createdAt))}</strong>
+        <div class="page-title">${esc(heroStart ? fmtClock(heroStart) : '--:--')}</div>
+        ${date.status === 'proposed' && !startAt ? '<p class="tiny muted">首个方案（待对方选择）</p>' : ''}
+      </div>
+      <div class="person-line">${peerAvatar(peer, 44)}<div><strong>${esc(peer.displayName || '对方')}</strong><p class="tiny muted">与你见面的人</p></div></div>
+      ${selected && selected.place ? `<section class="card">${`<div class="place row">${ICON('location', 20)}<p class="small muted">${esc(selected.place.name || '')}${selected.place.area ? '<br>' + esc(selected.place.area) : ''}${selected.place.note ? '<br>' + esc(selected.place.note) : ''}</p></div>`}</section>` : ''}
+      ${date.status === 'confirmed' && startAt ? `<p class="tiny muted">开始前 24 小时内可以安全签到；遇到问题请优先联系身边可信任的人。</p>` : ''}
+      ${actions}
+      ${date.status === 'proposed' && (date.proposals || []).length ? `<div class="stack-sm"><p class="form-label">可选方案</p>${date.proposals.map((p, i) => `<div class="readonly-option stack-sm"><div class="between"><span class="small muted">方案 ${i + 1}</span>${ICON('calendar', 18)}</div><strong>${esc(fmtDate(p.startAt))} · ${esc(fmtClock(p.startAt))}</strong><p class="small muted">${esc(p.place && p.place.name || '')}</p></div>`).join('')}</div>` : ''}
+    </div>`;
+  }
+
+  function mountDateScreen(mode) {
+    if (mode === 'success') return;
+    bindRetries(() => 'dateDetail');
+    ensureDateDetail().catch(() => {});
+    const done = (msg) => { toast(msg); RS.status.dateDetail = 'idle'; RS.status.matchDetail = 'idle'; invalidateHome(); invalidateDates(); ensureDateDetail(); };
+    document.getElementById('date-confirm')?.addEventListener('click', async event => {
+      event.target.disabled = true;
+      try { await API.confirmDate(RS.dateId, true); done('约会已确认'); }
+      catch (err) { toast(errText(err)); }
+      finally { event.target.disabled = false; }
+    });
+    document.getElementById('date-complete')?.addEventListener('click', async event => {
+      event.target.disabled = true;
+      try {
+        const note = prompt('补充一句（选填，最多 500 字）') || null;
+        await API.completeDate(RS.dateId, true, note);
+        invalidateHome();
+        invalidateDates();
+        toast('已标记完成，可以填写反馈');
+        openScreen('feedback-list');
+      } catch (err) { toast(errText(err)); }
+      finally { event.target.disabled = false; }
+    });
+    const checkin = async status => {
+      try {
+        const result = await API.checkin({ dateId: RS.dateId, status, note: null });
+        toast((result && result.guidance) || (status === 'safe' ? '已记录安全签到' : status === 'need_help' ? '已通知平台运营，请优先联系可信任的人' : '约会已取消'));
+        RS.status.dateDetail = 'idle';
+        invalidateHome();
+        invalidateDates();
+        if (status === 'need_help') openScreen('safety');
+        else ensureDateDetail();
+      } catch (err) { toast(errText(err)); }
+    };
+    document.getElementById('checkin-safe')?.addEventListener('click', () => checkin('safe'));
+    document.getElementById('checkin-help')?.addEventListener('click', () => checkin('need_help'));
+    document.getElementById('checkin-cancel')?.addEventListener('click', () => checkin('cancel'));
+    document.getElementById('date-cancel-by-proposer')?.addEventListener('click', async () => {
+      try { await API.confirmDate(RS.dateId, false); done('约会已取消'); }
+      catch (err) { toast(errText(err)); }
+    });
+  }
+
+  window.ScreenHooks['date-confirmed'] = () => mountDateScreen('detail');
+  window.ScreenHooks['date-today'] = () => mountDateScreen('detail');
+  window.ScreenHooks['date-attending'] = () => mountDateScreen('detail');
+  window.ScreenHooks['date-history'] = () => mountDateScreen('detail');
+  window.ScreenHooks['date-success'] = () => mountDateScreen('success');
+
+  /* ---------- 选择方案 ---------- */
+
+  function datePickHtml() {
+    const status = RS.status.dateDetail;
+    if (status === 'offline') return offlineBlock('date-pick');
+    if (status === 'error') return errorBlock(RS.error.dateDetail, 'dateDetail');
+    if (status !== 'ready') return loadingBlock('正在读取可选方案…');
+    const detail = dateDetail();
+    const date = detail.date || {};
+    const peer = date.peer || detail.peer || {};
+    const proposals = date.proposals || [];
+    if (!proposals.length) return emptyBlock({ icon: 'calendar', title: '对方还没提供方案', text: '等待对方提供时间和地点。', actions: '<button class="btn btn-outline" data-retry="dateDetail">刷新</button>' });
+    return `<div class="stack">
+      ${D.head('哪个安排适合你？', '从对方提供的方案中，选择一个。')}
+      <div class="person-line">${peerAvatar(peer, 40)}<div><strong>${esc(peer.displayName || '对方')}</strong><p class="tiny muted">为你提供了 ${proposals.length} 个方案</p></div></div>
+      <div class="stack-sm" data-choice-group role="group" aria-label="选择见面方案">
+        ${proposals.map((p, index) => `<button type="button" class="option-card choice-row${index === 0 ? ' selected' : ''}" data-choice="proposal" data-proposal-id="${esc(p.id)}" aria-pressed="${index === 0}">
+          <span class="radio-circle" aria-hidden="true"></span>
+          <span class="stack-sm"><strong>${esc(fmtDate(p.startAt))} · ${esc(fmtClock(p.startAt))}</strong><span class="small muted">${esc(p.place && p.place.name || '')}${p.place && p.place.area ? ' · ' + esc(p.place.area) : ''}</span></span>
+        </button>`).join('')}
+      </div>
+      <p class="small muted">确认后，时间和地点不可修改。</p>
+      <button class="btn btn-primary" id="proposal-select">确认这个方案</button>
+    </div>`;
+  }
+
+  window.ScreenHooks['date-pick'] = () => {
+    bindRetries(() => 'dateDetail');
+    ensureDateDetail().catch(() => {});
+    document.getElementById('proposal-select')?.addEventListener('click', async event => {
+      const chosen = document.querySelector('[data-choice="proposal"].selected');
+      const proposalId = chosen && chosen.dataset.proposalId;
+      if (!proposalId) return toast('请先选择一个方案');
+      event.target.disabled = true;
+      try {
+        await API.selectProposal(RS.dateId, proposalId);
+        toast('已选择方案，等待对方确认');
+        RS.status.dateDetail = 'idle';
+        RS.status.matchDetail = 'idle';
+        invalidateHome();
+        invalidateDates();
+        openScreen('date-confirmed');
+      } catch (err) { toast(errText(err)); }
+      finally { event.target.disabled = false; }
+    });
+  };
+
+  /* ---------- 已提交方案（提案方视角） ---------- */
+
+  function dateSentHtml() {
+    const status = RS.status.dateDetail;
+    if (status === 'offline') return offlineBlock('date-sent');
+    if (status === 'error') return errorBlock(RS.error.dateDetail, 'dateDetail');
+    if (status !== 'ready') return loadingBlock('正在读取你提交的方案…');
+    const detail = dateDetail();
+    const date = detail.date || {};
+    const proposals = date.proposals || [];
+    const mine = date.proposerId && detail.me && date.proposerId === detail.me.userId;
+    return `<div class="stack">
+      ${D.head('方案已提交', mine ? '等待对方选择时间和地点。' : '这些是对方提供的方案。')}
+      <div class="stack-sm">${proposals.map((p, index) => `<div class="readonly-option stack-sm">
+        <div class="between"><span class="small muted">方案 ${index + 1}</span>${ICON('calendar', 18)}</div>
+        <strong>${esc(fmtDate(p.startAt))} · ${esc(fmtClock(p.startAt))}</strong>
+        <p class="small muted">${esc(p.place && p.place.name || '')}${p.place && p.place.area ? ' · ' + esc(p.place.area) : ''}</p>
+      </div>`).join('') || '<p class="small muted">还没有方案。</p>'}</div>
+      <p class="small muted">等待期间，可以继续匹配。</p>
+      <button class="btn btn-outline" data-retry="dateDetail">刷新状态</button>
+      <button class="btn btn-ghost" data-go="home">返回心动</button>
+    </div>`;
+  }
+
+  window.ScreenHooks['date-sent'] = () => {
+    bindRetries(() => 'dateDetail');
+    ensureDateDetail().catch(() => {});
+  };
+
+  /* ---------- 匹配记录 ---------- */
+
+  function recordCard(match) {
+    const peer = match.peer || {};
+    return `<button type="button" class="record-card" data-open-match="${esc(match.id)}" data-open-match-target="match-detail">
+      <div class="record-main">
+        ${peerAvatar(peer, 48)}
+        <div class="record-identity">
+          <div class="record-name-line"><strong class="record-name">${esc(peer.displayName || '对方')}</strong></div>
+          <time class="record-time">${esc(fmtWhen(match.publishedAt || match.createdAt))}</time>
+        </div>
+        <span class="record-trailing">${ICON('chevron-right', 16)}</span>
+      </div>
+      <div class="record-summary">
+        <span class="record-intent">${esc(MATCH_TEXT[match.status] || match.status)}</span>
+        <span class="record-state">${esc(peer.ageBand || '')}${peer.city ? ' · ' + esc(peer.city) : ''}</span>
+      </div>
+    </button>`;
+  }
+
+  function recordsHtml() {
+    const status = RS.status.matches;
+    if (status === 'offline') return offlineBlock('records');
+    if (status === 'error') return errorBlock(RS.error.matches, 'matches');
+    if (status !== 'ready') return `<section class="records-refined"><header class="records-heading"><h1>记录</h1></header>${loadingBlock('正在读取匹配记录…')}</section>`;
+    const items = (RS.data.matches && RS.data.matches.items) || [];
+    if (!items.length) {
+      return `<section class="records-refined records-is-empty">
+        <header class="records-heading"><h1>记录</h1></header>
+        <div class="records-empty-state"><div class="records-empty-mark">${ICON('message', 30)}</div>
+        <h2>还没有匹配记录</h2><p>匹配后的见面意向和安排进度，<br>会在这里记录。</p>
+        <button class="btn btn-outline" data-go="home">返回心动</button></div>
+      </section>`;
+    }
+    return `<section class="records-refined">
+      <header class="records-heading"><h1>记录</h1></header>
+      <div class="records-list" aria-label="匹配记录">${items.map(recordCard).join('')}</div>
+      <button class="btn btn-ghost" data-retry="matches">刷新</button>
+    </section>`;
+  }
+
+  function mountRecords() {
+    bindRetries(() => 'matches');
+    bindOpeners();
+    ensure('matches', FETCHERS.matches);
+  }
+
+  window.ScreenHooks.records = mountRecords;
+  window.ScreenHooks['records-empty'] = mountRecords;
+  window.ScreenHooks['declined-detail'] = () => {
+    bindRetries(() => 'matchDetail');
+    ensureMatchDetail().catch(() => {});
+  };
+
+  /* ---------- 反馈 ---------- */
+
+  function feedbackTarget() {
+    const pending = (RS.data.home && RS.data.home.dates && RS.data.home.dates.pendingFeedback) || [];
+    if (RS.dateId) {
+      const hit = pending.find(d => d.id === RS.dateId);
+      return { id: RS.dateId, peer: hit && hit.peer };
+    }
+    const first = pending[0];
+    if (first) { RS.dateId = first.id; return { id: first.id, peer: first.peer }; }
+    return null;
+  }
+
+  function feedbackFormHtml(met) {
+    const target = feedbackTarget();
+    if (RS.status.feedbackList === 'offline') return offlineBlock('feedback');
+    if (!target) {
+      return emptyBlock({
+        icon: 'message', title: '暂时没有待反馈的约会',
+        text: '约会完成后，这里会出现反馈入口。',
+        actions: '<button class="btn btn-outline" data-go="feedback-list">我的反馈</button>'
+      });
+    }
+    const peer = target.peer || {};
+    return `<div class="stack">
+      ${D.head('这次见面，感觉如何？')}
+      <div class="person-line soft-card">${peerAvatar(peer, 40)}<div class="stack-sm" style="gap:4px"><strong>与${esc(peer.displayName || '对方')}的见面</strong><span class="small muted">${esc(fmtDate(new Date().toISOString()))}</span></div></div>
+      <div class="feedback-question stack-sm" style="margin:0">
+        <div class="form-label">这次实际见面了吗？</div>
+        <div class="choice-row">
+          <button type="button" class="choice-button${met ? ' selected' : ''}" data-met="true" aria-pressed="${met}">见面了</button>
+          <button type="button" class="choice-button${met ? '' : ' selected'}" data-met="false" aria-pressed="${!met}">没有见面</button>
+        </div>
+      </div>
+      <div class="feedback-question stack-sm" style="margin:0">
+        <div class="form-label">见面过程安全吗？</div>
+        <div class="choice-row">
+          <button type="button" class="choice-button" data-safety="safe">安全</button>
+          <button type="button" class="choice-button" data-safety="unsafe">让我不安</button>
+        </div>
+      </div>
+      ${met ? `<div class="feedback-question stack-sm" style="margin:0">
+        <div class="form-label">愿意继续认识对方吗？</div>
+        <div class="choice-row">
+          <button type="button" class="choice-button" data-again="yes">愿意</button>
+          <button type="button" class="choice-button" data-again="maybe">看情况</button>
+          <button type="button" class="choice-button" data-again="no">不愿意</button>
+        </div>
+      </div>
+      <div class="feedback-question stack-sm" style="margin:0">
+        <div class="form-label">评分（选填）</div>
+        <div class="choice-row">
+          ${[1, 2, 3, 4, 5].map(n => `<button type="button" class="choice-button" data-rating="${n}">${n}</button>`).join('')}
+        </div>
+      </div>` : ''}
+      <label class="stack-sm"><span class="form-label">想补充的话（选填）</span><textarea class="textarea" id="feedback-note" maxlength="2000" rows="3" placeholder="分享这次见面的感受……"></textarea></label>
+      <button class="btn btn-primary" id="feedback-submit">提交反馈</button>
+      <p class="small muted row" style="justify-content:center;gap:6px">${ICON('shield', 15)}你的反馈不会展示给对方</p>
+    </div>`;
+  }
+
+  function mountFeedback(met) {
+    /* 待反馈的约会来自首页聚合；直接打开本页时补一次 */
+    if (!RS.data.home) ensure('home', FETCHERS.home);
+    const detail = feedbackTarget();
+    if (!detail) return;
+    const pick = (group, value) => {
+      const nodes = document.querySelectorAll(`[data-${group}]`);
+      nodes.forEach(node => { node.classList.toggle('selected', node.dataset[group] === value); node.setAttribute('aria-pressed', node.dataset[group] === value); });
+    };
+    document.querySelectorAll('[data-met]').forEach(node => {
+      node.onclick = () => { openScreen(node.dataset.met === 'true' ? 'feedback' : 'feedback-no'); };
+    });
+    document.querySelectorAll('[data-safety]').forEach(node => { node.onclick = () => pick('safety', node.dataset.safety); });
+    document.querySelectorAll('[data-again]').forEach(node => { node.onclick = () => pick('again', node.dataset.again); });
+    document.querySelectorAll('[data-rating]').forEach(node => { node.onclick = () => pick('rating', node.dataset.rating); });
+    document.getElementById('feedback-submit')?.addEventListener('click', async event => {
+      const safety = document.querySelector('[data-safety].selected')?.dataset.safety;
+      const again = document.querySelector('[data-again].selected')?.dataset.again || null;
+      const rating = Number(document.querySelector('[data-rating].selected')?.dataset.rating || 0) || null;
+      const note = document.getElementById('feedback-note')?.value?.trim() || null;
+      if (!safety) return toast('请选择「见面过程安全吗」');
+      if (met && !again) return toast('请选择是否愿意继续认识');
+      event.target.disabled = true;
+      try {
+        const result = await API.submitFeedback({ dateId: detail.id, met, safety, wouldMeetAgain: met ? again : null, rating, note });
+        RS.data.feedbackSaved = { payload: { met, safety, again, rating, note }, result, peer: detail.peer };
+        RS.status.feedbackList = 'idle';
+        invalidateHome();
+        toast('反馈已提交');
+        openScreen('feedback-saved');
+      } catch (err) { toast(errText(err)); }
+      finally { event.target.disabled = false; }
+    });
+  }
+
+  function feedbackSavedHtml() {
+    const saved = RS.data.feedbackSaved;
+    if (!saved) {
+      return emptyBlock({
+        icon: 'check', title: '没有可展示的反馈',
+        text: '先完成一次约会反馈。',
+        actions: '<button class="btn btn-outline" data-go="feedback-list">我的反馈</button>'
+      });
+    }
+    const p = saved.payload;
+    return `<div class="stack">
+      ${D.head('我的反馈', '仅本人和授权平台人员可见')}
+      <div class="soft-card row" style="gap:10px">${ICON('check', 20)}<strong class="small">反馈已保存</strong></div>
+      <div class="card stack">
+        <div class="row between"><span class="muted">实际见面</span><strong>${p.met ? '已见面' : '未见面'}</strong></div>
+        <div class="divider" style="margin:0"></div>
+        <div class="row between"><span class="muted">安全感受</span><strong>${p.safety === 'unsafe' ? '让我不安（已提交审核）' : '安全'}</strong></div>
+        ${p.met ? `<div class="divider" style="margin:0"></div><div class="row between"><span class="muted">是否愿意继续认识</span><strong>${p.again === 'yes' ? '愿意' : p.again === 'maybe' ? '看情况' : '不愿意'}</strong></div>` : ''}
+        ${p.rating ? `<div class="divider" style="margin:0"></div><div class="row between"><span class="muted">评分</span><strong>${p.rating} / 5</strong></div>` : ''}
+        ${p.note ? `<div class="divider" style="margin:0"></div><div class="row between"><span class="muted">我的补充</span></div><p class="small muted">${esc(p.note)}</p>` : ''}
+      </div>
+      <button class="btn btn-outline" data-go="feedback-list">返回我的反馈</button>
+    </div>`;
+  }
+
+  function feedbackListHtml() {
+    const status = RS.status.feedbackList;
+    if (status === 'offline') return offlineBlock('feedback-list');
+    if (status === 'error') return errorBlock(RS.error.feedbackList, 'feedbackList');
+    if (status !== 'ready') return `<div class="stack">${D.head('我的反馈')}${loadingBlock('正在读取反馈…')}</div>`;
+    const items = (RS.data.feedbackList && RS.data.feedbackList.items) || [];
+    const pending = feedbackTarget();
+    return `<div class="stack">
+      ${D.head('我的反馈')}
+      ${pending ? `<button class="btn btn-primary" data-go="feedback">填写这次见面的反馈</button>` : ''}
+      ${items.length ? items.map(item => {
+        const feedback = item.feedback || {};
+        return `<div class="card stack-sm" style="text-align:left">
+          <div class="row between"><strong>${esc(item.peerDisplayName || '对方')}</strong><span class="tag">${feedback.met ? '已见面' : '未见面'}</span></div>
+          <p class="small muted">${esc(fmtWhen(feedback.createdAt))} · ${feedback.safety === 'unsafe' ? '反馈让我不安' : '过程安全'}${feedback.rating ? ` · 评分 ${feedback.rating}/5` : ''}</p>
+          ${feedback.note ? `<p class="small muted">${esc(feedback.note)}</p>` : ''}
+        </div>`;
+      }).join('') : '<p class="small muted">还没有提交过反馈。</p>'}
+      <button class="btn btn-ghost" data-retry="feedbackList">刷新</button>
+    </div>`;
+  }
+
+  function mountFeedbackList() {
+    bindRetries(() => 'feedbackList');
+    ensure('feedbackList', FETCHERS.feedbackList);
+    if (!RS.data.home) ensure('home', FETCHERS.home);
+  }
+
+  window.ScreenHooks.feedback = () => mountFeedback(true);
+  window.ScreenHooks['feedback-no'] = () => mountFeedback(false);
+  window.ScreenHooks['feedback-saved'] = () => {};
+  window.ScreenHooks['feedback-list'] = mountFeedbackList;
+
+  /* ---------- 通知 ---------- */
+
+  function notificationsHtml() {
+    if (window.DEMO_MODE) {
+      return `<div class="stack">
+        ${D.head('通知', '2 条未读')}
+        <div class="card stack-sm">
+          <div class="row between"><strong class="small">有新的人想认识你</strong><span class="tag">演示</span></div>
+          <p class="small muted">演示数据：接入产品 API 后，这里会显示真实的通知内容。</p>
+        </div>
+        <div class="card stack-sm">
+          <div class="row between"><strong class="small">约会方案待确认</strong><span class="tag">演示</span></div>
+          <p class="small muted">演示数据：真实账号的通知仅在登录后从 /api/notifications 读取。</p>
+        </div>
+        <p class="tiny muted">演示模式不会写入任何数据，也不需要登录。</p>
+      </div>`;
+    }
+    const status = RS.status.notifications;
+    if (status === 'offline') return offlineBlock('notifications');
+    if (status === 'error') return errorBlock(RS.error.notifications, 'notifications');
+    if (status !== 'ready') return `<div class="stack">${D.head('通知')}${loadingBlock('正在读取通知…')}</div>`;
+    const items = (RS.data.notifications && RS.data.notifications.items) || [];
+    const unread = RS.data.notifications && RS.data.notifications.unreadCount || 0;
+    return `<div class="stack">
+      ${D.head('通知', unread ? `${unread} 条未读` : '全部已读')}
+      ${items.length ? items.map(n => `<button class="card stack-sm" style="text-align:left;width:100%" data-notif-id="${esc(n.id)}">
+        <div class="row between"><strong class="small">${esc(n.title || n.type)}</strong><span class="tag">${n.readAt ? '已读' : '未读'}</span></div>
+        <p class="small muted">${esc(n.body || '')}</p>
+        <p class="tiny muted">${esc(fmtWhen(n.createdAt))}</p>
+      </button>`).join('') : '<p class="small muted">还没有通知。</p>'}
+      <div class="action-pair">
+        <button class="btn btn-outline" id="notif-read-all" ${unread ? '' : 'disabled'}>全部标为已读</button>
+        <button class="btn btn-soft" data-retry="notifications">刷新</button>
+      </div>
+    </div>`;
+  }
+
+  window.ScreenHooks.notifications = () => {
+    bindRetries(() => 'notifications');
+    ensure('notifications', FETCHERS.notifications);
+    document.querySelectorAll('[data-notif-id]').forEach(node => {
+      node.onclick = async () => {
+        const item = ((RS.data.notifications && RS.data.notifications.items) || []).find(n => n.id === node.dataset.notifId);
+        try {
+          await API.markNotifications([node.dataset.notifId], false);
+          RS.status.notifications = 'idle';
+          ensure('notifications', FETCHERS.notifications);
+          /* payload 只带 ID；能定位到匹配时直接跳过去，避免用户自己找 */
+          const matchId = item && item.payload && (item.payload.matchId || item.payload.match_id);
+          if (matchId) {
+            RS.matchId = matchId;
+            RS.status.matchDetail = 'idle';
+            openScreen('match-detail');
+          }
+        } catch (err) { toast(errText(err)); }
+      };
+    });
+    document.getElementById('notif-read-all')?.addEventListener('click', async () => {
+      try {
+        await API.markNotifications([], true);
+        RS.status.notifications = 'idle';
+        ensure('notifications', FETCHERS.notifications);
+        toast('已全部标为已读');
+      } catch (err) { toast(errText(err)); }
+    });
+  };
+
+  /* ---------- 安全（举报 / 拉黑 / 紧急联系人） ---------- */
+
+  const EMERGENCY_KEY = 'match.emergency_contact';
+  function readEmergency() {
+    try { return JSON.parse(window.localStorage.getItem(EMERGENCY_KEY) || 'null') || {}; } catch (_) { return {}; }
+  }
+
+  function safetyHtml() {
+    const emergency = readEmergency();
+    return `<div class="stack">
+      ${D.head('安全中心', '遇到问题先离开现场，联系可信任的人；平台会跟进处理。')}
+      <div class="notice">举报不会立刻告知对方；拉黑会结束未完成的匹配与约会。</div>
+      <div class="card stack-sm">
+        <strong class="small">举报对方</strong>
+        <label class="stack-sm"><span class="form-label">原因</span>
+          <select class="input" id="report-reason">
+            <option value="">请选择</option>
+            ${Object.keys(REPORT_TEXT).map(key => `<option value="${key}">${REPORT_TEXT[key]}</option>`).join('')}
+          </select>
+        </label>
+        <label class="stack-sm"><span class="form-label">补充说明（选填）</span><textarea class="textarea" id="report-detail" maxlength="2000" rows="3"></textarea></label>
+        <button class="btn btn-primary" id="report-submit">提交举报</button>
+        <p class="tiny muted" id="report-hint" role="status" aria-live="polite"></p>
+      </div>
+      <div class="card stack-sm">
+        <strong class="small">拉黑对方</strong>
+        <p class="tiny muted">拉黑后双方不会再匹配，未完成的匹配会结束。</p>
+        <button class="btn btn-outline" id="block-submit">拉黑</button>
+      </div>
+      <div class="card stack-sm">
+        <strong class="small">约会安全签到</strong>
+        <p class="tiny muted">约会开始前 24 小时内可签到；遇到危险先联系身边可信任的人。</p>
+        <button class="btn btn-soft btn-sm" data-go="dates">去我的约会签到</button>
+      </div>
+      <div class="card stack-sm">
+        <strong class="small">紧急联系人</strong>
+        <p class="tiny muted">只保存在本机浏览器，不会上传给平台或对方。遇到危险请优先拨打 110。</p>
+        <input class="input" id="emergency-name" maxlength="40" placeholder="联系人称呼" value="${esc(emergency.name || '')}">
+        <input class="input" id="emergency-phone" maxlength="30" placeholder="手机号" inputmode="tel" value="${esc(emergency.phone || '')}">
+        <div class="row" style="gap:8px">
+          <button class="btn btn-outline btn-sm" id="emergency-save">保存</button>
+          ${emergency.phone ? `<a class="btn btn-soft btn-sm" href="tel:${esc(emergency.phone)}">拨打 ${esc(emergency.name || '紧急联系人')}</a>` : ''}
+          <a class="btn btn-ghost btn-sm" href="tel:110">拨打 110</a>
+        </div>
+        <p class="tiny muted" id="emergency-hint" role="status" aria-live="polite"></p>
+      </div>
+    </div>`;
+  }
+
+  window.ScreenHooks.safety = () => {
+    const target = async () => {
+      if (!RS.matchId) {
+        const res = await ensureMatchDetail();
+        if (!res.ok) return null;
+      }
+      const detail = RS.data.matchDetail || {};
+      return (detail.peer && detail.peer.userId) || null;
+    };
+    document.getElementById('report-submit')?.addEventListener('click', async event => {
+      const reason = document.getElementById('report-reason')?.value;
+      const detail = document.getElementById('report-detail')?.value?.trim() || null;
+      const hint = document.getElementById('report-hint');
+      if (!reason) { if (hint) hint.textContent = '请选择举报原因'; return; }
+      event.target.disabled = true;
+      try {
+        const peerId = await target();
+        if (!peerId) { if (hint) hint.textContent = '当前没有可举报的对象（需要先有一次匹配）'; return; }
+        await API.report({ targetUserId: peerId, matchId: RS.matchId || null, dateId: RS.dateId || null, reason, detail, evidence: [] });
+        if (hint) hint.textContent = '已提交，平台会尽快处理。';
+        toast('举报已提交');
+      } catch (err) {
+        if (hint) hint.textContent = errText(err);
+        toast(errText(err));
+      } finally { event.target.disabled = false; }
+    });
+    document.getElementById('block-submit')?.addEventListener('click', async event => {
+      if (!confirm('确定拉黑对方？未完成的匹配会结束。')) return;
+      event.target.disabled = true;
+      try {
+        const peerId = await target();
+        if (!peerId) return toast('当前没有可拉黑的对象（需要先有一次匹配）');
+        await API.block({ targetUserId: peerId, matchId: RS.matchId || null, reason: null });
+        toast('已拉黑');
+        RS.status.matches = 'idle';
+        RS.status.matchDetail = 'idle';
+        invalidateHome();
+        invalidateDates();
+        openScreen('records');
+      } catch (err) { toast(errText(err)); }
+      finally { event.target.disabled = false; }
+    });
+    document.getElementById('emergency-save')?.addEventListener('click', () => {
+      const name = document.getElementById('emergency-name')?.value?.trim() || '';
+      const phone = document.getElementById('emergency-phone')?.value?.trim() || '';
+      const hint = document.getElementById('emergency-hint');
+      if (phone && !/^[0-9+\-\s]{5,30}$/.test(phone)) {
+        if (hint) hint.textContent = '手机号格式不正确';
+        return;
+      }
+      try {
+        window.localStorage.setItem(EMERGENCY_KEY, JSON.stringify({ name: name.slice(0, 40), phone: phone.slice(0, 30) }));
+        if (hint) hint.textContent = '已保存在本机';
+        toast('紧急联系人已保存（仅本机）');
+      } catch (_) {
+        if (hint) hint.textContent = '浏览器禁止本地存储，未能保存';
+      }
+    });
+  };
+
+  /* ---------- 对话式资料收集 ---------- */
+
+  function onboardState() {
+    if (!RS.onboard) RS.onboard = { session: null, messages: [], fields: {}, openQuestions: [], progress: null, admission: null, draftVersion: null, draft: '', sending: false, consented: false, error: null, loaded: false, confirmResult: null };
+    return RS.onboard;
+  }
+
+  function fieldChip(key, field) {
+    const label = FIELD_LABELS[key] || key;
+    const answered = field && field.status === 'answered' && field.value !== undefined && field.value !== null && field.value !== '';
+    const value = answered ? (Array.isArray(field.value) ? field.value.join('、') : String(field.value)) : '';
+    const confidence = answered && typeof field.confidence === 'number' ? ` · ${Math.round(field.confidence * 100)}%` : '';
+    return `<span class="field-chip ${answered ? 'on' : ''}">${esc(label)}${answered ? `：${esc(value)}${confidence}` : '：未填写'}</span>`;
+  }
+
+  function onboardHtml() {
+    const ob = onboardState();
+    if (ob.loaded === false && !ob.error) return `<div class="stack">${D.head('资料收集', '像聊天一样回答，分身会帮你整理。')}${loadingBlock('正在准备你的资料收集…')}</div>`;
+    if (ob.error && ob.error.network) return offlineBlock('onboard');
+    if (ob.error) {
+      return errorBlock(ob.error, 'onboard', '<p class="tiny muted" style="text-align:center">资料收集会保存在服务端，断线后可以接着聊。</p>');
+    }
+    const session = ob.session || {};
+    const fields = ob.fields || {};
+    const answered = Object.keys(FIELD_LABELS).filter(key => fields[key] && fields[key].status === 'answered').length;
+    const progress = ob.progress || { answered, minAnswered: 9, total: 12 };
+    const canConfirm = !!session.canConfirm || session.state === 'S4_confirm';
+    const messages = ob.messages || [];
+    const chat = messages.map(m => {
+      const mine = m.role === 'user';
+      return `<div class="chat-message${mine ? ' right' : ''}">
+        <p class="speaker">${mine ? '我' : '资料分身'}</p>
+        <div class="chat-bubble"><p>${esc(m.content || '')}</p></div>
+      </div>`;
+    }).join('');
+    const missing = Object.keys(FIELD_LABELS).filter(key => !(fields[key] && fields[key].status === 'answered'));
+    return `<div class="stack">
+      ${D.head('资料收集', '像聊天一样回答，分身会整理成 12 个字段。')}
+      <div class="soft-card stack-sm">
+        <div class="row between"><span class="small">已填 ${progress.answered ?? answered}/${progress.total ?? 12}</span><span class="tiny muted">达到 ${progress.minAnswered ?? 9} 项可确认</span></div>
+        <div class="completeness-bar"><i style="width:${Math.round(((progress.answered ?? answered) / (progress.total || 12)) * 100)}%"></i></div>
+        <div class="field-chips">${Object.keys(FIELD_LABELS).map(key => fieldChip(key, fields[key])).join('')}</div>
+        ${missing.length ? `<p class="tiny muted">还缺：${esc(missing.map(key => FIELD_LABELS[key]).join('、'))}</p>` : '<p class="tiny muted">12 项都齐了，可以确认。</p>'}
+      </div>
+      ${ob.confirmResult ? `<div class="notice ${ob.confirmResult.admitted ? 'ok' : 'warn'}">${ob.confirmResult.admitted ? '已入池，可以去心动看看匹配。' : `还不能入池：${esc(ADMISSION_TEXT[ob.confirmResult.admissionReason] || ob.confirmResult.admissionReason || '资料不足')}`}</div>` : ''}
+      <div class="onboard-chat" role="log" aria-label="资料收集对话">${chat || '<p class="small muted">开始聊聊你自己吧。</p>'}</div>
+      ${ob.error ? `<div class="notice warn">${esc(errText(ob.error))}</div>` : ''}
+      <div class="onboard-composer">
+        <textarea class="textarea" id="onboard-input" maxlength="2000" rows="3" placeholder="比如：我在上海做产品经理，平时喜欢看展和徒步。">${esc(ob.draft || '')}</textarea>
+        <div class="row" style="gap:10px">
+          <button class="btn btn-primary" id="onboard-send" ${ob.sending ? 'disabled' : ''}>${ob.sending ? '正在整理…' : '发送'}</button>
+          ${ob.lastClientMessageId ? '<button class="btn btn-outline" id="onboard-retry" ' + (ob.sending ? 'disabled' : '') + '>重试上一条</button>' : ''}
+        </div>
+      </div>
+      <div class="stack-sm">
+        <button class="btn ${canConfirm ? 'btn-primary' : 'btn-outline'}" id="onboard-confirm" ${canConfirm ? '' : 'disabled'}>确认资料并进入匹配池</button>
+        ${canConfirm ? '' : '<p class="tiny muted" style="text-align:center">还没达到确认门槛，继续回答或先确认已填内容。</p>'}
+        <label class="row" style="gap:8px;align-items:flex-start;text-align:left">
+          <input type="checkbox" id="onboard-consent" ${ob.consented ? 'checked' : ''} style="margin-top:3px">
+          <span class="tiny muted">我已阅读并同意 <a href="#policy" data-go="policy" class="text-link">用户协议与隐私政策</a>，并同意由 AI 分身代表我参与双分身对话。</span>
+        </label>
+        <button class="btn btn-ghost" id="onboard-restart">重新来过（旧草稿会作废）</button>
+      </div>
+    </div>`;
+  }
+
+  async function startOnboarding(forceNew) {
+    const ob = onboardState();
+    if (ob.starting) return;
+    ob.starting = true;
+    ob.error = null;
+    ob.loaded = false;
+    render();
+    try {
+      const data = await API.startOnboarding(!!forceNew);
+      ob.session = data.session || null;
+      ob.messages = Array.isArray(data.messages) ? data.messages : [];
+      ob.loaded = true;
+      if (ob.session && ob.session.id) {
+        const detail = await API.getOnboarding(ob.session.id);
+        applyOnboardDetail(detail);
+      }
+    } catch (err) {
+      ob.error = err;
+      ob.loaded = true;
+    } finally {
+      ob.starting = false;
+    }
+    render();
+  }
+
+  function applyOnboardDetail(detail) {
+    const ob = onboardState();
+    if (!detail) return;
+    if (detail.session) ob.session = detail.session;
+    if (Array.isArray(detail.messages) && detail.messages.length) {
+      /* GET 的 messages 是增量；首次进入时没有本地消息就整体替换 */
+      const known = new Set(ob.messages.map(m => m.id));
+      detail.messages.forEach(m => { if (!known.has(m.id)) ob.messages.push(m); });
+    }
+    if (detail.fields) ob.fields = Object.assign({}, ob.fields, detail.fields);
+    if (Array.isArray(detail.openQuestions)) ob.openQuestions = detail.openQuestions;
+    if (detail.progress) ob.progress = detail.progress;
+    if (detail.admission) ob.admission = detail.admission;
+  }
+
+  async function sendOnboardMessage(retryId) {
+    const ob = onboardState();
+    const input = document.getElementById('onboard-input');
+    const content = retryId ? ob.lastContent : (input ? input.value.trim() : '');
+    if (!content) return toast('先写点内容再发送');
+    const clientMessageId = retryId || newUuid();
+    ob.lastContent = content;
+    ob.lastClientMessageId = clientMessageId;
+    ob.draft = content;
+    ob.sending = true;
+    ob.error = null;
+    render();
+    try {
+      const result = await API.sendMessage(ob.session.id, content, { clientMessageId });
+      ob.messages.push({ id: 'local-' + clientMessageId, role: 'user', content });
+      if (result && result.message) ob.messages.push(result.message);
+      if (result && result.extracted) ob.fields = Object.assign({}, ob.fields, result.extracted);
+      if (result && result.session) ob.session = result.session;
+      if (typeof result?.draftVersion === 'number') ob.draftVersion = result.draftVersion;
+      ob.lastClientMessageId = null;
+      ob.lastContent = null;
+      ob.draft = '';
+      ob.error = null;
+    } catch (err) {
+      ob.error = err;
+      if (err.code === 'UPSTREAM_LLM') toast('模型暂时失败，消息已保存，可以重试');
+    } finally {
+      ob.sending = false;
+      render();
+    }
+  }
+
+  async function confirmOnboarding() {
+    const ob = onboardState();
+    if (!ob.session) return toast('还没有可确认的会话');
+    if (!ob.consented) return toast('请先勾选同意用户协议、隐私政策与 AI 分身对话');
+    ob.sending = true;
+    render();
+    try {
+      /* 授权必须由用户显式勾选后提交，不在启动时静默代签 */
+      await API.consents(CONSENT_TYPES);
+    } catch (err) {
+      ob.sending = false;
+      render();
+      return toast('授权失败：' + errText(err));
+    }
+    try {
+      const fields = {};
+      Object.keys(FIELD_LABELS).forEach(key => {
+        const field = ob.fields[key];
+        if (field && field.status === 'answered') {
+          fields[key] = { status: 'answered', value: field.value, confidence: field.confidence ?? 1, type: field.type || 'fact', source: 'user_edit' };
+        }
+      });
+      const result = await API.confirmOnboarding(ob.session.id, {
+        confirmIdempotencyKey: newUuid(),
+        draftVersion: ob.draftVersion ?? (ob.session.draftVersion ?? 0),
+        fields,
+        openQuestions: ob.openQuestions || [],
+        termsVersion: CONSENT_VERSION
+      });
+      ob.confirmResult = { admitted: !!result.admitted, admissionReason: result.admissionReason };
+      ob.session = Object.assign({}, ob.session, { state: result.state || ob.session.state });
+      toast(result.admitted ? '资料已确认，已进入匹配池' : '资料已保存，但还不能入池');
+      RS.status.home = 'idle';
+      if (result.admitted) openScreen('home');
+      else render();
+    } catch (err) {
+      toast(errText(err));
+      if (err.code === 'CONFLICT') { ob.draftVersion = null; toast('草稿已更新，正在重新读取'); await startOnboarding(false); }
+    } finally {
+      ob.sending = false;
+    }
+  }
+
+  window.ScreenHooks['onboard-chat'] = () => {
+    const ob = onboardState();
+    if (!ob.loaded && !ob.error) { startOnboarding(false); return; }
+    if (ob.error) {
+      document.querySelectorAll('[data-retry]').forEach(btn => { btn.onclick = () => startOnboarding(false); });
+      return;
+    }
+    const input = document.getElementById('onboard-input');
+    if (input) {
+      input.oninput = () => { ob.draft = input.value; };
+      input.onkeydown = event => {
+        if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); sendOnboardMessage(); }
+      };
+    }
+    document.getElementById('onboard-send')?.addEventListener('click', () => sendOnboardMessage());
+    document.getElementById('onboard-retry')?.addEventListener('click', () => sendOnboardMessage(ob.lastClientMessageId));
+    document.getElementById('onboard-confirm')?.addEventListener('click', confirmOnboarding);
+    document.getElementById('onboard-consent')?.addEventListener('change', event => { ob.consented = !!event.target.checked; });
+    document.getElementById('onboard-restart')?.addEventListener('click', async () => {
+      if (!confirm('重新开始会作废当前草稿，确定吗？')) return;
+      ob.messages = []; ob.fields = {}; ob.draftVersion = null; ob.confirmResult = null;
+      await startOnboarding(true);
+    });
+    const chat = document.querySelector('.onboard-chat');
+    if (chat) chat.scrollTop = chat.scrollHeight;
+  };
+
+  /* ---------- 我的：真实资料 + 账号操作 ---------- */
+
+  function toLegacyProfile(profile) {
+    const fields = (profile && profile.fields) || {};
+    const value = key => {
+      const field = fields[key];
+      return field && field.status === 'answered' && field.value !== undefined ? field.value : null;
+    };
+    return {
+      display_name: value('display_name'),
+      gender: value('gender'),
+      birth_date: value('birth_date'),
+      city: value('city'),
+      height_cm: value('height_cm'),
+      education_level: value('education_level'),
+      occupation: value('occupation'),
+      relationship_status: value('relationship_status') || [],
+      wants_kids: value('wants_kids'),
+      gender_preference: value('gender_preference') || [],
+      tags: (profile && profile.tags) || [],
+      intro: value('bio_text') || '',
+      expect: value('expect_text') || '',
+      onboarding_completed: !!(profile && profile.onboardingCompleted),
+      _version: profile ? profile.version : null,
+      _admission: (profile && profile.admission) || null,
+      _derived: (profile && profile.derived) || {},
+      _raw: profile || null
+    };
+  }
+
+  function applyProfile(profile) {
+    RS.data.profile = profile;
+    state.profile = toLegacyProfile(profile);
+  }
+
+  function legacyToFields(patch) {
+    const fields = {};
+    const put = (key, value) => {
+      if (value === undefined) return;
+      if (value === null || value === '' || (Array.isArray(value) && !value.length)) {
+        /* 文本与标签类字段允许清空；其余字段不传，避免误清 */
+        if (key === 'bio_text' || key === 'expect_text') fields[key] = { status: 'unknown' };
+        return;
+      }
+      fields[key] = { status: 'answered', value };
+    };
+    if ('display_name' in patch) put('display_name', patch.display_name);
+    if ('gender' in patch) put('gender', patch.gender);
+    if ('birth_date' in patch) put('birth_date', patch.birth_date);
+    if ('city' in patch) put('city', patch.city);
+    if ('height_cm' in patch) put('height_cm', patch.height_cm);
+    if ('education_level' in patch) put('education_level', patch.education_level);
+    if ('occupation' in patch) put('occupation', patch.occupation);
+    if ('relationship_status' in patch) put('relationship_status', patch.relationship_status);
+    if ('wants_kids' in patch) put('wants_kids', patch.wants_kids);
+    if ('gender_preference' in patch) put('gender_preference', patch.gender_preference);
+    if ('bio_text' in patch) put('bio_text', patch.bio_text);
+    if ('expect_text' in patch) put('expect_text', patch.expect_text);
+    if ('intro' in patch) put('bio_text', patch.intro);
+    if ('expect' in patch) put('expect_text', patch.expect);
+    return fields;
+  }
+
+  async function saveProfile(patch) {
+    const current = state.profile || {};
+    const version = current._version;
+    if (version === null || version === undefined) throw new Error('资料版本未知，请先刷新页面');
+    const tags = 'tags' in patch ? patch.tags : current.tags;
+    try {
+      const profile = await API.putProfile(version, legacyToFields(patch), tags);
+      applyProfile(profile);
+      return state.profile;
+    } catch (err) {
+      if (err.code === 'CONFLICT') {
+        toast('资料已在别处更新，正在刷新…');
+        const fresh = await API.getProfile();
+        applyProfile(fresh);
+        throw new Error('资料已在别处更新，请确认最新内容后重新保存');
+      }
+      throw new Error(errText(err));
+    }
+  }
+
+  window.ProfileSaver = { save: saveProfile };
+
+  window.ProfileExtrasHtml = () => {
+    const profile = RS.data.profile;
+    const admission = profile && profile.admission;
+    const version = profile ? profile.version : (state.profile && state.profile._version);
+    return `<div class="soft-card stack-sm" style="margin-bottom:4px">
+      <div class="row between"><strong class="small">资料状态</strong><span class="tag">${profile && profile.onboardingCompleted ? '已收集' : '收集中'}</span></div>
+      <p class="tiny muted">版本 v${esc(version ?? '-')}${admission ? ` · ${admission.eligible ? '可入池' : esc(ADMISSION_TEXT[admission.reason] || admission.reason || '未入池')}` : ''}</p>
+      <button class="btn btn-soft btn-sm" data-go="onboard-chat">对话式补充资料</button>
+      <button class="btn btn-soft btn-sm" data-go="notifications">我的通知</button>
+      <button class="btn btn-soft btn-sm" data-go="safety">安全中心</button>
+    </div>`;
+  };
+
+  window.ProfileExtrasMount = () => {
+    const side = document.querySelector('.profile-col-side');
+    if (!side) return;
+    const existing = document.getElementById('me-delete-account');
+    const btn = existing || document.createElement('button');
+    if (!existing) {
+      btn.className = 'btn btn-ghost';
+      btn.id = 'me-delete-account';
+      btn.style.marginTop = '10px';
+      btn.textContent = '删除账号';
+      side.appendChild(btn);
+    }
+    btn.onclick = async () => {
+      const answer = prompt('删除账号会进入 30 天待清理状态。请输入 DELETE 确认：');
+      if (answer === null) return;
+      if (answer !== 'DELETE') return toast('未确认，已取消');
+      btn.disabled = true;
+      try {
+        const result = await API.deleteMe('用户在前端发起删除');
+        toast(`已提交删除申请，${result && result.purgeAfter ? fmtDate(result.purgeAfter) : '30 天后'}清理`);
+        try { await KB.signOut(); } catch (_) {}
+        RS.data = {};
+        window.renderAuth();
+      } catch (err) {
+        toast('删除失败：' + errText(err));
+        btn.disabled = false;
+      }
+    };
+  };
+
+  /* ---------- 启动 ---------- */
+
+  async function bootstrap() {
+    let me;
+    try {
+      me = await API.me();
+    } catch (err) {
+      if (err.status === 401) return { error: err };
+      if (err.network) {
+        setBanner('网络不可用：已切换到演示数据', 'warn', '重新连接');
+        if (state.banner) state.banner.sticky = true;
+        RS.status.home = 'offline';
+        RS.status.profile = 'offline';
+        state.profile = state.profile || {};
+        return { entry: 'home', offline: true, error: err };
+      }
+      setBanner('无法读取账号信息：' + errText(err), 'warn', '重新连接');
+      if (state.banner) state.banner.sticky = true;
+      RS.status.home = 'error';
+      RS.error.home = err;
+      return { entry: 'home', error: err };
+    }
+    RS.data.me = me;
+    /* 授权不在启动时静默代签：资料确认页有显式勾选，缺授权时页面给「同意并继续」 */
+    try {
+      const profile = await API.getProfile();
+      applyProfile(profile);
+    } catch (err) {
+      if (err.status === 401) return { error: err };
+      console.warn('[profile]', err.code || err.message);
+      RS.error.profile = err;
+      RS.status.profile = err.network ? 'offline' : 'error';
+    }
+    RS.status.home = 'idle';
+    const completed = !!(me.onboarding && me.onboarding.completed);
+    return { entry: completed || state.profile?.gender ? 'home' : 'onboard-chat' };
+  }
+
+  /* ---------- 注册页面与挂载 ---------- */
+
+  const SCREEN_HTML = {
+    home: homeHtml,
+    matching: matchingHtml,
+    recommendation: recommendationHtml,
+    'match-detail': recommendationHtml,
+    dialogue: dialogueHtml,
+    waiting: progressHtml,
+    'female-ready': progressHtml,
+    'male-waiting': progressHtml,
+    'date-edit': dateEditHtml,
+    'date-success': () => dateScreenHtml('success'),
+    'date-sent': dateSentHtml,
+    'date-pick': datePickHtml,
+    'date-confirmed': () => dateScreenHtml('detail'),
+    'date-today': () => dateScreenHtml('detail'),
+    'date-attending': () => dateScreenHtml('detail'),
+    'date-history': () => dateScreenHtml('detail'),
+    dates: () => datesListHtml('upcoming'),
+    'dates-empty': () => datesListHtml('upcoming'),
+    'dates-done': () => datesListHtml('completed'),
+    'dates-cancelled': () => datesListHtml('cancelled'),
+    records: recordsHtml,
+    'records-empty': recordsHtml,
+    'declined-detail': recommendationHtml,
+    feedback: () => feedbackFormHtml(true),
+    'feedback-no': () => feedbackFormHtml(false),
+    'feedback-saved': feedbackSavedHtml,
+    'feedback-list': feedbackListHtml,
+    notifications: notificationsHtml,
+    safety: safetyHtml,
+    'onboard-chat': onboardHtml
+  };
+
+  Object.keys(SCREEN_HTML).forEach(id => {
+    const screen = (window.SCREENS || []).find(s => s.id === id);
+    if (screen) screen.html = SCREEN_HTML[id];
+  });
+
+  /* 新增页面：通知、安全中心、对话式资料收集 */
+  if (!(window.SCREENS || []).some(s => s.id === 'notifications')) {
+    window.SCREENS.push({ id: 'notifications', group: 'account', title: '通知', route: 'notifications', nav: '通知', back: true, tab: null, html: notificationsHtml });
+  }
+  if (!(window.SCREENS || []).some(s => s.id === 'safety')) {
+    window.SCREENS.push({ id: 'safety', group: 'account', title: '安全中心', route: 'safety', nav: '安全中心', back: true, tab: null, html: safetyHtml });
+  }
+  if (!(window.SCREENS || []).some(s => s.id === 'onboard-chat')) {
+    window.SCREENS.push({ id: 'onboard-chat', group: 'onboarding', title: '资料收集', route: 'onboard-chat', nav: '资料收集', back: true, tab: null, html: onboardHtml });
+  }
+  /* 已在产品 API 上有真实实现的页面，去掉「演示数据」角标 */
+  Object.keys(SCREEN_HTML).forEach(id => window.REAL_SCREENS.add(id));
+  MOCK_ONLY.forEach(id => window.REAL_SCREENS.delete(id));
+
+  /* 资料保存改走 PUT /api/profile（乐观锁），不再直写 p1_profiles */
+  if (window.ProfileForm) {
+    window.ProfileForm.submit = async () => {
+      const form = window.ProfileForm.readForm();
+      return saveProfile(form);
+    };
+  }
+
+  /* 401：回登录页，不静默失败 */
+  window.onApiUnauthorized = () => {
+    try { window.renderAuth(); } catch (_) {}
+    toast('登录已过期，请重新登录');
+  };
+  window.addEventListener('api:unauthorized', () => window.onApiUnauthorized());
+
+  /* 横幅动作：重新连接 */
+  window.RealFlow = {
+    bootstrap,
+    /* 横幅上的「重新连接」：清掉缓存状态后重试当前页对应的数据 */
+    onBannerAction: async () => {
+      setBanner(null);
+      RS.status = {};
+      RS.error = {};
+      if (state.active === 'login') return;
+      const res = await load('home', FETCHERS.home, { force: true });
+      if (res && !res.ok && res.error && res.error.network) {
+        setBanner(res.error.timeout ? '请求超时：已切换到演示数据' : '仍然连接不上服务：已切换到演示数据', 'warn', '重新连接');
+        if (state.banner) state.banner.sticky = true;
+        RS.status.home = 'offline';
+        render();
+      } else if (res && res.ok) {
+        toast('已重新连接');
+      }
+    }
+  };
+
+  /* 供调试查看 */
+  window.RealFlow.state = RS;
+  window.RealFlow.api = API;
+})();

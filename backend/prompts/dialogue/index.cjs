@@ -12,12 +12,14 @@ const criteriaPlan = require('./criteria-plan.v1.cjs');
 const agentTurn = require('./agent-turn.v1.cjs');
 const moderator = require('./moderator.v1.cjs');
 const reasonCard = require('./reason-card.v1.cjs');
+const decisionSupport = require('./decision-support.v1.cjs');
 
 const PROMPTS = Object.freeze({
   [criteriaPlan.id]: criteriaPlan,
   [agentTurn.id]: agentTurn,
   [moderator.id]: moderator,
-  [reasonCard.id]: reasonCard
+  [reasonCard.id]: reasonCard,
+  [decisionSupport.id]: decisionSupport
 });
 
 const PROMPT_VERSIONS = Object.freeze(
@@ -33,4 +35,4 @@ function getPrompt(id) {
   return prompt;
 }
 
-module.exports = Object.freeze({ PROMPTS, PROMPT_VERSIONS, getPrompt, criteriaPlan, agentTurn, moderator, reasonCard });
+module.exports = Object.freeze({ PROMPTS, PROMPT_VERSIONS, getPrompt, criteriaPlan, agentTurn, moderator, reasonCard, decisionSupport });

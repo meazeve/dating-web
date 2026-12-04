@@ -77,7 +77,151 @@ async function peerProjection(repos, viewerId, targetUserId, stage) {
   return sanitizePeerProjection(projection, { revealed: stage === 'after_mutual' });
 }
 
-async function dialogueSummary(repos, matchId) {
+// ---------------- 决策辅助（decisionSupport）投影 ----------------
+/**
+ * 引擎侧已经做过一次校验/打码；这里是 API 侧的第二道防线：
+ *  - 只把「关于对方」的推测给到当前 viewer（subject !== viewerSide），includeAll（特权视角）才全给；
+ *  - 权衡提示双方都可见，原样保留（只做类型兜底与条数上限）；
+ *  - 不新增加分/百分比/内部权重，任何未知字段一律丢弃，notFact 强制 true。
+ */
+
+const DECISION_SUPPORT_VERSION = 1;
+// 与引擎 DISCLAIMER 保持一致；raw 缺失时兜底，避免前端拿到空提示。
+const DECISION_SUPPORT_DISCLAIMER = '以下是 AI 依据分身对话的推测，不是事实，仅供你本人判断，不影响是否见面。';
+const DECISION_SUPPORT_MAX_INFERENCES = 3;
+const DECISION_SUPPORT_MAX_TRADEOFFS = 3;
+const DECISION_SUPPORT_MAX_EVIDENCE = 3;
+const DECISION_SUPPORT_MAX_CRITERIA_IDS = 5;
+const DECISION_SUPPORT_LABEL_CHARS = 20;
+const DECISION_SUPPORT_TEXT_CHARS = 140;
+const DECISION_SUPPORT_SUBJECTS = Object.freeze(['a', 'b']);
+const DECISION_SUPPORT_SPEAKERS = Object.freeze(['a_agent', 'b_agent', 'moderator']);
+const DECISION_SUPPORT_CONFIDENCE = Object.freeze(['low', 'medium', 'high']);
+const DECISION_SUPPORT_SEVERITY = Object.freeze(['low', 'medium', 'high']);
+const DECISION_SUPPORT_TYPES = Object.freeze(['conflict', 'information_gap', 'compensating_strength']);
+/** 金额一律打码：用户可见文本里不出现具体数字。 */
+const DECISION_SUPPORT_AMOUNT = /\d+(?:[.,]\d+)*\s*(?:元|块|万|千|k|K|w|W|RMB|rmb|人民币)/g;
+
+function dspText(value, max) {
+  if (typeof value !== 'string') return '';
+  const text = value.trim();
+  return text ? text.slice(0, max) : '';
+}
+
+function dspMaskAmounts(text) {
+  return String(text).replace(DECISION_SUPPORT_AMOUNT, '**');
+}
+
+function dspIsoOrNull(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
+}
+
+function normalizeDecisionSupportEvidence(raw) {
+  const out = [];
+  for (const entry of Array.isArray(raw) ? raw : []) {
+    if (out.length >= DECISION_SUPPORT_MAX_EVIDENCE) break;
+    if (!entry || typeof entry !== 'object') continue;
+    if (!DECISION_SUPPORT_SPEAKERS.includes(entry.speaker)) continue;
+    const round = Number(entry.round);
+    if (!Number.isFinite(round) || round < 0) continue;
+    const quote = dspText(entry.quote, DECISION_SUPPORT_TEXT_CHARS);
+    if (!quote) continue;
+    out.push({ round: Math.floor(round), speaker: entry.speaker, quote });
+  }
+  return out;
+}
+
+function normalizeDecisionSupportInference(item, index) {
+  if (!item || typeof item !== 'object') return null;
+  const subject = DECISION_SUPPORT_SUBJECTS.includes(item.subject) ? item.subject : null;
+  if (!subject) return null;
+  const label = dspText(item.label, DECISION_SUPPORT_LABEL_CHARS);
+  const hypothesis = dspText(item.hypothesis, DECISION_SUPPORT_TEXT_CHARS);
+  if (!label || !hypothesis) return null;
+  // 证据不合法（缺 round/speaker/quote）的条目直接丢；一条都不剩就要丢掉整条推断。
+  const evidence = normalizeDecisionSupportEvidence(item.evidence);
+  if (!evidence.length) return null;
+  const sensitivity = item.sensitivity === 'high' ? 'high' : 'normal';
+  return {
+    id: dspText(item.id, 32) || 'inf_' + (index + 1),
+    subject,
+    label,
+    hypothesis: dspMaskAmounts(hypothesis),
+    evidence,
+    confidence: DECISION_SUPPORT_CONFIDENCE.includes(item.confidence) ? item.confidence : 'low',
+    sensitivity,
+    // 敏感项只能提示「人自己判断」，不接受调用方把它降级为 informational。
+    decisionUse: sensitivity === 'high' || item.decisionUse === 'human_review_only'
+      ? 'human_review_only'
+      : 'informational',
+    notFact: true
+  };
+}
+
+function normalizeDecisionSupportTradeoff(item, index) {
+  if (!item || typeof item !== 'object') return null;
+  const type = DECISION_SUPPORT_TYPES.includes(item.type) ? item.type : null;
+  if (!type) return null;
+  const summary = dspText(item.summary, DECISION_SUPPORT_TEXT_CHARS);
+  if (!summary) return null;
+  return {
+    id: dspText(item.id, 32) || 'td_' + (index + 1),
+    type,
+    severity: DECISION_SUPPORT_SEVERITY.includes(item.severity) ? item.severity : 'low',
+    summary: dspMaskAmounts(summary),
+    criteriaIds: (Array.isArray(item.criteriaIds) ? item.criteriaIds : [])
+      .filter(id => typeof id === 'string' && id.trim())
+      .slice(0, DECISION_SUPPORT_MAX_CRITERIA_IDS),
+    evidence: normalizeDecisionSupportEvidence(item.evidence),
+    notFact: true
+  };
+}
+
+/**
+ * 把 verdict.decisionSupport 投影成「当前 viewer 可见」的形状。
+ * @param {*} raw verdict.decisionSupport（可能来自旧会话，缺失或形状不符）
+ * @param {{viewerSide?:'a'|'b', includeAll?:boolean}} options
+ * @returns {object|null} 缺失/非对象 -> null；无 viewerSide 且非 includeAll -> null（不泄露）
+ */
+function projectDecisionSupport(raw, options = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const includeAll = Boolean(options) && options.includeAll === true;
+  const viewerSide = options && DECISION_SUPPORT_SUBJECTS.includes(options.viewerSide)
+    ? options.viewerSide
+    : null;
+  if (!viewerSide && !includeAll) return null;
+
+  const inferences = [];
+  for (const item of Array.isArray(raw.inferences) ? raw.inferences : []) {
+    if (inferences.length >= DECISION_SUPPORT_MAX_INFERENCES) break;
+    const normalized = normalizeDecisionSupportInference(item, inferences.length);
+    if (!normalized) continue;
+    // 只展示「关于对方」的推断：subject === viewerSide 的一律不出现在此人视角里。
+    if (!includeAll && normalized.subject === viewerSide) continue;
+    inferences.push(normalized);
+  }
+
+  const tradeoffs = [];
+  for (const item of Array.isArray(raw.tradeoffs) ? raw.tradeoffs : []) {
+    if (tradeoffs.length >= DECISION_SUPPORT_MAX_TRADEOFFS) break;
+    const normalized = normalizeDecisionSupportTradeoff(item, tradeoffs.length);
+    if (normalized) tradeoffs.push(normalized);
+  }
+
+  return {
+    version: Number.isInteger(raw.version) && raw.version > 0 ? raw.version : DECISION_SUPPORT_VERSION,
+    disclaimer: dspText(raw.disclaimer, 200) || DECISION_SUPPORT_DISCLAIMER,
+    source: raw.source === 'llm' ? 'llm' : 'heuristic',
+    generatedAt: dspIsoOrNull(raw.generatedAt),
+    viewerSide,
+    inferences,
+    tradeoffs
+  };
+}
+
+async function dialogueSummary(repos, matchId, options = {}) {
   if (!repos.dialogue || typeof repos.dialogue.getSession !== 'function') return null;
   const session = await repos.dialogue.getSession(matchId);
   if (!session) return null;
@@ -98,7 +242,12 @@ async function dialogueSummary(repos, matchId) {
         id: item && item.id ? String(item.id) : null,
         result: item && item.result ? String(item.result) : 'unknown'
       }))
-      : []
+      : [],
+    // 旧会话没有该字段时是 null（不是 500，也不伪造内容）。
+    decisionSupport: projectDecisionSupport(
+      verdict && typeof verdict === 'object' ? verdict.decisionSupport : null,
+      { viewerSide: options.viewerSide, includeAll: options.includeAll === true }
+    )
   };
 }
 
@@ -118,7 +267,11 @@ async function buildMatchSummary({ repos, match, viewerId }) {
   const peerVisible = terminal || myDecision !== 'pending';
   const revealed = pick(match, 'status') !== MATCH_STATUSES.AWAITING_DECISION;
   const peer = await peerProjection(repos, viewerId, peerId, revealed ? 'after_mutual' : 'match_card');
-  const dialogue = await dialogueSummary(repos, match.id);
+  // 非参与者（admin/ops 列表）没有「对方」概念，viewerSide 留空 -> decisionSupport 为 null。
+  const viewerSide = isParticipant(match, viewerId)
+    ? (pick(match, 'userA', 'user_a') === viewerId ? 'a' : 'b')
+    : null;
+  const dialogue = await dialogueSummary(repos, match.id, { viewerSide, includeAll: false });
   const date = await dateSummary(repos, match.id);
   return {
     id: match.id,
@@ -360,6 +513,7 @@ module.exports = {
   getMatchOr404,
   assertParticipant,
   peerProjection,
+  projectDecisionSupport,
   dialogueSummary,
   dateSummary,
   buildMatchSummary,

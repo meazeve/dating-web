@@ -1,0 +1,151 @@
+/* Keep the personal page focused on the person and four useful destinations. */
+.phone[data-screen="me"] > .phone-content {
+  padding: 14px 18px 24px;
+  background: #f6f8fc;
+}
+
+.me-refined {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.me-refined .me-profile {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 17px;
+  padding: 23px 20px;
+  border: 1px solid #e1ecf9;
+  border-radius: 22px;
+  background: linear-gradient(120deg, #edf5ff, #f5faff);
+}
+
+.me-refined .me-profile .avatar {
+  width: 72px;
+  height: 72px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: center 24%;
+  box-shadow: 0 3px 12px #456f9b12;
+}
+
+.me-refined .me-identity {
+  min-width: 0;
+}
+
+.me-refined .me-name-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.me-refined .me-name {
+  margin: 0;
+  color: #214879;
+  font-size: 25px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: .2px;
+}
+
+.me-refined .me-gender {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 25px;
+  height: 25px;
+  margin-top: 2px;
+  border: 1px solid #d6e5f7;
+  border-radius: 50%;
+  color: #729aca;
+  background: #ffffffbd;
+  line-height: 1;
+}
+
+.me-refined .me-gender .gender {
+  color: inherit;
+  line-height: 1;
+}
+
+.me-refined .menu-list {
+  flex-shrink: 0;
+  overflow: hidden;
+  padding: 3px 17px;
+  border: 1px solid #e4ecf5;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 4px 18px #244b7905;
+}
+
+.me-refined .menu-row {
+  min-height: 72px;
+  gap: 13px;
+  padding: 14px 0;
+  border-bottom: 1px solid #edf2f8;
+  color: #344d6b;
+  background: transparent;
+  text-align: left;
+}
+
+.me-refined .menu-row:last-child {
+  border-bottom: 0;
+}
+
+.me-refined .me-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: #548dce;
+  background: #eef5ff;
+}
+
+.me-refined .me-menu-icon > .icon {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.7;
+}
+
+.me-refined .me-menu-label {
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.65;
+}
+
+.me-refined .menu-row > .icon:last-child {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  color: #a4b4c8;
+  stroke-width: 1.6;
+}
+
+.me-refined .me-footer {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.me-refined .me-logout {
+  min-height: 50px;
+  margin: 0;
+  gap: 9px;
+  border: 1px solid #dce5f0;
+  border-radius: 15px;
+  color: #7b8da5;
+  background: #fff;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.me-refined .me-logout > .icon {
+  width: 18px;
+  height: 18px;
+  color: #8a9fb9;
+  stroke-width: 1.6;
+}

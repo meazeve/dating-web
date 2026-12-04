@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0878ff">
+  <title>Match · AI 分身</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="home.css">
+  <link rel="stylesheet" href="matching.css">
+  <link rel="stylesheet" href="dialogue.css">
+  <link rel="stylesheet" href="recommendation.css">
+  <link rel="stylesheet" href="me.css">
+  <link rel="stylesheet" href="dates-state.css">
+  <link rel="stylesheet" href="records.css">
+  <link rel="stylesheet" href="privacy-policy.css">
+  <link rel="stylesheet" href="app.css">
+  <!-- 响应式站点布局：覆盖设计稿的"手机壳"，手机端整屏 / 桌面端侧栏+内容 -->
+  <link rel="stylesheet" href="layout.css">
+  <!-- Supabase SDK 由 cloud.js 按需加载（避免 CDN 卡住时整页白屏） -->
+  <script src="config.js"></script>
+  <!-- 可选：本地覆盖层（gitignored）。文件不存在时浏览器仅报 404，不影响页面。 -->
+  <script src="config.local.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <script src="cloud.js"></script>
+  <script src="api-client.js"></script>
+  <script src="flow-logic.js"></script>
+  <script src="ui.js"></script>
+  <script src="profile-form.js"></script>
+  <script src="privacy-policy.js"></script>
+  <script src="core-screens.js"></script>
+  <script src="account-screens.js"></script>
+  <script src="date-screens.js"></script>
+  <script src="app.js?v=3"></script>
+  <!-- 真实接口层：端到端主路径接产品 API，其余页面继续用演示数据 -->
+  <script src="real-flow.js?v=4"></script>
+</body>
+</html>

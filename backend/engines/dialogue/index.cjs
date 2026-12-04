@@ -23,6 +23,7 @@ const {
 } = require('./constants.cjs');
 const { detectDeadlock, guardModeratorReply, fallbackIntervention, interventionLogEntry } = require('./moderator.cjs');
 const { buildVerdict, buildReasonCard, sanitizeText } = require('./verdict.cjs');
+const { buildHeuristicDecisionSupport, validateDecisionSupport } = require('./decision-support.cjs');
 const prompts = require('../../prompts/dialogue/index.cjs');
 
 const DEFAULT_LOGGER = Object.freeze({ info() {}, warn() {}, error() {}, debug() {} });
@@ -107,6 +108,10 @@ function createDialogueEngine(options = {}) {
   const roundTimeoutMs = Math.max(1, numberConfig(config, 'dialogue.round_timeout_ms', 8000));
   const maxInterventions = Math.max(0, numberConfig(config, 'dialogue.max_interventions', 3));
   const historyChars = Math.max(120, numberConfig(config, 'dialogue.history_summary_chars', 600));
+  const decisionSupportEnabled = readConfig(config, 'dialogue.decision_support.enabled', true) !== false;
+  const decisionMaxInferences = Math.max(0, numberConfig(config, 'dialogue.decision_support.max_inferences', 3));
+  const decisionMaxTradeoffs = Math.max(0, numberConfig(config, 'dialogue.decision_support.max_tradeoffs', 2));
+  const decisionMaxTokens = Math.max(100, numberConfig(config, 'dialogue.decision_support.max_tokens', 500));
 
   function now() {
     const value = clock.now();
@@ -207,6 +212,69 @@ function createDialogueEngine(options = {}) {
       if (timer) cancel(timer);
       return { ok: false, reason: 'error', error };
     }
+  }
+
+  /** 决策辅助的确定性兜底：任何异常都吞掉并返回 null，绝不影响 verdict 主链路。 */
+  function heuristicDecisionSupport({ messages, criteria, verdict, at } = {}) {
+    if (!decisionSupportEnabled) return null;
+    try {
+      return buildHeuristicDecisionSupport({
+        messages,
+        criteria,
+        verdict,
+        at: at || now(),
+        maxInferences: decisionMaxInferences,
+        maxTradeoffs: decisionMaxTradeoffs
+      });
+    } catch (error) {
+      logger.warn('dialogue.decision_support_heuristic_failed', { message: error && error.message });
+      return null;
+    }
+  }
+
+  /**
+   * 决策辅助：LLM 优先，失败/预算不足/输出不合法一律回退 heuristic。
+   * 只读 transcript + criteria，不参与 score / willingness / criteria 计算。
+   */
+  async function resolveDecisionSupport({ messages, criteria, verdict, budget, requestId, allowLlm = false } = {}) {
+    if (!decisionSupportEnabled) return null;
+    const fallback = () => heuristicDecisionSupport({ messages, criteria, verdict });
+    if (!allowLlm) return fallback();
+    if (!budget || typeof budget.exceeded !== 'function' || budget.exceeded()) {
+      logger.info('dialogue.decision_support_budget_fallback');
+      return fallback();
+    }
+    try {
+      const request = {
+        ...prompts.decisionSupport.build({ messages, criteria, verdict }),
+        maxTokens: decisionMaxTokens
+      };
+      const outcome = await callWithTimeout({ ...request, requestId });
+      if (!outcome.ok) {
+        logger.warn('dialogue.decision_support_llm_failed', { reason: outcome.reason });
+        return fallback();
+      }
+      budget.add(estimateTokens(request, outcome.value));
+      const validated = validateDecisionSupport(parseJson(outcome.value), {
+        messages,
+        criteria,
+        at: now(),
+        source: 'llm',
+        maxInferences: decisionMaxInferences,
+        maxTradeoffs: decisionMaxTradeoffs
+      });
+      return validated || fallback();
+    } catch (error) {
+      logger.warn('dialogue.decision_support_failed', { message: error && error.message });
+      return fallback();
+    }
+  }
+
+  /** 只在非空时追加字段，保持旧 verdict 的深比较不变（无对话时不伪造 decisionSupport）。 */
+  function withDecisionSupport(verdict, decisionSupport) {
+    if (!verdict) return verdict;
+    if (!decisionSupport) return verdict;
+    return Object.freeze({ ...verdict, decisionSupport });
   }
 
   async function loadProfile(userId, fallback) {
@@ -545,18 +613,29 @@ function createDialogueEngine(options = {}) {
       }
     });
 
+    // 决策辅助只追加字段：score / reasons / willingness / criteria 一律沿用上面的 verdict。
+    const decisionSupport = await resolveDecisionSupport({
+      messages,
+      criteria,
+      verdict,
+      budget,
+      requestId,
+      allowLlm: true
+    });
+    const enrichedVerdict = withDecisionSupport(verdict, decisionSupport);
+
     await repos.dialogue.finishSession({
       matchId,
       status: SESSION_STATUS.DONE,
       rounds: roundsPlayed,
-      verdict
+      verdict: enrichedVerdict
     });
 
     return {
       status: RUN_STATUS.DONE,
       rounds: roundsPlayed,
-      verdict,
-      summary: verdict.summary,
+      verdict: enrichedVerdict,
+      summary: enrichedVerdict.summary,
       tokens: budget.snapshot(),
       interventions: interventions.map(item => ({ ...item })),
       degraded: verdictSource !== 'llm'
@@ -902,6 +981,8 @@ function createDialogueEngine(options = {}) {
         }
       });
       reasonCard = buildReasonCard({ criteria, verdict, commonGrounds });
+      // 确定性路径只挂 heuristic（不调 LLM），保证同输入同输出。
+      verdict = withDecisionSupport(verdict, heuristicDecisionSupport({ messages, criteria, verdict, at: startedAt }));
     }
 
     let status = RUN_STATUS.DONE;

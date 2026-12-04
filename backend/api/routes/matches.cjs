@@ -172,10 +172,15 @@ async function listMatches(ctx) {
 async function getMatch(ctx) {
   const match = await getMatchOr404(ctx.repos, ctx.params.id);
   const privileged = ['admin', 'ops'].includes(ctx.role);
-  if (!assertParticipantOrNull(match, ctx.userId) && !privileged) {
+  const viewerIsParticipant = assertParticipantOrNull(match, ctx.userId);
+  if (!viewerIsParticipant && !privileged) {
     throw new ApiError('NOT_FOUND', '匹配不存在');
   }
   if (!isPublished(match) && !privileged) throw new ApiError('NOT_FOUND', '匹配不存在');
+
+  // 决策辅助视角：「a」= 当前用户是 user_a；非参与者（admin/ops 审阅）用 includeAll 看全量。
+  const viewerSide = pick(match, 'user_a', 'userA') === ctx.userId ? 'a' : 'b';
+  const includeAll = privileged && !viewerIsParticipant;
 
   const peerId = peerIdOf(match, ctx.userId);
   const revealed = [MATCH_STATUSES.MUTUAL_YES, MATCH_STATUSES.COMPLETED].includes(pick(match, 'status'));
@@ -187,7 +192,10 @@ async function getMatch(ctx) {
   const myDecision = mine ? pick(mine, 'decision') : 'pending';
   const peerVisible = isTerminal(match) || myDecision !== 'pending';
 
-  const dialogue = await dialogueSummary(ctx.repos, match.id);
+  const dialogue = await dialogueSummary(ctx.repos, match.id, {
+    viewerSide: viewerIsParticipant ? viewerSide : null,
+    includeAll
+  });
   let messages = [];
   if (dialogue && ctx.repos.dialogue.listMessages) {
     const session = await ctx.repos.dialogue.getSession(match.id);
@@ -212,7 +220,7 @@ async function getMatch(ctx) {
     feedback = { mine: own || null, peerSubmitted: Boolean(peerFeedback) };
   }
 
-  if (privileged && !assertParticipantOrNull(match, ctx.userId)) {
+  if (privileged && !viewerIsParticipant) {
     await audit(ctx.repos, ctx.logger, {
       actorId: ctx.userId,
       action: 'admin.match.read',
@@ -239,6 +247,7 @@ async function getMatch(ctx) {
         summary: dialogue.summary,
         reasons: dialogue.reasons || [],
         criteria: dialogue.criteria || [],
+        decisionSupport: dialogue.decisionSupport || null,
         messages
       }
       : null,

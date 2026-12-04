@@ -1,0 +1,333 @@
+/* Supabase client: only the public project URL and publishable key belong here. */
+const config = window.SUPABASE_CONFIG || {};
+const loopback = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
+function validApiUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || (url.protocol === 'http:' && loopback(url.hostname) && loopback(window.location?.hostname));
+  } catch (_) { return false; }
+}
+const configured = validApiUrl(config.url || '') && !!config.publishableKey && !config.publishableKey.includes('YOUR_');
+const SDK_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js';
+
+let client = null;
+let sdkPromise = null;
+let sdkState = 'idle'; // idle | loading | ready | failed
+/* SDK 不再用 <script> 同步加载：CDN 卡住会阻塞整页解析、白屏。
+   改成按需注入，失败也只是回到登录页提示，不影响页面渲染。 */
+function loadSdk() {
+  if (typeof window !== 'undefined' && window.supabase) { sdkState = 'ready'; return Promise.resolve(window.supabase); }
+  if (sdkPromise) return sdkPromise;
+  sdkState = 'loading';
+  sdkPromise = new Promise(resolve => {
+    if (typeof document === 'undefined' || !document.createElement) { sdkState = 'failed'; resolve(null); return; }
+    const script = document.createElement('script');
+    let settled = false;
+    const finish = value => {
+      if (settled) return;
+      settled = true;
+      sdkState = value ? 'ready' : 'failed';
+      try { window.KB && window.KB.onSdkChange && window.KB.onSdkChange(sdkState); } catch (_) {}
+      resolve(value);
+    };
+    script.src = SDK_URL;
+    script.async = true;
+    script.onload = () => finish(window.supabase || null);
+    script.onerror = () => finish(null);
+    document.head.appendChild(script);
+    /* CDN 卡住时最多等 6 秒：登录页给「加载失败 + 重试」，不无限转圈 */
+    setTimeout(() => finish(window.supabase || null), 6000);
+  });
+  return sdkPromise;
+}
+/* 失败后允许用户手动重试；成功后保持同一个 client */
+function reloadSdk() {
+  sdkPromise = null;
+  if (!(typeof window !== 'undefined' && window.supabase)) sdkState = 'idle';
+  return loadSdk();
+}
+function getClient() {
+  if (client) return client;
+  if (!configured || typeof window === 'undefined' || !window.supabase) return null;
+  client = window.supabase.createClient(config.url, config.publishableKey);
+  attachAuth();
+  return client;
+}
+function attachAuth() {
+  const c = client;
+  if (!c || c.__authBound || !c.auth || typeof c.auth.onAuthStateChange !== 'function') return;
+  c.__authBound = true;
+  c.auth.onAuthStateChange((event, session) => {
+    const previousId = window.KB.session?.user?.id || null;
+    window.KB.session = session || null;
+    const nextId = session?.user?.id || null;
+    if (event !== 'INITIAL_SESSION' && previousId !== nextId) {
+      window.KB.onIdentityChange?.(nextId);
+    }
+  });
+}
+async function readyClient() {
+  if (getClient()) return client;
+  if (!configured) return null;
+  await loadSdk();
+  return getClient();
+}
+const unavailable = () => ({
+  error: {
+    message: configured
+      ? (typeof window !== 'undefined' && window.supabase ? 'Supabase SDK 未加载，请检查网络。' : 'Supabase SDK 加载失败，请检查网络后刷新。')
+      : '尚未配置 Supabase 项目 URL 和公开密钥。'
+  }
+});
+
+const PHOTO_BUCKET = 'photos';
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+const MAX_TAGS = 12;
+const MAX_TAG_LEN = 20;
+
+/* 资料字段白名单：只允许这些列进 upsert，避免前端把任意列写进库。 */
+const PROFILE_FIELDS = [
+  'display_name', 'gender', 'birth_date', 'city', 'height_cm', 'education_level',
+  'occupation', 'relationship_status', 'wants_kids', 'gender_preference',
+  'tags', 'intro', 'expect', 'onboarding_completed'
+];
+const PROFILE_SELECT = 'display_name,gender,birth_date,city,height_cm,education_level,occupation,relationship_status,wants_kids,gender_preference,tags,intro,expect,onboarding_completed,updated_at';
+
+function sb() {
+  const c = getClient();
+  if (!c) throw new Error(unavailable().error.message);
+  return c;
+}
+function requireSession() {
+  if (!getClient()) throw new Error(unavailable().error.message);
+  if (!window.KB.session) throw new Error('请先登录');
+  return window.KB.session;
+}
+/* 把数据库约束错误翻译成人话。原始报错对用户没意义。 */
+function friendly(error) {
+  const msg = String(error?.message || '');
+  if (msg.includes('p1_profiles_tags_check')) return `标签最多 ${MAX_TAGS} 个，每个不超过 ${MAX_TAG_LEN} 字，且不能重复或留空。`;
+  if (msg.includes('p1_profiles_birth_date_ok')) return '出生日期无效：必须年满 18 岁，且不能是未来日期。';
+  if (msg.includes('p1_profiles_gender_check')) return '性别取值无效。';
+  if (msg.includes('p1_profiles_gender_preference_ok')) return '想认识的性别取值无效。';
+  if (msg.includes('p1_profiles_relationship_status_ok')) return '期待的恋爱状态取值无效。';
+  if (msg.includes('p1_profiles_education_level_check')) return '学历取值无效。';
+  if (msg.includes('p1_profiles_height_cm_check')) return '身高需在 100–250 厘米之间。';
+  if (msg.includes('p1_profiles_display_name_check')) return '昵称不能超过 40 字。';
+  if (msg.includes('profile_photos_one_primary')) return '只能有一张首图，请先取消当前首图。';
+  if (msg.includes('profile_photos_size_bytes_check')) return '照片不能超过 10MB。';
+  if (msg.includes('duplicate key') && msg.includes('kb_qa')) return '这个问题你已经回答过了。';
+  if (msg.includes('Bucket not found')) return '照片存储桶不存在，请先执行 p3_profile/001_profile_full.sql。';
+  if (msg.includes('row-level security')) return '没有权限操作这条数据。';
+  return msg || '操作失败，请重试。';
+}
+
+window.KB = {
+  session: null,
+  mode: 'cloud',
+  configured,
+  /* 真实登录/注册会用到这里；SDK 未就绪时按需加载，不阻塞首屏 */
+  async ready() { return Boolean(await readyClient()); },
+  sdkState() { return sdkState; },
+  reloadSdk,
+  /* 登录页订阅 SDK 状态变化（加载中 → 成功/失败），用于切换提示 */
+  onSdkChange: null,
+  isEmailAccount(value) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim()); },
+
+  /* ---------- 认证 ---------- */
+  async signUp(email, password) {
+    const supabase = getClient() || await readyClient();
+    if (!supabase) return unavailable();
+    if (!this.isEmailAccount(email)) return { error: { message: '请输入有效的邮箱地址。' } };
+    const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
+    if (error) return { error };
+    this.session = data.session || null;
+    return { data, needsConfirmation: !data.session };
+  },
+  async signInWithPassword(email, password) {
+    const supabase = getClient() || await readyClient();
+    if (!supabase) return unavailable();
+    if (!this.isEmailAccount(email)) return { error: { message: '请输入有效的邮箱地址。' } };
+    const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    if (error) return { error };
+    this.session = data.session || null;
+    return { data };
+  },
+  async restore() {
+    /* 已经有 SDK：正常读取；还没有：后台开始加载，本次先回登录页，避免首屏等待 CDN */
+    const supabase = getClient() || (configured ? (loadSdk(), null) : null);
+    if (!supabase) return null;
+    const { data, error } = await supabase.auth.getSession();
+    if (error) throw error;
+    this.session = data.session || null;
+    return this.session;
+  },
+  async signOut() {
+    const supabase = getClient();
+    if (!supabase) throw new Error('Supabase 未配置。');
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
+    this.session = null;
+  },
+  displayName() { return this.session?.user?.email || '我'; },
+
+  /* ---------- 资料（12 字段 + 自定义标签） ---------- */
+  async loadProfile() {
+    const session = requireSession();
+    const { data, error } = await sb().from('p1_profiles')
+      .select(PROFILE_SELECT).eq('user_id', session.user.id).maybeSingle();
+    if (error) throw new Error(friendly(error));
+    return data;
+  },
+  /* patch 只接受白名单字段；未传的字段保持库中原值，不会被清空。 */
+  async saveProfile(patch) {
+    const session = requireSession();
+    const row = { user_id: session.user.id };
+    for (const key of PROFILE_FIELDS) {
+      if (patch && Object.prototype.hasOwnProperty.call(patch, key)) row[key] = patch[key];
+    }
+    const { data, error } = await sb().from('p1_profiles')
+      .upsert(row, { onConflict: 'user_id' }).select(PROFILE_SELECT).single();
+    if (error) throw new Error(friendly(error));
+    return data;
+  },
+  /* 资料完整度：0–100。前端用它决定是否强制走引导，也用来提示还差什么。 */
+  profileCompleteness(p) {
+    if (!p) return { percent: 0, missing: ['全部资料'] };
+    const checks = [
+      ['display_name', '昵称', v => !!String(v || '').trim()],
+      ['gender', '性别', v => !!v],
+      ['birth_date', '出生日期', v => !!v],
+      ['city', '常住城市', v => !!String(v || '').trim()],
+      ['occupation', '职业', v => !!String(v || '').trim()],
+      ['tags', '兴趣标签', v => Array.isArray(v) && v.length > 0],
+      ['intro', '关于我', v => String(v || '').trim().length >= 10],
+      ['expect', '我想认识的人', v => String(v || '').trim().length >= 10]
+    ];
+    const missing = checks.filter(([key, , fn]) => !fn(p[key])).map(([, label]) => label);
+    const done = checks.length - missing.length;
+    return { percent: Math.round(done / checks.length * 100), missing };
+  },
+
+  /* ---------- 标签 ---------- */
+  normalizeTags(list) {
+    const seen = new Set();
+    const out = [];
+    for (const raw of Array.isArray(list) ? list : []) {
+      const tag = String(raw || '').trim().slice(0, MAX_TAG_LEN);
+      if (!tag || seen.has(tag)) continue;
+      seen.add(tag);
+      out.push(tag);
+      if (out.length >= MAX_TAGS) break;
+    }
+    return out;
+  },
+
+  /* ---------- 照片库（真实 Supabase Storage，非本地假数据） ---------- */
+  async listFiles() {
+    const session = requireSession();
+    const { data, error } = await sb().from('profile_photos')
+      .select('id, storage_path, display_name, content_type, size_bytes, sort_order, is_primary, created_at')
+      .eq('user_id', session.user.id)
+      .order('is_primary', { ascending: false })
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: false });
+    if (error) throw new Error(friendly(error));
+    return data || [];
+  },
+  async uploadFiles(fileList) {
+    const session = requireSession();
+    const uid = session.user.id;
+    const results = [];
+    for (const file of [...fileList]) {
+      if (file.size > MAX_PHOTO_BYTES) { results.push({ name: file.name, error: '超过 10MB，未上传' }); continue; }
+      if (!/^image\//.test(file.type || '')) { results.push({ name: file.name, error: '只支持图片格式' }); continue; }
+      const ext = (String(file.name || '').split('.').pop() || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toLowerCase();
+      const path = `${uid}/${crypto.randomUUID()}${ext ? '.' + ext : ''}`;
+      const up = await sb().storage.from(PHOTO_BUCKET).upload(path, file, {
+        contentType: file.type, cacheControl: '3600', upsert: false
+      });
+      if (up.error) { results.push({ name: file.name, error: friendly(up.error) }); continue; }
+      const existing = await this.listFiles();
+      const ins = await sb().from('profile_photos').insert({
+        user_id: uid, storage_path: path, display_name: file.name,
+        content_type: file.type, size_bytes: file.size,
+        sort_order: existing.length, is_primary: existing.length === 0
+      }).select().single();
+      if (ins.error) {
+        await sb().storage.from(PHOTO_BUCKET).remove([path]);
+        results.push({ name: file.name, error: friendly(ins.error) });
+        continue;
+      }
+      results.push({ name: file.name, ok: true, row: ins.data });
+    }
+    return results;
+  },
+  async signedUrl(row, ttl = 600) {
+    requireSession();
+    const { data, error } = await sb().storage.from(PHOTO_BUCKET).createSignedUrl(row.storage_path, ttl);
+    if (error) throw new Error(friendly(error));
+    return data?.signedUrl || null;
+  },
+  async renameFile(row, newName) {
+    const session = requireSession();
+    const name = String(newName || '').trim().slice(0, 120);
+    if (!name) throw new Error('名称不能为空');
+    const { data, error } = await sb().from('profile_photos')
+      .update({ display_name: name }).eq('id', row.id).eq('user_id', session.user.id).select().single();
+    if (error) throw new Error(friendly(error));
+    return data;
+  },
+  async deleteFile(row) {
+    const session = requireSession();
+    /* 先删元数据再删文件：反过来的话，元数据删失败会留下指向不存在文件的死行。 */
+    const { error } = await sb().from('profile_photos')
+      .delete().eq('id', row.id).eq('user_id', session.user.id);
+    if (error) throw new Error(friendly(error));
+    const rm = await sb().storage.from(PHOTO_BUCKET).remove([row.storage_path]);
+    if (rm.error) console.warn('存储文件删除失败（元数据已删）', rm.error);
+    return true;
+  },
+  /* 设为首图：先清掉旧首图再设新的，唯一索引保证不会并存两张。 */
+  async setPrimaryPhoto(row) {
+    const session = requireSession();
+    const clear = await sb().from('profile_photos')
+      .update({ is_primary: false }).eq('user_id', session.user.id).eq('is_primary', true);
+    if (clear.error) throw new Error(friendly(clear.error));
+    const { data, error } = await sb().from('profile_photos')
+      .update({ is_primary: true }).eq('id', row.id).eq('user_id', session.user.id).select().single();
+    if (error) throw new Error(friendly(error));
+    return data;
+  },
+
+  /* ---------- 分身知识问答（补齐 app.js 一直在调的 addQA） ---------- */
+  async listQA() {
+    const session = requireSession();
+    const { data, error } = await sb().from('kb_qa')
+      .select('id, question, answer, created_at, updated_at')
+      .eq('user_id', session.user.id).order('created_at', { ascending: true });
+    if (error) throw new Error(friendly(error));
+    return data || [];
+  },
+  async addQA(question, answer) {
+    const session = requireSession();
+    const q = String(question || '').trim().slice(0, 200);
+    const a = String(answer || '').trim().slice(0, 2000);
+    if (!q) throw new Error('问题不能为空');
+    if (!a) throw new Error('回答不能为空');
+    const { data, error } = await sb().from('kb_qa')
+      .upsert({ user_id: session.user.id, question: q, answer: a }, { onConflict: 'user_id,question' })
+      .select().single();
+    if (error) throw new Error(friendly(error));
+    return data;
+  },
+  async deleteQA(id) {
+    const session = requireSession();
+    const { error } = await sb().from('kb_qa').delete().eq('id', id).eq('user_id', session.user.id);
+    if (error) throw new Error(friendly(error));
+    return true;
+  }
+};
+
+/* 若页面/测试里已经加载了 SDK，保持原有行为：立刻建 client 并监听登录态；否则等登录时按需加载 */
+getClient();

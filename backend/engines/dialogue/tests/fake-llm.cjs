@@ -109,6 +109,34 @@ function createFakeLlm(options = {}) {
       });
     }
 
+    if (request.purpose === 'dialogue.decision_support') {
+      const context = request.context || {};
+      const transcript = Array.isArray(context.messages) ? context.messages : [];
+      const first = transcript.find(item => item.speaker === 'a_agent' && item.content);
+      const inferences = first ? [{
+        id: 'inf_1',
+        subject: 'a',
+        label: '表达方式',
+        hypothesis: '可能习惯把安排提前说清楚（推测）',
+        evidence: [{ round: first.round, speaker: 'a_agent', quote: String(first.content).slice(0, 40) }],
+        confidence: 'medium',
+        sensitivity: 'normal',
+        decisionUse: 'informational',
+        notFact: true
+      }] : [];
+      const ids = parseCriteriaIds(content);
+      const tradeoffs = ids.length ? [{
+        id: 'td_1',
+        type: 'information_gap',
+        severity: 'low',
+        summary: '还有关键信息没聊清楚。',
+        criteriaIds: ids.slice(0, 1),
+        evidence: [],
+        notFact: true
+      }] : [];
+      return json({ inferences, tradeoffs });
+    }
+
     return json({});
   }
 

@@ -34,6 +34,7 @@ test('purpose 映射：引擎 purpose → LLM 层 4 个已注册用途', () => {
   assert.equal(mapPurpose('dialogue.agent_turn'), 'dialogue');
   assert.equal(mapPurpose('dialogue.moderator'), 'dialogue');
   assert.equal(mapPurpose('dialogue.reason_card'), 'reason_card');
+  assert.equal(mapPurpose('dialogue.decision_support'), 'dialogue');
   assert.equal(mapPurpose('something_else'), 'dialogue');
 });
 

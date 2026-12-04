@@ -1,0 +1,217 @@
+/* Quiet waiting states: a submitted option is not yet a confirmed date. */
+.phone[data-screen="dates-empty"] > .phone-content {
+  padding: 20px 22px 26px;
+  background: #fff;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-page {
+  min-height: 100%;
+  gap: 0;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-page > .page-intro {
+  flex-shrink: 0;
+  margin: 4px 0 21px;
+}
+
+.phone[data-screen="dates-empty"] .page-title {
+  color: #214879;
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: -.5px;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-page > .list-tabs {
+  flex-shrink: 0;
+  gap: 33px;
+  margin: 0;
+  border-bottom-color: #eaf0f7;
+}
+
+.phone[data-screen="dates-empty"] .list-tab {
+  padding: 2px 0 15px;
+  font-size: 14px;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-state {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 35px 14px 55px;
+  text-align: center;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-art {
+  position: relative;
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 146px;
+  height: 140px;
+  margin-bottom: 24px;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-orbit {
+  position: absolute;
+  inset: 8px 11px;
+  border: 1px solid #e8f2ff;
+  border-radius: 50%;
+  background: linear-gradient(155deg, #f2f8ff, #f8fbff);
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-calendar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 80px;
+  height: 82px;
+  border: 1px solid #dfebf9;
+  border-radius: 22px;
+  color: #6399d8;
+  background: #fff;
+  box-shadow: 0 8px 24px #37699e0c;
+  transform: rotate(-6deg);
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-calendar > .icon {
+  width: 42px;
+  height: 42px;
+  stroke-width: 1.4;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-heart {
+  position: absolute;
+  right: 10px;
+  bottom: 12px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 4px solid #fff;
+  border-radius: 50%;
+  color: #4c8fdc;
+  background: #eaf3ff;
+  box-shadow: 0 4px 10px #3a70ac0a;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-heart > .icon {
+  width: 16px;
+  height: 16px;
+  fill: #d5e8ff;
+  stroke-width: 1.7;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-state > h2 {
+  color: #2d4b70;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: -.2px;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-state > p {
+  max-width: 246px;
+  margin: 11px 0 0;
+  color: #8797ac;
+  font-size: 13px;
+  line-height: 1.85;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-action {
+  width: 174px;
+  margin-top: 28px;
+}
+
+.phone[data-screen="dates-empty"] .dates-empty-action > .btn {
+  min-height: 46px;
+  margin: 0;
+  padding: 11px 16px;
+  border-color: #cbdff7;
+  border-radius: 14px;
+  color: #397bc9;
+  background: #fff;
+  font-size: 14px;
+  font-weight: 550;
+}
+
+/* The overlay belongs to the scrollable app body, below the native header. */
+.phone[data-screen="date-success"] > .phone-content {
+  overflow: hidden;
+}
+
+.phone[data-screen="date-success"] .date-submit-success.success-overlay {
+  inset: 0;
+  padding: 28px 24px 34px;
+  background: #e9f0f9bd;
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+
+.phone[data-screen="date-success"] .success-dialog {
+  width: 300px;
+  max-width: 100%;
+  gap: 0;
+  padding: 33px 23px 24px;
+  border: 1px solid #ffffffec;
+  border-radius: 27px;
+  background: #fff;
+  box-shadow: 0 18px 50px #23456e1c, 0 2px 8px #23456e05;
+}
+
+.phone[data-screen="date-success"] .success-dialog .success-mark {
+  width: 66px;
+  height: 66px;
+  margin: 0 auto 24px;
+  border: 1px solid #e4efff;
+  color: #3786df;
+  background: #eef6ff;
+  box-shadow: 0 0 0 7px #f7fbff;
+}
+
+.phone[data-screen="date-success"] .success-mark > .icon {
+  width: 29px;
+  height: 29px;
+  stroke-width: 1.9;
+}
+
+.phone[data-screen="date-success"] .success-dialog .section-title {
+  margin: 0;
+  color: #254a79;
+  font-size: 23px;
+  font-weight: 650;
+  line-height: 1.5;
+  letter-spacing: -.3px;
+}
+
+.phone[data-screen="date-success"] .success-dialog .success-title-note {
+  margin-top: 10px;
+  color: #7b8da5;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.phone[data-screen="date-success"] .success-return-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: stretch;
+  margin-top: 23px;
+  padding-top: 17px;
+  border-top: 1px solid #eef3f8;
+  color: #98a7ba;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.phone[data-screen="date-success"] .success-return-hint::before {
+  content: "";
+  flex-shrink: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #b6c9e0;
+}

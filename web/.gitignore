@@ -1,0 +1,6 @@
+# 本地密钥覆盖层：只存在于本机，永不入库
+config.local.js
+
+# 本地联调产物
+backup_pre_supabase_*/
+*.log

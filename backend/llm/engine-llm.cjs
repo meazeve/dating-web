@@ -12,6 +12,7 @@
  *   dialogue.agent_turn    → dialogue
  *   dialogue.moderator     → dialogue
  *   dialogue.reason_card   → reason_card
+ *   dialogue.decision_support → dialogue
  *   其他                   → dialogue
  *
  * 安全：不打印、不落盘密钥；密钥只在 client 的请求头里使用。
@@ -26,7 +27,8 @@ const PURPOSE_MAP = Object.freeze({
   'dialogue.criteria_plan': 'dialogue',
   'dialogue.agent_turn': 'dialogue',
   'dialogue.moderator': 'dialogue',
-  'dialogue.reason_card': 'reason_card'
+  'dialogue.reason_card': 'reason_card',
+  'dialogue.decision_support': 'dialogue'
 });
 
 /** 容错 JSON 解析：裸 JSON / ```json 围栏 / 前后带说明文字。 */

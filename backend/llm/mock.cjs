@@ -15,6 +15,7 @@
  *   - dialogue.agent_turn   双分身单轮（从 prompt 文本解析判据 id / 轮次 / 待判定答案）
  *   - dialogue.moderator    红娘介入（不含分数、不使用夸张词，能过 guard）
  *   - dialogue.reason_card  理由卡（逐条判据结论 + 共同点 + 一个不确定性）
+ *   - dialogue.decision_support 决策辅助（引用原话的推测 + 一条权衡提示）
  *   - 其他 purpose          返回 `{ ok: true }`，不抛错、不编造业务数据
  *
  * 返回值形状与 backend/llm/client.cjs 一致：{ text, json, usage, model }。
@@ -167,6 +168,81 @@ function reasonCard(request) {
   }, { total_tokens: 90 });
 }
 
+/** 解析 prompt 里「标签（JSON）：<单行 JSON>」。 */
+function parseJsonLine(text, label) {
+  const match = new RegExp(label + '（JSON）：([^\\n]+)').exec(text);
+  if (!match) return null;
+  try {
+    const value = JSON.parse(match[1]);
+    return Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 决策辅助：优先用 request.context（引擎直接传），否则从 prompt 文本里解出 transcript/criteria。 */
+function decisionSupport(request) {
+  const ctx = request && request.context ? request.context : {};
+  let criteria = Array.isArray(ctx.criteria) ? ctx.criteria : null;
+  let messages = Array.isArray(ctx.messages) ? ctx.messages : null;
+  if (!messages) {
+    const content = firstUserContent(request);
+    messages = parseJsonLine(content, '对话记录') || [];
+    criteria = criteria || parseJsonLine(content, '判据结果') || [];
+  }
+  const agents = messages.filter(item => item
+    && (item.speaker === 'a_agent' || item.speaker === 'b_agent')
+    && typeof item.content === 'string' && item.content);
+
+  const inferences = [];
+  const seenSubject = new Set();
+  for (const message of agents) {
+    if (inferences.length >= 2) break;
+    const subject = message.speaker === 'a_agent' ? 'a' : 'b';
+    if (seenSubject.has(subject)) continue;
+    seenSubject.add(subject);
+    const round = Number.isFinite(Number(message.round)) ? Number(message.round) : 0;
+    inferences.push({
+      id: `inf_${inferences.length + 1}`,
+      subject,
+      label: '表达方式',
+      hypothesis: '可能倾向于把具体安排说清楚（推测）',
+      evidence: [{ round, speaker: message.speaker, quote: message.content.slice(0, 80) }],
+      confidence: 'medium',
+      sensitivity: 'normal',
+      decisionUse: 'informational',
+      notFact: true
+    });
+  }
+
+  const unknown = criteria.filter(item => item && (item.result === 'unknown' || item.result === null || item.result === undefined));
+  const passes = criteria.filter(item => item && item.result === 'pass');
+  const tradeoffs = [];
+  if (unknown.length) {
+    tradeoffs.push({
+      id: 'td_1',
+      type: 'information_gap',
+      severity: unknown.length >= 2 ? 'medium' : 'low',
+      summary: '还有关键信息没聊清楚，见面之前建议先确认。',
+      criteriaIds: unknown.map(item => item.id).filter(Boolean).slice(0, 5),
+      evidence: [],
+      notFact: true
+    });
+  } else if (passes.length) {
+    tradeoffs.push({
+      id: 'td_1',
+      type: 'compensating_strength',
+      severity: 'low',
+      summary: '至少有一处双方说法一致，可以作为参考之一。',
+      criteriaIds: passes.map(item => item.id).filter(Boolean).slice(0, 5),
+      evidence: [],
+      notFact: true
+    });
+  }
+
+  return json({ inferences, tradeoffs }, { total_tokens: 100 });
+}
+
 /**
  * @param {{logger?:object, model?:string}} [options]
  * @returns {{complete:Function, calls:Array, reset:Function, provider:'mock'}}
@@ -188,6 +264,7 @@ function createMockLlm(options) {
     else if (purpose === 'dialogue.agent_turn') response = agentTurn(input);
     else if (purpose === 'dialogue.moderator') response = moderator(input);
     else if (purpose === 'dialogue.reason_card') response = reasonCard(input);
+    else if (purpose === 'dialogue.decision_support') response = decisionSupport(input);
     else response = json({ ok: true }, { total_tokens: 8 });
 
     if (logger && typeof logger.debug === 'function') {

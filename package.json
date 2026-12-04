@@ -8,8 +8,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test backend",
-    "test:web": "node --test web/tests",
+    "test": "node --test \"backend/**/*.test.cjs\"",
+    "test:web": "node --test \"web/tests/**/*.test.cjs\"",
     "api": "node backend/api/server.cjs",
     "e2e": "node backend/scripts/e2e.cjs"
   },

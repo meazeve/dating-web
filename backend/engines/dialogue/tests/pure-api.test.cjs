@@ -110,6 +110,9 @@ test('run：3~5 轮、A/B 交替、判据结果三态、verdict 结构完整', a
   assert.ok(Array.isArray(result.verdict.risks));
   assert.ok(Array.isArray(result.verdict.criteria));
   assert.equal(result.interventionLog.length, 0);
+  // 确定性路径只挂 heuristic（不额外调模型）
+  assert.ok(result.verdict.decisionSupport);
+  assert.equal(result.verdict.decisionSupport.source, 'heuristic');
 });
 
 test('结果卡：≤3 条、含判据通过项 + 一个不确定项、无文学化空话', async () => {

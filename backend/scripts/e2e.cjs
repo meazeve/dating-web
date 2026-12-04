@@ -5,16 +5,16 @@
  * 双用户端到端闭环（集成线，契约 §8-§11）
  *
  *   node backend/scripts/e2e.cjs                    # memory 驱动 + mock LLM（默认）
- *   E2E_DRIVER=supabase node backend/scripts/e2e.cjs # 本地 Supabase（需 env 中的
- *                                                    # SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY）
+ *   E2E_DRIVER=supabase node backend/scripts/e2e.cjs # 本地真实栈（local-p1）
  *
  * 设计约束：
  *  - 零依赖：只用 node:http / fetch / crypto；
  *  - 真实 HTTP：runtime.app.handler 挂到 127.0.0.1 的临时端口（listen(0)），不占用 8787；
  *  - 内存模式：REPOSITORY_DRIVER=memory + LLM_PROVIDER=mock + ALLOW_DEV_AUTH=1，
  *    每次运行新建两个随机 UUID 用户，可无限次复跑；
- *  - 云端模式：只连 env 里给的 SUPABASE_URL（必须指向 127.0.0.1/localhost），
- *    跑完只报告走到哪一步；**绝不打印、绝不落盘任何 key**；
+ *  - 本地栈模式：URL 缺省取自 local-p1/supabase/config.jsonc 的 api.port；service key 优先用
+ *    SUPABASE_SERVICE_ROLE_KEY，否则由本地 auth 容器的 JWT secret 现场签发；host 必须是
+ *    127.0.0.1/localhost；**绝不打印、绝不落盘任何 key**；跑完删除本轮创建的 auth 用户（级联清理）；
  *  - 断言 200/状态迁移/幂等重放一致性；输出 PASS/FAIL 计数与证据；FAIL>0 退出码 1。
  *
  * 说明（已知偏差，见 docs/INTEGRATION.md）：
@@ -25,7 +25,10 @@
  */
 
 const http = require('node:http');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHmac } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { createRuntime } = require('../bootstrap/runtime.cjs');
 const { seedConfirmedProfile } = require('../bootstrap/seed.cjs');
 
@@ -179,7 +182,69 @@ const ADMIN = {
   role: 'admin'
 };
 
-// ---------------- 环境 ----------------
+// 真实栈下「非参与者」必须也是已存在的鉴权用户（否则 ensureUser 会先撞外键，拿不到 404 语义）。
+const OUTSIDER = {
+  id: randomUUID()
+};
+
+// ---------------- 本地栈配置（local-p1） ----------------
+
+const LOCAL_CONFIG = path.join(__dirname, '..', '..', 'local-p1', 'supabase', 'config.jsonc');
+const LOCAL_AUTH_CONTAINER = 'supabase_auth_local-p1';
+
+/** 极简 JSONC 解析：去掉 // 注释与尾逗号（本地 config.jsonc 只用到这两种扩展语法）。 */
+function parseJsonc(text) {
+  let out = '';
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inStr) {
+      out += ch;
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') { inStr = true; out += ch; continue; }
+    if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i += 1;
+      out += '\n';
+      continue;
+    }
+    out += ch;
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+}
+
+function readLocalConfig() {
+  try {
+    return parseJsonc(fs.readFileSync(LOCAL_CONFIG, 'utf8'));
+  } catch (error) {
+    return { error: error && error.message };
+  }
+}
+
+/** service_role key：只从本地 auth 容器现场签发（不打印、不落盘），与 p4 smoke 脚本同源。 */
+function localServiceKey(jwtSecret) {
+  const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const header = b64({ alg: 'HS256', typ: 'JWT' });
+  const payload = b64({ iss: 'supabase-demo', aud: 'authenticated', role: 'service_role', iat: now, exp: now + 3600 });
+  const signature = createHmac('sha256', jwtSecret)
+    .update(header + '.' + payload).digest('base64url');
+  return header + '.' + payload + '.' + signature;
+}
+
+function localJwtSecret() {
+  try {
+    return execFileSync('docker', ['exec', LOCAL_AUTH_CONTAINER, 'printenv', 'GOTRUE_JWT_SECRET'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+  } catch {
+    return '';
+  }
+}
 
 function buildEnv() {
   const env = {
@@ -189,8 +254,19 @@ function buildEnv() {
     REPOSITORY_DRIVER: DRIVER
   };
   if (DRIVER === 'supabase') {
+    // URL：env 优先，否则读 local-p1/supabase/config.jsonc 的 api.port（默认 54321）。
     env.SUPABASE_URL = process.env.SUPABASE_URL || '';
+    if (!env.SUPABASE_URL) {
+      const cfg = readLocalConfig();
+      const port = cfg && cfg.api && cfg.api.port ? cfg.api.port : 54321;
+      env.SUPABASE_URL = 'http://127.0.0.1:' + port;
+    }
+    // key：env 优先；否则从本地 auth 容器 JWT secret 现场签发（config.jsonc 不含 key）。
     env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+    if (!env.SUPABASE_SERVICE_ROLE_KEY) {
+      const secret = localJwtSecret();
+      if (secret) env.SUPABASE_SERVICE_ROLE_KEY = localServiceKey(secret);
+    }
     if (process.env.SUPABASE_ANON_KEY) env.SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
     const host = (() => {
       try {
@@ -201,6 +277,9 @@ function buildEnv() {
     })();
     if (!['127.0.0.1', 'localhost'].includes(host)) {
       throw new Error('E2E_DRIVER=supabase 只允许 127.0.0.1/localhost（不碰云端）');
+    }
+    if (!env.SUPABASE_SERVICE_ROLE_KEY) {
+      throw new Error('E2E_DRIVER=supabase 缺少 service key（本地容器未就绪，且未提供 SUPABASE_SERVICE_ROLE_KEY）');
     }
   }
   return env;
@@ -219,6 +298,87 @@ function makeLogger() {
   return logger;
 }
 
+// ---------------- 本地 Supabase：鉴权用户准备 / 清理 ----------------
+// mvp_* 全部对 auth.users 有外键，dev 头里的随机 UUID 在真实栈里必须先有 auth 用户。
+// 只创建本轮自己的 3 个用户，结束时按 id 删除（级联清掉本轮所有业务数据）。
+
+const SUPABASE_E2E = {
+  url: '',
+  key: '',
+  created: [],
+  createdRuns: []
+};
+
+async function supabaseRequest(endpoint, options) {
+  const opts = options || {};
+  const res = await fetch(SUPABASE_E2E.url + endpoint, {
+    method: opts.method || 'GET',
+    headers: Object.assign({
+      apikey: SUPABASE_E2E.key,
+      authorization: 'Bearer ' + SUPABASE_E2E.key,
+      'content-type': 'application/json'
+    }, opts.headers),
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body)
+  });
+  const text = await res.text();
+  let parsed = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = { raw: text };
+  }
+  return { status: res.status, body: parsed };
+}
+
+async function createAuthUser(email) {
+  const res = await supabaseRequest('/auth/v1/admin/users', {
+    method: 'POST',
+    body: { email, password: randomUUID(), email_confirm: true }
+  });
+  if (res.status !== 200 && res.status !== 201) {
+    throw new Error('创建本地 auth 用户失败：status=' + res.status + ' msg=' + (res.body && (res.body.msg || res.body.message || res.body.error_description || res.body.code)));
+  }
+  const id = res.body && res.body.id;
+  if (!id) throw new Error('创建本地 auth 用户失败：响应缺少 id');
+  SUPABASE_E2E.created.push(id);
+  return id;
+}
+
+async function bootstrapSupabase(env) {
+  SUPABASE_E2E.url = env.SUPABASE_URL.replace(/\/+$/, '');
+  SUPABASE_E2E.key = env.SUPABASE_SERVICE_ROLE_KEY;
+
+  // 0. 迁移就绪探测（p4 建表是否已应用到本机）
+  const probe = await supabaseRequest('/rest/v1/p1_profiles?select=user_id&limit=1');
+  if (probe.status >= 400) {
+    block('本地栈 schema 探测', 'GET /rest/v1/p1_profiles -> ' + probe.status, probe.body);
+    throw new Error('本地栈未就绪：REST 读取 p1_profiles 失败（status=' + probe.status + '）');
+  }
+
+  // 1. 四个 auth 用户（A / B / admin / 非参与者）；id 由 GoTrue 现场分配，避免伪造 UUID 撞外键
+  USERS.a.id = await createAuthUser(USERS.a.email);
+  USERS.b.id = await createAuthUser(USERS.b.email);
+  ADMIN.id = await createAuthUser('e2e-admin-' + Date.now() + '@example.com');
+  OUTSIDER.id = await createAuthUser('e2e-outsider-' + Date.now() + '@example.com');
+}
+
+async function cleanupSupabase() {
+  const ids = SUPABASE_E2E.created.slice();
+  const problems = [];
+  // 先删本轮匹配运行记录（requested_by 是 set null，不会级联）
+  if (SUPABASE_E2E.createdRuns.length) {
+    const filter = SUPABASE_E2E.createdRuns.map(id => 'id.eq.' + id).join(',');
+    const del = await supabaseRequest('/rest/v1/mvp_matching_run?or=(' + filter + ')', { method: 'DELETE' });
+    if (del.status >= 400) problems.push('mvp_matching_run ' + del.status);
+  }
+  for (const id of ids) {
+    const del = await supabaseRequest('/auth/v1/admin/users/' + id, { method: 'DELETE' });
+    if (del.status >= 400) problems.push('auth user ' + id.slice(0, 8) + '… ' + del.status);
+  }
+  if (problems.length) console.log('e2e: 清理未完全成功：' + problems.join('; '));
+  else console.log('e2e: 已清理本轮创建的 ' + ids.length + ' 个本地 auth 用户（级联业务数据）');
+}
+
 // ---------------- 主流程 ----------------
 
 async function main() {
@@ -231,6 +391,8 @@ async function main() {
   const advance = ms => {
     current = new Date(current.getTime() + ms);
   };
+
+  if (DRIVER === 'supabase') await bootstrapSupabase(env);
 
   const runtime = createRuntime({ driver: DRIVER, env, logger: makeLogger(), clock });
   await runtime.refreshConfig();
@@ -251,6 +413,7 @@ async function main() {
     await journey({ runtime, clock, advance });
   } finally {
     await new Promise(resolve => server.close(resolve));
+    if (DRIVER === 'supabase') await cleanupSupabase();
   }
 }
 
@@ -366,6 +529,9 @@ async function journey({ runtime, clock, advance }) {
     body: { scope: 'all', limit: 10 }
   });
   expectOk('admin 触发匹配 200', run, res => res.body.data && res.body.data.runId);
+  if (DRIVER === 'supabase' && run.body && run.body.data && run.body.data.runId) {
+    SUPABASE_E2E.createdRuns.push(run.body.data.runId);
+  }
   const counts = (run.body && run.body.data && run.body.data.counts) || {};
   check('匹配运行发布 1 个候选（dialoguesStarted≥1）', Number(counts.dialoguesStarted) >= 1, counts);
 
@@ -422,7 +588,7 @@ async function journey({ runtime, clock, advance }) {
     check('判据结论 criteria 非空', Boolean(dialogue && Array.isArray(dialogue.criteria) && dialogue.criteria.length >= 1), dialogue && dialogue.criteria && dialogue.criteria.length);
     check('匹配详情不含对方高敏字段', leakedKeys(detailData && detailData.peer, 'peer').length === 0, leakedKeys(detailData && detailData.peer, 'peer'));
 
-    const outsider = await api('GET', '/api/matches/' + matchId, { user: randomUUID() });
+    const outsider = await api('GET', '/api/matches/' + matchId, { user: OUTSIDER.id });
     expectError('非参与者读取匹配详情 404', outsider, 404, 'NOT_FOUND');
   } else {
     for (const name of [
@@ -496,6 +662,43 @@ async function journey({ runtime, clock, advance }) {
       peer && peer.heightCm !== undefined && typeof peer.occupation === 'string'
     ), peer && { heightCm: peer.heightCm, occupation: peer.occupation });
     check('mutual_yes 后仍不暴露高敏字段', leakedKeys(peer, 'peer').length === 0, leakedKeys(peer, 'peer'));
+
+    // 决策辅助（decisionSupport）：只暴露「关于对方」的推测，双方都拿到免责声明与权衡提示。
+    const dsViewA = await api('GET', '/api/matches/' + matchId, { user: USERS.a.id });
+    const dsViewB = await api('GET', '/api/matches/' + matchId, { user: USERS.b.id });
+    const dsOf = res => res && res.body && res.body.data && res.body.data.dialogue
+      ? res.body.data.dialogue.decisionSupport
+      : undefined;
+    const dsA = dsOf(dsViewA);
+    const dsB = dsOf(dsViewB);
+    // userA/userB 顺序由仓储决定（按 userId 排序），所以只断言「视角互补 + 推断指向对方」。
+    const otherSide = side => (side === 'a' ? 'b' : 'a');
+    check('决策辅助存在且视角互补（A/B 视角相反）', Boolean(
+      dsA && typeof dsA === 'object' && ['a', 'b'].includes(dsA.viewerSide)
+      && dsB && typeof dsB === 'object' && ['a', 'b'].includes(dsB.viewerSide)
+      && dsA.viewerSide !== dsB.viewerSide
+    ), { a: dsA && dsA.viewerSide, b: dsB && dsB.viewerSide });
+    check('决策辅助免责声明非空（A/B）', Boolean(
+      dsA && typeof dsA.disclaimer === 'string' && dsA.disclaimer.length > 0
+      && dsB && typeof dsB.disclaimer === 'string' && dsB.disclaimer.length > 0
+    ), { a: dsA && dsA.disclaimer, b: dsB && dsB.disclaimer });
+    check('决策辅助推断只关于对方（无 self-subject）', Boolean(
+      dsA && Array.isArray(dsA.inferences)
+      && dsA.inferences.every(item => item.subject === otherSide(dsA.viewerSide))
+      && dsB && Array.isArray(dsB.inferences)
+      && dsB.inferences.every(item => item.subject === otherSide(dsB.viewerSide))
+    ), {
+      a: { side: dsA && dsA.viewerSide, subjects: dsA && dsA.inferences && dsA.inferences.map(item => item.subject) },
+      b: { side: dsB && dsB.viewerSide, subjects: dsB && dsB.inferences && dsB.inferences.map(item => item.subject) }
+    });
+    check('决策辅助权衡提示双方可见（shape 合法）', Boolean(
+      dsA && Array.isArray(dsA.tradeoffs) && dsA.tradeoffs.every(item => Boolean(item && item.type && item.summary))
+      && dsB && Array.isArray(dsB.tradeoffs) && dsB.tradeoffs.every(item => Boolean(item && item.type && item.summary))
+    ), { a: dsA && dsA.tradeoffs && dsA.tradeoffs.length, b: dsB && dsB.tradeoffs && dsB.tradeoffs.length });
+    check('决策辅助不含分数/百分比/权重字段', Boolean(
+      dsA && !('score' in dsA) && !('weight' in dsA) && !('percentage' in dsA)
+      && dsA.inferences.every(item => !('score' in item) && !('weight' in item) && item.notFact === true)
+    ), dsA && Object.keys(dsA));
   } else {
     for (const name of [
       'A accept 200',
@@ -508,7 +711,12 @@ async function journey({ runtime, clock, advance }) {
       '业务幂等：新 key 重复表态反映当前状态（replayed=true, mutual=true）',
       'mutual_yes 后对方投影 revealed=true',
       'mutual_yes 后可见更多资料（heightCm/occupation）',
-      'mutual_yes 后仍不暴露高敏字段'
+      'mutual_yes 后仍不暴露高敏字段',
+      '决策辅助存在且视角互补（A/B 视角相反）',
+      '决策辅助免责声明非空（A/B）',
+      '决策辅助推断只关于对方（无 self-subject）',
+      '决策辅助权衡提示双方可见（shape 合法）',
+      '决策辅助不含分数/百分比/权重字段'
     ]) check(name, false, '无匹配');
   }
 

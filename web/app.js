@@ -1,0 +1,700 @@
+/* 独立 APP：演示钥匙/真实登录 + 完整 Match 页面 + 我的知识库 + AI 知识边界 demo */
+const ICON = window.D.icon.bind(window.D);
+
+/* ---------- 运行模式 ----------
+ * cloud（默认）：Supabase 会话 + 产品 API；
+ * dev：?dev=1 或 window.DEV_USER_ID，走 x-dev-user-id（仅本地回环），不需要 Supabase；
+ * demo：?demo=1，或没配 Supabase 时手动进入，只渲染原型演示页面，不发任何请求。
+ * 目的：Supabase CDN 卡住 / API 未启动 / 未配置时仍能看到完整页面与明确提示，不白屏。 */
+const APP_PARAMS = (() => { try { return new URLSearchParams(location.search); } catch (_) { return new URLSearchParams(''); } })();
+function resolveDevUserId() {
+  if (window.DEV_USER_ID) return String(window.DEV_USER_ID);
+  if (APP_PARAMS.get('dev') !== '1') return null;
+  let id = null;
+  try { id = localStorage.getItem('match.devUserId'); } catch (_) { id = null; }
+  if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    try { id = crypto.randomUUID(); } catch (_) { id = '11111111-1111-4111-8111-111111111111'; }
+    try { localStorage.setItem('match.devUserId', id); } catch (_) {}
+  }
+  return id;
+}
+const DEV_ID = resolveDevUserId();
+if (DEV_ID) window.DEV_USER_ID = DEV_ID;
+window.APP_MODE = DEV_ID ? 'dev' : (APP_PARAMS.get('demo') === '1' ? 'demo' : 'cloud');
+
+/* 登录/注册请求超时保护：Supabase 地址不可达时不能把按钮永久卡在「登录中」 */
+function withTimeout(promise, ms, message) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(message || '请求超时，请检查网络后重试')), ms))
+  ]);
+}
+
+const state = {
+  profile: null,
+  files: [],
+  qa: [],
+  search: '',
+  demo: { step: 0 },
+  active: 'home',
+  history: [],
+  /* 真实接口层的页面级提示（离线/错误），由 real-flow.js 写入 */
+  banner: null
+};
+
+window.PREVIEW_FEEDBACK_MET = true;
+window.PREVIEW_VIEWER_ROLE = 'female';
+window.PREVIEW_FEEDBACK_DATE = '';
+
+/* 对方 AI 的问题库。每道题带一组关键词，检索真的在资料 + 补充问答里做 */
+const DEMO_QUESTIONS = [
+  { q: '你平时周末一般喜欢做什么？', keys: ['散步', '展览', '探店', '周末'] },
+  { q: '你希望对方是什么状态？', keys: ['上海', '沟通', '认真'] },
+  { q: '你能接受对方养宠物吗？', keys: ['宠物', '养猫', '养狗', '猫', '狗'] }
+];
+function searchKnowledge(question) {
+  const item = DEMO_QUESTIONS.find(x => x.q === question);
+  if (!item) return { hit: false, matched: [] };
+  const corpus = [
+    state.profile?.intro || '',
+    state.profile?.expect || '',
+    ...state.qa.map(x => x.answer)
+  ].join('\n');
+  const matched = item.keys.filter(k => corpus.includes(k));
+  return { hit: matched.length > 0, matched };
+}
+
+const appEl = document.getElementById('app');
+ProfileForm.toast = toast;
+KB.onIdentityChange = () => { setTimeout(() => window.location.reload(), 0); };
+const navTabs = [
+  ['home', '心动', 'heart'], ['dates', '约会', 'calendar'],
+  ['records', '记录', 'message'], ['me', '我的', 'person']
+];
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function fmtSize(n) {
+  if (!n) return '0 B';
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1048576).toFixed(1) + ' MB';
+}
+function toast(text) {
+  document.querySelector('.toast')?.remove();
+  const node = document.createElement('div');
+  node.className = 'toast';
+  node.textContent = text;
+  document.body.appendChild(node);
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => node.remove(), 2400);
+}
+
+/* 站点骨架：手机端 = 吸顶标题栏 + 整页滚动 + 固定底部标签栏；桌面端 = 左侧导航 + 右侧内容。
+ * 保留 .phone / .phone-content / .phone-tabs 这些类名，是为了让各页面已有的
+ * `.phone[data-screen="x"] > .phone-content` 样式继续生效；真正的布局由 layout.css 覆盖。 */
+function shell(s) {
+  const tabs = navTabs.map(([id, label, icon]) =>
+    `<button class="tab-item ${s.tab === id ? 'active' : ''}" data-go="${id}">${ICON(icon, 23)}<span>${label}</span></button>`
+  ).join('');
+  const title = s.nav || s.title || '';
+  const demoTag = isMockScreen(s.id) ? `<span class="demo-flag" title="此页为设计稿复刻，人物与对话均为样例数据，未接入后端">演示数据</span>` : '';
+  const banner = state.banner
+    ? `<div class="real-banner ${esc(state.banner.kind || '')}" role="status">${esc(state.banner.text)}${state.banner.action ? ` <button class="text-link" data-banner-action>${esc(state.banner.action)}</button>` : ''}</div>`
+    : '';
+  return `<div class="phone site-shell ${s.tab ? 'has-tab' : 'no-tab'}" data-screen="${s.id}">
+    <aside class="site-side">
+      <div class="side-brand">Match</div>
+      <nav class="phone-tabs" aria-label="主导航">${tabs}</nav>
+      <div class="side-foot">${esc(KB.displayName())}</div>
+    </aside>
+    <div class="site-main">
+      <header class="site-topbar">${s.back ? `<button class="back-button" data-back aria-label="返回">${ICON('back', 21)}</button>` : ''}<span class="nav-title">${esc(title)}</span>${demoTag}</header>
+      <main class="phone-content ${s.id === 'login' ? 'login-content' : ''}">${banner}${s.html()}</main>
+    </div>
+  </div>`;
+}
+
+/* ---------- 登录页：登录/注册 × 手机号/邮箱 ---------- */
+
+function renderAuth(initialStatus) {
+  let mode = 'login';
+  appEl.innerHTML = `<div class="phone site-shell auth-shell no-tab" data-screen="auth">
+    <div class="site-main">
+    <main class="phone-content auth-content"><div class="auth-wrap">
+      <div class="auth-brand">Match</div><h2 class="auth-title" id="auth-heading">登录后使用你的分身</h2>
+      <p class="auth-sub">使用邮箱和密码登录</p>
+      <div id="auth-notice" class="auth-notice" role="status" aria-live="polite"></div>
+      <div class="auth-switch"><button class="auth-tab active" id="auth-mode-login" type="button">登录</button><button class="auth-tab" id="auth-mode-register" type="button">注册</button></div>
+      <form id="auth-form" class="stack">
+        <div><label class="field-label" for="auth-account">邮箱</label><input class="field" id="auth-account" type="email" autocomplete="email" required></div>
+        <div><label class="field-label" for="auth-pass">密码</label><input class="field" id="auth-pass" type="password" autocomplete="current-password" minlength="6" required></div>
+        <button class="btn btn-primary" id="auth-submit" type="submit">登录</button>
+      </form><p class="auth-note" id="auth-status" role="status" aria-live="polite"></p>
+    </div></main>
+    </div>
+  </div>`;
+  const login = document.getElementById('auth-mode-login');
+  const register = document.getElementById('auth-mode-register');
+  const submit = document.getElementById('auth-submit');
+  const status = document.getElementById('auth-status');
+  const notice = document.getElementById('auth-notice');
+  const demoButton = '<button class="btn btn-outline btn-sm" id="auth-demo" type="button">浏览演示页面</button>';
+  const retryButton = '<button class="btn btn-soft btn-sm" id="auth-sdk-retry" type="button">重试加载登录服务</button>';
+  function showNotice(kind, text, actions) {
+    if (!notice) return;
+    notice.className = 'auth-notice notice ' + (kind || 'warn');
+    notice.innerHTML = `<p>${esc(text)}</p>${actions ? `<div class="auth-notice-actions">${actions}</div>` : ''}`;
+    document.getElementById('auth-demo')?.addEventListener('click', () => enterDemoMode());
+    document.getElementById('auth-sdk-retry')?.addEventListener('click', async event => {
+      event.target.disabled = true;
+      event.target.textContent = '正在重试…';
+      await KB.reloadSdk();
+      renderAuth();
+    });
+  }
+  function authNotice() {
+    if (!KB.configured) {
+      showNotice('warn', '离线演示模式：尚未配置 Supabase（config.local.js 或 ?supabase=），登录与注册不可用。可以先浏览演示页面。', demoButton);
+      return;
+    }
+    const state = KB.sdkState ? KB.sdkState() : 'unknown';
+    if (state === 'failed') {
+      showNotice('warn', '登录服务（Supabase SDK）加载失败，登录暂时不可用。可重试，或先浏览演示页面。', retryButton + demoButton);
+    } else if (state === 'loading' || state === 'idle') {
+      showNotice('info', '正在加载登录服务…首次加载需要几秒。', '');
+    } else {
+      showNotice('info', '登录服务已就绪。本地调试也可以用 ?dev=1 以开发身份进入。', '');
+    }
+  }
+  function selectMode(next) {
+    mode = next;
+    login.classList.toggle('active', mode === 'login');
+    register.classList.toggle('active', mode === 'register');
+    document.getElementById('auth-heading').textContent = mode === 'login' ? '登录后使用你的分身' : '创建账号';
+    document.getElementById('auth-pass').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+    submit.textContent = mode === 'login' ? '登录' : '注册';
+    status.textContent = '';
+  }
+  login.onclick = () => selectMode('login');
+  register.onclick = () => selectMode('register');
+  document.getElementById('auth-form').onsubmit = async event => {
+    event.preventDefault();
+    if (!KB.configured) {
+      status.textContent = '未配置 Supabase，无法登录；可以点上方「浏览演示页面」。';
+      return;
+    }
+    submit.disabled = true;
+    status.textContent = '正在连接登录服务…';
+    try {
+      const ready = await withTimeout(KB.ready(), 8000, '登录服务加载超时');
+      if (!ready) {
+        status.textContent = '登录服务加载失败，请检查网络后点「重试加载登录服务」。';
+        authNotice();
+        return;
+      }
+      const email = document.getElementById('auth-account').value.trim();
+      const password = document.getElementById('auth-pass').value;
+      const result = await withTimeout(
+        mode === 'login' ? KB.signInWithPassword(email, password) : KB.signUp(email, password),
+        15000,
+        '登录请求超时，请检查 Supabase 地址和网络'
+      );
+      if (result.error) { status.textContent = result.error.message || '请求失败，请重试'; return; }
+      if (result.needsConfirmation) { status.textContent = '如果邮箱可注册，请查收确认邮件并按邮件提示操作。'; return; }
+      await boot();
+    } catch (err) { status.textContent = err.message || '请求失败，请检查网络并重试。'; }
+    finally { submit.disabled = false; }
+  };
+  authNotice();
+  if (initialStatus) status.textContent = initialStatus;
+  /* SDK 懒加载完成后刷新提示（加载中 → 成功/失败），登录页不会一直转圈 */
+  KB.onSdkChange = () => { if (document.querySelector('.auth-shell')) renderAuth(); };
+}
+
+/* 离线演示：只渲染原型页面，不请求 Supabase/API。
+   用于「未配置」「SDK 加载失败」「API 不可用但想继续看页面」三种降级。 */
+function enterDemoMode(reason) {
+  window.DEMO_MODE = true;
+  window.APP_MODE = 'demo';
+  window.SCREENS.forEach(s => { if (window.DemoHtml && window.DemoHtml[s.id]) s.html = window.DemoHtml[s.id]; });
+  window.REAL_SCREENS.clear();
+  state.active = 'home';
+  state.history = [];
+  openScreen('home', false);
+  /* openScreen 会清页面级横幅，所以演示横幅在渲染后设置 */
+  state.banner = {
+    text: reason || '离线演示模式：未连接 Supabase / 产品 API，页面人物与对话均为样例数据。',
+    kind: 'warn',
+    action: '重新加载',
+    reload: true,
+    sticky: true
+  };
+  render();
+}
+
+/* ---------- 我的资料：上两段文本，下照片库 ---------- */
+
+function filteredFiles() {
+  const q = state.search.trim().toLowerCase();
+  return state.files.filter(f => !q || f.display_name.toLowerCase().includes(q));
+}
+function kbGridHtml(list) {
+  const cards = list.map(f => {
+    const isImg = (f.content_type || '').startsWith('image/');
+    return `<div class="kb-item${f.is_primary ? ' is-primary' : ''}" data-file-id="${f.id}">
+      <div class="kb-ops">
+        ${f.is_primary ? '' : `<button class="kb-op" data-op="primary" data-id="${f.id}" title="设为首图">★</button>`}
+        <button class="kb-op" data-op="download" data-id="${f.id}" title="查看原图">↓</button>
+        <button class="kb-op" data-op="rename" data-id="${f.id}" title="重命名">✎</button>
+        <button class="kb-op" data-op="delete" data-id="${f.id}" title="删除">✕</button>
+      </div>
+      ${isImg ? `<div class="kb-thumb" data-thumb="${f.id}" style="background:#f2f6fb"></div>` : `<div class="kb-fileicon">${esc((f.content_type || '文件').split('/').pop().slice(0, 10))}</div>`}
+      ${f.is_primary ? '<span class="kb-primary-flag">首图</span>' : ''}
+      <div class="kb-name" title="${esc(f.display_name)}">${esc(f.display_name)}</div>
+      <div class="kb-size">${fmtSize(f.size_bytes)}</div>
+    </div>`;
+  }).join('');
+  return cards || `<div class="kb-empty" style="grid-column:1/-1">照片库还是空的<br>点「上传」放几张照片进去</div>`;
+}
+function profileContent() {
+  const p = state.profile || {};
+  const comp = KB.profileCompleteness(p);
+  const primary = state.files.find(f => f.is_primary);
+  const avatar = primary?._url || 'assets/zhixia.png';
+  const name = p.display_name?.trim() || KB.displayName();
+  const chips = (p.tags || []).map(t => `<span class="tag-chip static">${esc(t)}</span>`).join('');
+  return `
+    <div class="profile-grid">
+      <div class="profile-col-main">
+        <div class="profile-head">
+          <img class="profile-avatar" src="${esc(avatar)}" alt="">
+          <div>
+            <h2 class="profile-name">${esc(name)}</h2>
+            <div class="profile-sub">${p.city ? esc(p.city) + ' · ' : ''}${esc(p.occupation || '未填职业')}</div>
+          </div>
+          <button class="btn btn-soft btn-sm" id="pf-edit">编辑资料</button>
+        </div>
+
+        <div class="completeness" role="group" aria-label="资料完整度">
+          <div class="completeness-head"><span>资料完整度</span><strong>${comp.percent}%</strong></div>
+          <div class="completeness-bar"><i style="width:${comp.percent}%"></i></div>
+          ${comp.missing.length ? `<p class="tiny muted">还缺：${esc(comp.missing.join('、'))}。<button class="text-link" id="pf-edit-inline">去补充</button></p>` : '<p class="tiny muted">资料已完整，可以开始匹配了。</p>'}
+        </div>
+
+        ${chips ? `<div class="section-title">兴趣标签</div><div class="tag-list static">${chips}</div>` : ''}
+
+        <div class="section-title">关于我</div>
+        <div class="text-block readonly">${p.intro?.trim() ? esc(p.intro) : '<span class="muted">还没写，点「编辑资料」补充</span>'}</div>
+        <div class="section-title">我想认识的人</div>
+        <div class="text-block readonly">${p.expect?.trim() ? esc(p.expect) : '<span class="muted">还没写，点「编辑资料」补充</span>'}</div>
+
+        <div class="kb-head"><h2>我的照片库</h2><button class="btn btn-soft btn-sm" id="kb-upload-btn">＋ 上传</button></div>
+        <input type="file" id="kb-file" multiple hidden accept="image/jpeg,image/png,image/webp,image/gif">
+        <input class="input kb-search" id="kb-search" placeholder="搜索文件名" value="${esc(state.search)}">
+        <div class="kb-grid">${kbGridHtml(filteredFiles())}</div>
+        <p class="tiny muted" style="margin-top:10px">照片保存在你的云端空间，仅你可见；匹配后对方才能看到。</p>
+      </div>
+      <aside class="profile-col-side">
+        ${window.ProfileExtrasHtml ? window.ProfileExtrasHtml() : ''}
+        <div class="divider"></div>
+        <div class="stack-sm">
+          <button class="menu-row" data-go="records"><span>匹配记录</span>${ICON('chevron-right', 16)}</button>
+          <button class="menu-row" data-go="dates"><span>我的约会</span>${ICON('chevron-right', 16)}</button>
+          <button class="menu-row" data-go="feedback-list"><span>我的反馈</span>${ICON('chevron-right', 16)}</button>
+          <button class="menu-row" data-go="policy"><span>规则与隐私</span>${ICON('chevron-right', 16)}</button>
+        </div>
+        <button class="btn btn-outline" id="me-logout" style="margin-top:24px">退出登录</button>
+      </aside>
+    </div>
+  `;
+}
+function editContent() {
+  return `<section class="stack" style="padding-top:13px">${D.head('编辑资料', '修改后立即生效')}${ProfileForm.fullForm(state.profile || {}, '保存修改')}</section>`;
+}
+function bindKbItems() {
+  document.querySelectorAll('[data-thumb]').forEach(async el => {
+    const f = state.files.find(x => x.id === el.dataset.thumb);
+    if (!f) return;
+    if (f._url) { el.style.backgroundImage = `url(${f._url})`; el.style.backgroundSize = 'cover'; el.style.backgroundPosition = 'center'; return; }
+    try {
+      const url = await KB.signedUrl(f);
+      if (url) { f._url = url; el.style.backgroundImage = `url(${url})`; el.style.backgroundSize = 'cover'; el.style.backgroundPosition = 'center'; }
+    } catch (_) {}
+  });
+  document.querySelectorAll('[data-op]').forEach(btn => btn.onclick = async () => {
+    const f = state.files.find(x => x.id === btn.dataset.id);
+    if (!f) return;
+    if (btn.dataset.op === 'download') {
+      try { const url = f._url || await KB.signedUrl(f); if (url) window.open(url, '_blank'); else toast('没有拿到查看链接'); }
+      catch (err) { toast('打开失败：' + err.message); }
+    } else if (btn.dataset.op === 'primary') {
+      try { await KB.setPrimaryPhoto(f); await loadData(); render(); toast('已设为首图'); }
+      catch (err) { toast('设置失败：' + err.message); }
+    } else if (btn.dataset.op === 'rename') {
+      const name = prompt('新的文件名', f.display_name);
+      if (!name) return;
+      try { await KB.renameFile(f, name); await loadData(); render(); toast('已重命名'); }
+      catch (err) { toast('重命名失败：' + err.message); }
+    } else if (btn.dataset.op === 'delete') {
+      if (!confirm(`确定删除「${f.display_name}」？此操作不可恢复。`)) return;
+      try { await KB.deleteFile(f); await loadData(); render(); toast('已删除'); }
+      catch (err) { toast('删除失败：' + err.message); }
+    }
+  });
+}
+function mountProfile() {
+  const devOnly = !!window.DEV_USER_ID && !KB.session;
+  if (devOnly) {
+    const host = document.querySelector('.profile-col-main');
+    if (host && !host.querySelector('.dev-note')) {
+      host.insertAdjacentHTML('afterbegin',
+        '<div class="notice info dev-note">开发者模式：资料与业务数据来自产品 API（x-dev-user-id）；照片库需要 Supabase 登录，当前不可用。</div>');
+    }
+    const upload = document.getElementById('kb-upload-btn');
+    if (upload) { upload.disabled = true; upload.title = '开发者模式没有 Supabase Storage'; }
+  }
+  document.getElementById('pf-edit')?.addEventListener('click', () => openScreen('profile-edit'));
+  document.getElementById('pf-edit-inline')?.addEventListener('click', () => openScreen('profile-edit'));
+  document.getElementById('kb-upload-btn')?.addEventListener('click', () => {
+    if (devOnly) return toast('开发者模式没有 Supabase Storage，照片库不可用');
+    document.getElementById('kb-file').click();
+  });
+  document.getElementById('kb-file')?.addEventListener('change', async e => {
+    const files = [...e.target.files];
+    if (!files.length) return;
+    toast(`正在上传 ${files.length} 张照片…`);
+    try {
+      const rs = await KB.uploadFiles(files);
+      const ok = rs.filter(r => r.ok).length;
+      const bad = rs.filter(r => r.error);
+      await loadData();
+      if (state.active === 'me') render();
+      if (ok) toast(`已上传 ${ok} 张`);
+      if (bad.length) toast(bad[0].name + '：' + bad[0].error);
+    } catch (err) { toast('上传失败：' + err.message); }
+    e.target.value = '';
+  });
+  document.getElementById('kb-search')?.addEventListener('input', e => {
+    state.search = e.target.value;
+    const grid = document.querySelector('.kb-grid');
+    if (grid) { grid.innerHTML = kbGridHtml(filteredFiles()); bindKbItems(); }
+  });
+  document.getElementById('me-logout')?.addEventListener('click', async () => {
+    if (devOnly) {
+      /* 开发身份没有 Supabase 会话：清掉本地 dev id 后回到普通登录页 */
+      try { localStorage.removeItem('match.devUserId'); } catch (_) {}
+      const url = new URL(location.href);
+      url.searchParams.delete('dev');
+      location.href = url.toString();
+      return;
+    }
+    try { await KB.signOut(); } catch (err) { return toast('退出失败：' + err.message); }
+    state.profile = null; state.files = []; state.qa = []; state.search = ''; state.history = [];
+    window.RealState && (window.RealState.data = {});
+    renderAuth();
+  });
+  bindKbItems();
+  window.ProfileExtrasMount?.();
+}
+function mountProfileEdit() {
+  ProfileForm.initTags(state.profile?.tags || []);
+  ProfileForm.bind();
+  document.getElementById('pf-save')?.addEventListener('click', async () => {
+    const btn = document.getElementById('pf-save');
+    btn.disabled = true;
+    try {
+      state.profile = await ProfileForm.submit();
+      toast('资料已保存');
+      openScreen('me', false);
+    } catch (e) { toast('保存失败：' + (e.message || '未知错误')); }
+    finally { btn.disabled = false; }
+  });
+  document.getElementById('pf-cancel')?.addEventListener('click', () => openScreen('me', false));
+}
+function mountOnboard() {
+  ProfileForm.initTags(state.profile?.tags || []);
+  ProfileForm.bind();
+  document.getElementById('ob-next')?.addEventListener('click', async () => {
+    const gender = document.getElementById('ob-gender-value')?.value || null;
+    const tags = KB.normalizeTags(ProfileForm.readTags());
+    if (!gender) return toast('请先选择性别');
+    try {
+      state.profile = await (window.ProfileSaver
+        ? window.ProfileSaver.save({ gender, tags })
+        : KB.saveProfile({ gender, tags }));
+      openScreen('onboard-profile', false);
+    } catch (e) { toast('保存失败：' + (e.message || '未知错误')); }
+  });
+  document.getElementById('ob-skip')?.addEventListener('click', () => openScreen('home', false));
+}
+function mountOnboardProfile() {
+  ProfileForm.initTags(state.profile?.tags || []);
+  ProfileForm.bind();
+  document.getElementById('pf-save')?.addEventListener('click', async () => {
+    const btn = document.getElementById('pf-save');
+    btn.disabled = true;
+    try {
+      state.profile = await ProfileForm.submit({ onboarding_completed: true });
+      toast('资料已保存，开始匹配吧');
+      openScreen('home', false);
+    } catch (e) { toast('保存失败：' + (e.message || '未知错误')); }
+    finally { btn.disabled = false; }
+  });
+  document.getElementById('pf-cancel')?.addEventListener('click', () => openScreen('onboard', false));
+}
+
+/* ---------- 分身知识边界 demo ---------- */
+
+function demoContent() {
+  const d = state.demo;
+  const q = DEMO_QUESTIONS[d.step];
+  let flow = '';
+  if (d.step < DEMO_QUESTIONS.length) {
+    const found = searchKnowledge(q.q);
+    flow += `<div class="demo-step peer"><div class="demo-role">对方的 AI 分身 · 提问 ${d.step + 1}/${DEMO_QUESTIONS.length}</div><div class="demo-bubble">${esc(q.q)}</div></div>`;
+    flow += `<div class="demo-step self"><div class="demo-role">我的 AI 分身 · 检索知识库</div><div class="demo-bubble">检索范围：两段资料 + ${state.qa.length} 条真人补充${found.matched.length ? ` · 命中「${esc(found.matched.join('」「'))}」` : ' · 未命中'}</div></div>`;
+    if (found.hit) {
+      const src = state.qa.find(x => x.question === q.q);
+      const ans = src?.answer || state.profile?.intro || '';
+      flow += `<div class="demo-answer"><strong>分身回答：</strong><br>${esc(ans)}</div>`;
+      flow += `<div class="notice ok">${src ? '这条来自你之前补充进知识库的内容 —— 回灌生效了。' : '这条来自你的资料文本 —— 分身直接答上。'}</div>`;
+      flow += `<button class="btn btn-primary" id="demo-next" style="margin-top:16px">下一个问题 →</button>`;
+    } else {
+      flow += `<div class="demo-gap">知识库里没有这个问题。分身不会编造，现在把话筒交给你本人。</div>`;
+      flow += `<div class="demo-step human"><div class="demo-role">请真人补充</div>
+        <textarea class="textarea" id="demo-answer" placeholder="用你自己的话回答对方，例如：我可以接受，但我自己没有养…"></textarea>
+        <button class="btn btn-primary" id="demo-submit" style="margin-top:10px">补充并回灌知识库</button>
+      </div>`;
+    }
+  } else {
+    flow += `<div class="notice ok" style="margin-top:18px">演示结束。前两题分身直接答上，第三题由你补充后答上。</div>
+      <button class="btn btn-ghost" id="demo-restart" style="margin-top:16px">重新演示</button>`;
+  }
+  return `<div class="demo-progress">${DEMO_QUESTIONS.map((_, i) => `<i class="${i <= d.step ? 'on' : ''}"></i>`).join('')}</div>
+    ${flow}
+    <p class="tiny muted" style="margin-top:26px;text-align:center">补充内容只进入你自己的知识库，不会发给对方</p>`;
+}
+function mountDemo() {
+  const q = DEMO_QUESTIONS[state.demo.step];
+  document.getElementById('demo-submit')?.addEventListener('click', async () => {
+    const text = document.getElementById('demo-answer').value.trim();
+    if (!text) return toast('先写点内容再提交');
+    try {
+      await KB.addQA(q.q, text);
+      state.qa = await KB.listQA();
+      render();
+      toast(KB.mode === 'preview' ? '已回灌（本页演示）' : '已回灌知识库');
+    } catch (e) { toast('保存失败：' + e.message); }
+  });
+  document.getElementById('demo-next')?.addEventListener('click', () => { state.demo.step += 1; render(); });
+  document.getElementById('demo-restart')?.addEventListener('click', () => { state.demo = { step: 0 }; render(); });
+}
+
+/* ---------- 导航与渲染 ---------- */
+
+/* 真正接了后端的页面：登录、我的资料、编辑资料、注册引导、规则与隐私。
+ * 其余页面都是设计稿复刻的演示界面（写死的样例人物/对话/约会），
+ * 打开时会在标题栏挂「演示数据」角标，避免被误当成真实功能。
+ * real-flow.js 会在启动时把已接通产品 API 的页面加进这个集合。 */
+const REAL_SCREENS = window.REAL_SCREENS = new Set(['login', 'me', 'profile-edit', 'onboard', 'onboard-profile', 'policy']);
+function isMockScreen(id) { return !REAL_SCREENS.has(id); }
+
+function findScreen(id) { return window.SCREENS.find(s => s.id === id); }
+/* 每个页面渲染后要绑定的交互。real-flow.js 通过 window.ScreenHooks 注册真实数据页的 mount。 */
+const builtinMounts = {
+  me: () => mountProfile(),
+  'profile-edit': () => mountProfileEdit(),
+  onboard: () => mountOnboard(),
+  'onboard-profile': () => mountOnboardProfile(),
+  demo: () => mountDemo()
+};
+function mountScreen(id) {
+  /* 离线演示模式下页面全是原型样例数据，不挂任何真实数据/API 逻辑 */
+  if (window.DEMO_MODE) return;
+  const mount = (window.ScreenHooks && window.ScreenHooks[id]) || builtinMounts[id];
+  if (!mount) return;
+  try { mount(); } catch (err) { console.error('[mount]', id, err); toast('页面加载出错：' + (err.message || '未知错误')); }
+}
+function openScreen(id, push = true) {
+  if (!findScreen(id)) return;
+  window.ScreenRuntime?.leave?.(id);
+  if (push && state.active !== id) state.history.push(state.active);
+  if (id === 'feedback-no') window.PREVIEW_FEEDBACK_MET = false;
+  if (id === 'feedback') window.PREVIEW_FEEDBACK_MET = true;
+  if (['date-pick', 'male-waiting'].includes(id)) window.PREVIEW_VIEWER_ROLE = 'male';
+  if (['home', 'me', 'records', 'date-edit', 'date-sent', 'female-ready'].includes(id)) window.PREVIEW_VIEWER_ROLE = 'female';
+  state.active = id;
+  try { history.replaceState(null, '', `#${id}`); } catch (_) {}
+  render();
+}
+function render() {
+  const s = findScreen(state.active) || findScreen('home');
+  appEl.innerHTML = shell(s);
+  mountScreen(s.id);
+}
+
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-banner-action]')) {
+    if (state.banner && state.banner.reload) { location.reload(); return; }
+    window.RealFlow?.onBannerAction?.();
+    return;
+  }
+  const go = e.target.closest('[data-go]');
+  if (go) { e.preventDefault(); openScreen(go.dataset.go); return; }
+  if (e.target.closest('[data-back]')) { openScreen(state.history.pop() || 'home', false); return; }
+  if (e.target.closest('[data-login]')) {
+    if (document.querySelector('.consent input')?.checked) openScreen('gender');
+    else toast('请先同意用户协议和隐私政策');
+    return;
+  }
+  const choice = e.target.closest('[data-choice]');
+  if (choice) {
+    const scope = choice.closest('[data-choice-group]') || choice.parentElement;
+    scope.querySelectorAll('[data-choice]').forEach(n => { n.classList.remove('selected'); n.setAttribute('aria-pressed', 'false'); });
+    choice.classList.add('selected'); choice.setAttribute('aria-pressed', 'true');
+    return;
+  }
+  if (e.target.closest('[data-add-option]')) {
+    const host = e.target.closest('.phone-content');
+    const options = host.querySelectorAll('.option-card');
+    if (options.length >= 5) { toast('最多添加5个方案'); return; }
+    const node = options[0]?.cloneNode(true);
+    if (node) {
+      const top = node.querySelector('.option-top');
+      if (top) top.innerHTML = `<span>方案 ${options.length + 1}</span><button class="text-link" data-remove-option>移除</button>`;
+      node.querySelectorAll('textarea,input').forEach(n => n.value = '');
+      options[options.length - 1].after(node);
+    }
+    return;
+  }
+  if (e.target.closest('[data-remove-option]')) { e.target.closest('.option-card')?.remove(); return; }
+  if (e.target.closest('[data-add-photo]')) { toast('照片上传请用「我的 → 我的照片库」'); return; }
+  if (e.target.closest('[data-remove-photo]')) { toast('照片删除请用「我的 → 我的照片库」'); return; }
+});
+document.addEventListener('input', e => {
+  if (e.target.matches('.profile-text')) {
+    const count = e.target.parentElement.querySelector('.field-count');
+    if (count) count.textContent = `${e.target.value.length}/2000`;
+  }
+});
+
+async function loadData() {
+  state.profile = await KB.loadProfile();
+  state.files = await KB.listFiles();
+  state.qa = await KB.listQA();
+  /* 预取签名 URL：避免每次渲染都重新签，也避免列表里图片闪一下 */
+  await Promise.all(state.files.map(async f => {
+    try { f._url = await KB.signedUrl(f); } catch (_) { f._url = null; }
+  }));
+}
+async function boot() {
+  /* 1) 强制演示（?demo=1）：不发任何请求 */
+  if (window.APP_MODE === 'demo') {
+    enterDemoMode('离线演示模式（?demo=1）：未连接 Supabase / 产品 API，页面为样例数据。');
+    return;
+  }
+  /* 2) 开发模式（?dev=1 或 window.DEV_USER_ID）：不需要 Supabase，用 x-dev-user-id 直连本地 API */
+  if (window.APP_MODE === 'dev') {
+    state.banner = { text: `开发者模式：x-dev-user-id=${DEV_ID}（仅本地回环 API 有效）`, kind: 'info', action: null, sticky: true };
+    const result = await window.RealFlow.bootstrap().catch(err => ({ error: err }));
+    if (result && result.error && result.error.status === 401) {
+      state.banner = null;
+      enterDemoMode('开发身份被 API 拒绝：需要本地 loopback + ALLOW_DEV_AUTH=1。当前显示离线演示数据。');
+      return;
+    }
+    if (result && result.error && result.error.network) {
+      /* bootstrap 已把横幅换成「网络不可用」；这里停在各页的离线态，不回登录页 */
+      openScreen(result.entry || 'home', false);
+      return;
+    }
+    openScreen((result && result.entry) || 'home', false);
+    return;
+  }
+  /* 3) 正常云端模式：Supabase 会话 + 产品 API */
+  let session;
+  try { session = await KB.restore(); }
+  catch (_) { renderAuth('无法恢复登录，请检查网络后刷新。'); return; }
+  if (!session) { renderAuth(); return; }
+  let entry = 'home';
+  if (window.RealFlow && typeof window.RealFlow.bootstrap === 'function') {
+    /* 真实接口启动：GET /api/me → 补授权 → GET /api/profile，并决定落点页面 */
+    const result = await window.RealFlow.bootstrap().catch(err => ({ error: err }));
+    if (result && result.error && result.error.status === 401) {
+      renderAuth('登录已过期，请重新登录。');
+      return;
+    }
+    if (result && result.entry) entry = result.entry;
+  } else {
+    try { await loadData(); }
+    catch (_) { renderAuth('资料加载失败，请检查配置和网络。'); return; }
+    entry = state.profile?.gender ? 'home' : 'onboard';
+  }
+  openScreen(entry, false);
+  /* 照片库仍走 Supabase Storage：登录态存在时后台补一次，不阻塞首屏 */
+  if (KB.session) refreshFiles();
+}
+
+/* 照片库（Storage）后台刷新：只在「我的」页停留时重绘，避免打断其它页面 */
+let filesLoading = false;
+async function refreshFiles() {
+  if (filesLoading) return;
+  filesLoading = true;
+  try {
+    state.files = await KB.listFiles();
+    await Promise.all(state.files.map(async f => {
+      try { f._url = await KB.signedUrl(f); } catch (_) { f._url = null; }
+    }));
+    if (state.active === 'me' && !window.DEMO_MODE) render();
+  } catch (err) {
+    console.warn('[photos]', err.message || err);
+  } finally {
+    filesLoading = false;
+  }
+}
+
+/* 用自定义资料页替换原「我的」，并给首页加一个 demo 入口 */
+(function initScreens() {
+  if (!window.SCREENS) window.SCREENS = [];
+  /* 快照原始（设计稿复刻）渲染函数：真实接口不可用时回退到它们，并保留「演示数据」角标 */
+  window.DemoHtml = {};
+  window.SCREENS.forEach(s => { window.DemoHtml[s.id] = s.html; });
+  const home = findScreen('home');
+  if (home) home.html = () => `<section class="home-start home-refined">
+    <div class="home-visual" aria-hidden="true"><div class="home-glow"></div><div class="home-orbit"></div><div class="home-card-back"></div><div class="home-card-front"><div class="home-card-heart">${ICON('heart', 68)}</div></div></div>
+    <h1>用更少的时间，<br><span>遇见合适的人</span></h1>
+    <p class="home-caption">从一次认真相遇开始</p>
+    <div class="home-action">
+      <button class="btn btn-primary" data-go="matching">开始匹配${ICON('chevron-right', 18)}</button>
+      <button class="btn btn-outline" data-go="me" style="margin-top:10px">完善我的资料</button>
+    </div>
+  </section>`;
+  const dates = findScreen('dates');
+  if (dates) dates.html = () => `<section class="records-refined"><header class="records-heading"><h1>约会</h1></header><div class="records-empty-state"><div class="records-empty-mark">${ICON('calendar', 30)}</div><h2>约会服务正在准备</h2><p class="muted">服务接入后，你可以在这里查看和安排约会。</p><button class="btn btn-outline" data-go="home">返回心动</button></div></section>`;
+  const records = findScreen('records');
+  if (records) records.html = () => `<section class="records-refined"><header class="records-heading"><h1>记录</h1></header><div class="records-empty-state"><div class="records-empty-mark">${ICON('message', 30)}</div><h2>匹配记录正在准备</h2><p class="muted">匹配服务接入后，你可以在这里查看记录。</p><button class="btn btn-outline" data-go="home">返回心动</button></div></section>`;
+  const me = findScreen('me');
+  if (me) { me.html = profileContent; me.title = '我的资料'; me.nav = '我的资料'; }
+  window.SCREENS.push({ id: 'profile-edit', group: 'account', title: '编辑资料', route: 'profile-edit', nav: '编辑资料', back: true, tab: 'me', html: editContent });
+  window.SCREENS.push({ id: 'onboard', group: 'onboarding', title: '认识你', route: 'onboard', nav: '认识你', back: false, tab: null, html: () => ProfileForm.onboardStep1(state.profile || {}) });
+  window.SCREENS.push({ id: 'onboard-profile', group: 'onboarding', title: '完善资料', route: 'onboard-profile', nav: '完善资料', back: true, tab: null, html: () => ProfileForm.onboardStep2(state.profile || {}) });
+  window.SCREENS.push({ id: 'demo', group: 'support', title: '分身 · 知识边界', route: 'demo', nav: '分身演示', back: true, tab: null, html: demoContent });
+})();
+
+window.addEventListener('DOMContentLoaded', boot);
+
+/* 供 real-flow.js（真实接口层）复用：不复制业务逻辑，只暴露入口 */
+Object.assign(window, {
+  state, esc, toast, openScreen, render, findScreen, loadData, syncToast: toast,
+  kbGridHtml, bindKbItems, renderAuth, boot, mountProfile
+});
+window.BuiltinMounts = builtinMounts;
+window.ScreenHooks = window.ScreenHooks || {};
+
+/* 任何漏网的异步错误都要看得见，不能白屏或静默失败 */
+window.addEventListener('unhandledrejection', event => {
+  console.error('[unhandled]', event.reason);
+  try { toast('操作失败：' + (event.reason?.message || '未知错误')); } catch (_) {}
+  if (event.preventDefault) event.preventDefault();
+});

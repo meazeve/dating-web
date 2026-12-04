@@ -312,6 +312,9 @@ API 只接受 `accept` / `decline`；`pending` / `expired` 由系统产生。
 | `safety.checkin_window_hours` | `{"hours":24}` | 安全签到窗口 | 否，演示值 |
 | `notifications.email_enabled` | `{"enabled":false}` | 只站内通知 | 是（本轮范围） |
 | `privacy.min_candidate_projection` | `{"fields":["display_name","age_band","city"]}` | 候选卡最小投影 | 是（demo） |
+| `dialogue.decision_support_enabled` | `{"enabled":true}` | 决策辅助（`decisionSupport`）开关；关闭时该字段为 `null` | 否，默认开、可随时关 |
+| `dialogue.max_inferences` | `{"max":3}` | 决策辅助推断条数上限 | 否，演示值 |
+| `dialogue.max_tradeoffs` | `{"max":2}` | 决策辅助权衡条数上限 | 否，演示值 |
 
 所有 key 由 `backend/core/constants.cjs` 的 `PRODUCT_DEFAULTS` 导出。读取顺序：`app_config` 表 > 环境变量 > 代码默认值；**不得让前端读 `app_config` 全表**。
 
@@ -945,7 +948,8 @@ on conflict (key) do update set value = excluded.value, confirmed_at = now();
       ]
     },
     "date": null,
-    "feedback": { "mine": null, "peerSubmitted": true }
+    "feedback": { "mine": null, "peerSubmitted": true },
+    "decisionSupport": null
   },
   "error": null,
   "requestId": "..."
@@ -953,6 +957,7 @@ on conflict (key) do update set value = excluded.value, confirmed_at = now();
 ```
 
 - 规则：`peerDecision` 在本人未表态前为 null；`peerDecision` 在终态可返回。`dialogue.messages` 双方可见；admin 读取写审计。`feedback.peerSubmitted` 只返回布尔，不返回对方内容。
+- `decisionSupport`：决策辅助追加字段，形状与约束见 §11.4.1；未生成/已关闭/旧会话时为 `null`。它不改变本接口其它字段的含义。
 - 错误：401、403、404。
 
 #### GET /api/matches（补充，H5 记录页）
@@ -1549,6 +1554,52 @@ function createDialogueEngine({ repos, llm, config, clock, logger }) {
 - 输出 verdict 至少含 `{score:0..1, reasons:[string], risks:[string], criteria:[{id,result}]}`；`reasons` 给用户看，必须脱敏、不暴露对方隐私字段。
 - 对话失败/超时：返回失败，不伪造 verdict；调用方决定重试。
 - 双方 agent 的 system prompt 不包含对方 birth_date/gender/精确身份；只给必要资料投影。
+
+### 11.4.1 决策辅助（追加，不改变主流程）
+
+`decisionSupport` 是 match 详情/对话结论上的**追加字段**，只帮真人判断，不产生任何状态迁移。主流程仍是：分身 3–5 轮互聊 → 双方各自 `accept/decline` → `mutual_yes` 后真人提案 3–5 个时间地点 → 对方 `select` → 提案方 `confirm`。
+
+```js
+decisionSupport: {
+  version: 1,
+  disclaimer: string,        // 固定免责声明：以上为推断，不是事实，不影响是否见面
+  source: 'llm' | 'heuristic',
+  generatedAt: string,       // ISO8601
+  viewerSide: 'a' | 'b',     // 当前视角；A 只看到 subject='b'，B 只看到 subject='a'
+  inferences: [{
+    id: string,
+    subject: 'a' | 'b',      // 推断对象（原始侧）；不返回与 viewerSide 相同的推断
+    label: string,           // 短标签，如 '表达方式'
+    hypothesis: string,      // 推断结论，措辞必须是假设
+    evidence: [{ round: number, speaker: string, quote: string }], // quote 必填
+    confidence: 'low' | 'medium' | 'high',
+    sensitivity: 'normal' | 'high',
+    decisionUse: 'informational' | 'human_review_only',
+    notFact: true            // 恒为 true
+  }],
+  tradeoffs: [{
+    id: string,
+    type: 'conflict' | 'information_gap' | 'compensating_strength',
+    severity: 'low' | 'medium' | 'high',
+    summary: string,
+    criteriaIds: string[],
+    evidence: [],
+    notFact: true
+  }]
+}
+```
+
+约束：
+
+- 不改变 `score` / `reasons` / `willingness` / `criteria`：口径与生成逻辑不变，本字段只追加。
+- 不改变 accept/decline：表态仍走 `POST /api/matches/:id/decision` 的 `accept|decline`；AI 不代填、不预选、不代发。
+- 不做日期锁定：`decisionSupport` 本身不创建/修改 `mvp_date` / `mvp_date_proposal`，不置 `confirmed`（`mutual_yes` 时既有的 date 占位行为不变）；提案与确认只能由真人调用。
+- 不覆盖 L0 硬门：`gates` / `admitted` 仍由既有引擎唯一判定。
+- 敏感推断（`sensitivity='high'`）必须 `decisionUse='human_review_only'`：只发给不是该推断主体的 viewer（附警示），不发给被推断者、不写 `score` / `reasons`、不作为 accept/decline 依据；管理员 `includeAll` 仅用于审计。
+- 每条推断至少一条 `evidence[].quote`（引自有权限的原文）；无证据不得输出。
+- 按 viewer 过滤：A 只收到关于 B 的推断，B 只收到关于 A 的推断；不返回关于本人的推断、不返回对方敏感原值；`includeAll` 仅限管理员审计。
+- 旧会话、开关关闭或无对话原文：整个字段为 `null`（不是空对象/空数组），前端按“无决策辅助”渲染；LLM 失败或预算不足回退 `heuristic`，不阻断主对话。
+- 数量上限：`max_inferences=3`、`max_tradeoffs=2`（见 §6 默认值）。
 
 ### 11.5 safety engine（Lane D）
 

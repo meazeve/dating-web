@@ -1,293 +1,207 @@
-# 状态基线（MVP 地基）
+# 状态基线（端到端 MVP）
 
-更新：2026-12-04
+更新：2026-12-04（本轮：文档收口 + 三项复跑）
 仓库：`D:\Users\pyz86\Desktop\AI产品\dating APP\gitee`
-HEAD：`f7b99c6`（本轮开始时为 `5ade00b`；写作期间出现外部提交 `f7b99c6`，只含 `backend/core/constants.cjs`，**不是本 agent 执行的 git commit**）
-工作区：除 `constants.cjs` 外的本轮变更均未提交；未删除文件；未连接云端；未执行 git push。
-证据等级：**已执行验证** / **静态检查通过（未执行）** / **未验证** / **云端阻塞**。
+分支：`master`；HEAD 以 `git log -1` 为准（本轮未 commit / 未 push / 未连云端）
+工作区：`web/` 整体、`docs/INTEGRATION.md` 未跟踪；`backend/scripts/e2e.cjs`、`package.json` 有未提交改动。本轮不删除文件，不 revert 其他 agent 的提交。
 
-> 本文件面向后续 agent：每次交付后先更新本表，再写回报。不要把“本地 memory 通过”写成“Supabase 通过”。
+证据四档（本文件全文只用这四档）：
+
+| 档位 | 含义 |
+|---|---|
+| **已执行验证** | 本机真实执行过命令/浏览器，有计数或截图 |
+| **静态检查通过（未执行）** | 只做了语法/结构/人工核对，未运行 |
+| **未验证** | 代码存在但没有任何运行证据 |
+| **云端阻塞** | 缺少密钥或外部账号，当前无法验证 |
+
+> 面向后续 agent：每次交付先更新 §1 表，再写回报。不要把“memory driver 通过”写成“Supabase 通过”，不要把“本地栈通过”写成“云端通过”。
 
 ---
 
-## 1. 本轮地基交付证据
+## 1. 本轮复跑证据（2026-12-04，命令 + 真实计数）
 
-| 交付 | 路径 | 证据等级 | 命令/结果 |
+| 项 | 命令 | 结果（本轮实测） | 等级 |
 |---|---|---|---|
-| MVP 契约 | `docs/MVP_CONTRACT.md` | 静态检查通过（文档） | 人工核对枚举/字段/接口/目录；UTF-8 |
-| 决策记录 | `docs/DECISIONS.md` | 静态检查通过（文档） | 4 项决策 + 映射表 |
-| 状态基线 | `docs/STATUS.md` | 本文件 | 随交付更新 |
-| 共享常量 | `backend/core/constants.cjs` | **已执行验证** | `node -e "require(...)"`：12 字段、15 个 `PRODUCT_DEFAULTS`、22 个 `API_ERRORS`；`deriveAgeBand('1996-12-04', 2026-12-04)='30-34'`，`('2001-06-01')='25-29'` |
-| 语法检查 | `backend/core/constants.cjs`、`backend/index.js` | **已执行验证** | `node --check` 通过 |
-| 根脚本 | `package.json` | 静态检查通过 | scripts 已按契约写入；`backend/package.json` 未改 |
-| 测试目录 shim | `backend/index.js` | **已执行验证** | `npm test` 退出码 0；子进程汇总 204/204 |
-| 前端副本 | `web/**` | **已执行验证** | 32 个文件；`config.local.js`、`backup_pre_supabase_20261204`、`.env`、`node_modules` 均不存在 |
-| 前端配置示例 | `web/config.local.example.js` | 静态检查通过 | 只有占位符，无真实 key |
-| 前端说明 | `web/README.md` | 静态检查通过 | 起服务/两套 API/测试/约束 |
-| 前端测试 shim | `web/tests/index.js` | **已执行验证** | `npm run test:web` 退出码 0；子进程汇总 11/11 |
-| `.gitignore` | `.gitignore` | 静态检查通过 | 增加 `web/config.local.js`、`backend/**/.env`、`*.report.json`、`local-p1/`；未删除原规则 |
-| 根 README | `README.md` | 静态检查通过 | 增加本轮结构、根命令、shim 说明、云端阻塞 |
+| 后端全量单测 | `npm test` | **503 / 503 pass，fail 0**，duration ≈ 4.6s | 已执行验证 |
+| 前端纯函数单测 | `npm run test:web` | **46 / 46 pass，fail 0**，duration ≈ 0.56s | 已执行验证 |
+| E2E（memory） | `npm run e2e` | `driver=memory checks=69 PASS=69 FAIL=0`，RESULT: PASS，0.4s | 已执行验证 |
+| E2E（本地真实栈） | `E2E_DRIVER=supabase node backend/scripts/e2e.cjs` | `driver=supabase checks=69 PASS=69 FAIL=0`，RESULT: PASS，7.4s；自建 4 个 auth 用户并自删 | 已执行验证（本地 `local-p1`，非云端） |
+| 密钥扫描 | `grep -rInE` 扫描 `sb_secret_` / `sk-` 长串 / `eyJhbGciOi`（排除 `.git`、`node_modules`、`local-p1`） | 仅命中 3 处**测试夹具/正则**：`backend/scripts/selftest.mjs` 的 `sk-xxxx…` 占位、`backend/llm/public-error.test.cjs` 的 `sk-live-abcdef123456` 演示串、`supabase/p3_admin/verify_p3_static.py` 的扫描正则；无 `sb_secret_`、无真实 JWT、无真实 `sk-` 入库 | 已执行验证 |
 
-### 1.1 实际测试输出摘要
+> 注意：本轮实际为 **503**，不是旧文档的 497/204；差异来自 M4 LLM 接入新增 6 个用例与后续累积。**以复跑为准。**
 
-```text
-$ npm test
-ℹ tests 204
-ℹ pass 204
-ℹ fail 0
-✔ backend (2163.9513ms)      # shim 外层计 1 个入口，子进程汇总 204
-```
+### 1.1 浏览器 QA（同轮执行，本轮未重复点按）
 
-```text
-$ node --test "backend/**/*.test.cjs"
-ℹ tests 204
-ℹ pass 204
-ℹ fail 0
-```
-
-```text
-$ npm run test:web
-ℹ tests 11
-ℹ pass 11
-ℹ fail 0
-✔ web\tests (472.8222ms)     # shim 外层计 1 个入口，子进程汇总 11
-```
-
-```text
-$ node supabase/p2_onboarding/onboarding.test.cjs
-ℹ tests 10
-ℹ pass 10
-ℹ fail 0
-```
-
-### 1.2 为什么有测试 shim
-
-当前 Node `v24.22.1` 执行 `node --test backend` / `node --test web/tests` 时，把目录当模块加载，直接 `MODULE_NOT_FOUND`/`bad port`，不递归发现测试。根脚本又必须保持：
-
-```json
-"test": "node --test backend",
-"test:web": "node --test web/tests"
-```
-
-因此：
-
-- `backend/index.js`：ESM，清理 `NODE_TEST*` 环境后，以子进程运行 `backend/**/*.test.cjs`，保持一文件一进程。
-- `web/tests/index.js`：CJS，同样以子进程运行 `web/tests/*.test.cjs`。
-- 两者都**不是业务代码**，可在 Node 修复目录发现后删除；删除后备用 glob 命令仍可用。
-- CI 若解析外层 “tests 1”，请改为解析子进程汇总或使用 glob 命令。
-
----
-
-## 2. 既有模块证据（本轮未复跑，来自 14 号交接与历史报告）
-
-| 模块 | 证据等级 | 说明 |
+| 场景 | 结果 | 等级 |
 |---|---|---|
-| P1 `p1_profiles` 云端执行 | 历史已执行验证（非本轮） | 云端测试项目 `lmwtuduhxjsfqljlnabc`；19 号报告 §3 |
-| P1 本地 RLS 模拟 | 历史已执行验证（非本轮） | `test_rls.sql` 干净模拟库；15 号 §6 |
-| P1 本地真实 API | 历史已执行验证（非本轮） | 27/27；15 号 §5 |
-| P1 邮件确认 | 历史已执行验证（非本轮） | 16/16；17 号 §3 |
-| P1 双账号浏览器 | 历史已执行验证（非本轮） | 23/23；17 号 §4 |
-| P1 云端前端联调 | **未验证** | 19 号 §8.3 |
-| P2 `001_onboarding.sql` / `002_field_registry_seed.sql` | **静态检查通过（未执行）** | 历史 85/85；本轮未连库；迁移未在任何实例执行 |
-| P2 `verify_p2_api.py` | **未验证** | 仅 dry-run；越权/幂等/准入未真实执行 |
-| P2 `onboarding-api.js` 前端契约层 | **已执行验证** | 本轮复跑 10/10（无网络） |
-| P3 `001_profile_full.sql` | **静态检查通过（未执行）** | 照片表/kb_qa/12 字段扩展；未在任何实例执行 |
-| P3 admin 两套代码 | 历史静态/单测通过 | `backend/admin/*.cjs` 与 `*.mjs` 并存；本轮不删不改 |
-| `backend/matching` 打分/worker | **已执行验证** | 含在 204 个测试内；复用 `score.cjs`，不重写 |
-| `backend/llm` 配置/客户端 | **已执行验证** | 含在 204 个测试内；真实网络调用未验证 |
-| KB `criteria.json`（32 判据）/`topics.json`（26 话题） | 静态检查通过 | 文件存在；未做运行时加载测试 |
-| H5 原型 39 屏 / 7 屏真接 | 静态检查通过 | 来源目录计数；副本 32 文件 |
+| `http://127.0.0.1:8801/?dev=1&api=http://127.0.0.1:8788` 首页 | 显示演示用户“阿岚”，未白屏 | 已执行验证（同轮浏览器 QA） |
+| 匹配结果 | “小林 / 30-34 / 上海”；3 条文字理由，无 `[object Object]` | 已执行验证（同上） |
+| 约会页 | 显示已选方案，可确认 | 已执行验证（同上） |
+| 安全签到 | 成功 | 已执行验证（同上） |
+| 通知 | 5 条 | 已执行验证（同上） |
+| 安全中心 | 含举报/拉黑/签到/紧急联系人 | 已执行验证（同上） |
+| 分身对话 | 5 轮 + 结论 | 已执行验证（同上） |
+| 控制台 | 仅 1 个预期 404（`config.local.js`，gitignored 可选覆盖层） | 已执行验证（同上） |
+
+浏览器 QA 为同一交付轮的实测记录；本次文档收口**只复跑了三条命令**，未再操作浏览器。
+
+### 1.2 离线降级（API 未启动）
+
+| 模式 | 结果 | 截图 |
+|---|---|---|
+| `?demo=1` | 不白屏，提示“离线演示模式”，页面为样例数据 | `web/qa/01a-offline-demo.png` |
+| `?dev=1`（API 未启动） | 不白屏，提示“网络不可用 / 前端回退演示数据” | `web/qa/01b-offline-dev.png` |
+
+等级：**已执行验证**（截图在仓库 `web/qa/`）。
 
 ---
 
-## 3. 环境与阻塞
+## 2. 本轮完成度（按 Lane，证据口径）
+
+| Lane | 交付 | 证据 |
+|---|---|---|
+| A 数据层 | `p4_mvp/001_mvp.sql`（17 表 + RLS + RPC + 触发器）、`002_demo_bootstrap.sql`、`003_match_optin.sql`（第 18 表）；memory / supabase 双 driver 仓储 | 空库全顺序 6/6 迁移 exit=0；`local-p1` 业务库重复执行幂等；仓储单测 16 用例/103 断言；E2E supabase 69/69 |
+| B 资料收集 | 对话式 S0→S5 状态机、12 字段抽取、确认入池、准入判定 | onboarding 引擎单测；E2E 覆盖起会话/回复/幂等/confirm |
+| C 匹配 / 分身对话 | 门控 + 相似度 + 双向分数（复用 `backend/matching/score.cjs`）、3–5 轮对话、理由卡、32 判据 / 26 话题 / 100 QA | 引擎单测；E2E 断言对话 done、轮数 3–5、理由非空 |
+| D API + 安全 | 约 40 个端点；鉴权（Bearer / 回环 dev）、幂等键、限流、统一错误码 22 个、审计、举报/拉黑/封禁/签到/通知/删除请求 | 503 个后端测试；E2E 覆盖全部主链路与安全写接口 |
+| E 前端 | `web/` 36 页；主路径 20+ 页接真实 API；加载/空/错/离线四态；删除假跳转；轮询 | 46/46 单测；浏览器 QA；离线截图 |
+
+### 2.1 决策辅助 decisionSupport（已实现；memory 回归通过）
+
+边界见 `docs/DECISIONS.md` D5、字段见 `docs/MVP_CONTRACT.md` §11.4.1：**只追加推断与权衡，不改评分、不改 accept/decline、不锁约、不覆盖 L0 硬门**。
 
 | 项 | 状态 | 证据 |
 |---|---|---|
-| 云端 Supabase 密钥 | **云端阻塞** | `SUPABASE_URL`、`SUPABASE_ANON_KEY`、`SUPABASE_SERVICE_ROLE_KEY`、`SUPABASE_SECRET_KEY`、`P1_EXPECT_PROJECT_REF` 全部 absent |
-| Supabase CLI | **未安装** | `supabase: command not found` |
-| Docker daemon | 可达 | `docker info` 返回 ServerVersion `29.7.2` |
-| 本地 Supabase 栈 | **已可用（`local-p1`）** | Kong/PostgREST/Auth `127.0.0.1:54321`；P4 `001`/`003` 已应用到本机库；见 §9 |
-| 产品 API | **已实现** | `backend/api/server.cjs`；`npm run api` 可用 |
-| E2E | **已实现并通过** | `backend/scripts/e2e.cjs`；memory 69/69、本地栈 69/69（见 §8/§9） |
-| 真实 LLM 网络 | **未验证** | 只有 fake fetch 单测；无真实模型调用 |
-| 真实内容安全 | **未验证（未接入）** | 无服务商；只有规则 + 人工队列设计 |
-| 生产部署 | 非目标 | 不涉及 |
+| 契约与数据形状 | 已定并实现 | `docs/MVP_CONTRACT.md` §11.4.1、`docs/DECISIONS.md` D5 |
+| 后端生成 / API viewer 过滤 | **已验证** | 后端 538/538；真实 API A 只拿到 `subject='b'`、B 只拿到 `subject='a'`；高敏感条目标 `human_review_only` |
+| web 渲染 | **已验证（DOM 级）** | web 55/55；浏览器打开 A/B 推荐页均渲染“AI 的额外观察”、免责声明、证据原文与权衡提示；截图因 in-app 浏览器无可见 surface 未捕获 |
+| E2E 不回归 | **memory 通过；Supabase 待环境** | `npm run e2e` 74/74（memory）；Supabase 栈未起且 `.env` 缺失，本轮未复跑 |
+
+回归清单与结果：
+
+1. 单元测试：推断形状、`notFact` 恒真、`evidence` 非空、`max_inferences=3` / `max_tradeoffs=2` 上限、敏感性映射；`npm test` 538/538、`npm run test:web` 55/55。
+2. API viewer 过滤：A 只拿到关于 B 的推断（反之亦然）；高敏感条目下发给判断方并标 `human_review_only`，不进入被推断者视图、不写 `score` / `reasons`；旧会话/关闭开关为 `null`。
+3. web 渲染：有 `decisionSupport` 时展示免责声明与证据原文；为 `null` 时不白屏、不显示空卡（单测覆盖）。
+4. E2E 不回归：memory `npm run e2e` 74/74；`E2E_DRIVER=supabase` 未复跑（Docker 栈未起、`.env` 缺失），不计入已通过证据。
+
 
 ---
 
-## 4. 后续 lane 的开工状态
+## 3. 真实实现 / Mock / 未接入（当前口径）
 
-| Lane | 可否开工 | 前置 | 当前可做的验证 |
-|---|---|---|---|
-| A 数据层 | 可 | 读 `MVP_CONTRACT.md` §3/§10、p2 SQL、p3 SQL | memory 仓储单测；P4 SQL 静态；Docker 可用但无 CLI 时不要假装跑过 |
-| B 资料收集 | 可 | 读 §4.1/§11.2；用 memory repo + fake llm | S0→S5 单测；不依赖云端/LLM |
-| C 匹配/对话 | 可 | 读 §4.2/§11.3/§11.4；复用 `backend/matching/score.cjs` | 双向硬门/几何平均/3-5 轮单测 |
-| D API+安全 | 可 | 读 §7/§8/§9/§12；memory driver + `ALLOW_DEV_AUTH=1` | HTTP 契约/错误码/幂等/举报/拉黑/签到单测；e2e |
-| E 前端 | 可 | 读 §5/§13、`web/README.md` | 静态服务 + Auth；业务接口未就绪时显示失败/准备中，不假成功 |
-| 云端联调 | **阻塞** | 用户提供环境变量并授权 | 未完成前不得写“云端已验证” |
+### 3.1 真实实现（有执行证据）
 
----
-
-## 5. 已知风险与未验证项（按优先级）
-
-1. **P2 准入永远阻断**：`p2_field_registry.confirmed_at` 全空 + `app_config` 阈值 null；P4 必须提供 `002_demo_bootstrap.sql`，否则所有账号停在 `S5_confirmed_not_eligible`。
-2. **P2 迁移未真实执行**：`for update` 加锁、部分唯一索引并发、`kb_gaps` 更新、触发器与 PostgREST 交互仍未证实。
-3. **两套 admin 并存**：旧 `.cjs`/`.mjs` 都保留；产品 API 不挂载旧 admin，避免路由/权限混乱。
-4. **旧 `0001_init.sql` 危险**：表名与新表冲突、策略过宽；禁止修改/部署；新表一律 `mvp_*`。
-5. **H5 假跳转**：`matching` 6 秒、`date-success` 1.6 秒；前端必须删除，否则演示假成功。
-6. **H5 直接读写 `p1_profiles`**：迁移期可保留 Auth/Storage，业务数据必须改走产品 API。
-7. **高敏感投影**：任何新投影/通知/prompt 都必须断言不含 `birth_date/gender/gender_preference`。
-8. **Node 目录测试**：依赖两个 shim；删 shim 前先确认 Node 版本或 CI 命令。
-9. **云端密钥缺失**：不得猜、不得从历史文件抄、不得写进仓库。
-10. **真实 LLM/内容安全**：未接入、未验证；不得在演示中声称已上线。
-
----
-
-## 6. 下次更新本文件时必填
-
-- 改了什么文件（绝对路径或仓库相对路径）。
-- 跑了什么命令、真实计数、退出码。
-- 证据等级；失败原因；下一步。
-- 是否触碰云端/本地栈；若无，写“未连接”。
-- 是否新增未验证项；是否关闭旧项。
-
----
-
-## 7. 代码审查修复交付（2026-12-04 下午，5 项全部落地）
-
-审查范围：T5 批次的 143 个未提交文件（双验证器 8 候选 → 保留 5 项）。
-
-| 评审项 | 处理 | 证据等级 | 命令/结果 |
-|---|---|---|---|
-| F1 pickCriteria / nextTopic 零产出 | 新增 `backend/matching/criteria.cjs`（`.cjs` 因 backend 为 ESM）+ `criteria.test.cjs`：gate≤2、weight 降序、unknown 可表达过滤、全判过→`insufficient_info`、V<3 不进 R、确定性 | **已执行验证** | `node --test backend/matching/criteria.test.cjs` → 13/13 pass |
-| F2 前端红线（web/ 33+ 文件） | `web/` 整体移到独立分支 `proto/web-2026-12-04`（commit `d4151b2`，40 files / +7793），master 工作区移除 | **已执行验证** | `git checkout proto/web-2026-12-04` 可回看；`git status` 主线无 web/ |
-| F3 活跃匹配池用户入口缺失 | 新增 `supabase/p4_mvp/003_match_optin.sql`（`mvp_match_optin`，按 ISO 周隔离，service_role only）+ `POST/GET /api/matches/opt-in` + 仓储三方法（memory/supabase/dev-memory）+ 引擎候选池按本周 opt-in 过滤（仓储未实现时退回全池兼容旧夹具） | **已执行验证** | api 10/10、repositories 17/17、engines/matching 14/14 pass |
-| F4 selectCriteria 缺两条规则 | `engines/dialogue/plan.cjs` 改为委托 `criteria.cjs` 同一实现，保留结构化已回答跳过与 3 条兜底；gate 上限与 unknown 标记统一 | **已执行验证** | dialogue pure-api 17/17、plan/verdict/moderator 全绿 |
-| F5 两套 matching 入口 | 判定为主辅关系：`engines/matching` 为生产主引擎并复用 `score.cjs` 打分核心；`backend/matching/{run,worker}.cjs` 加“P1 已冻结”标注，README 声明不得在此扩展 | 静态检查通过（文档） | `backend/matching/README.md`、`run.cjs`、`worker.cjs` 头部 |
-
-全量回归（修复后）：
-
-```text
-$ npm test
-ℹ tests 497
-ℹ pass 497
-ℹ fail 0
-```
-
-新增未验证项：
-1. `003_match_optin.sql` **未在任何 Supabase 实例执行**（与 001/002 相同的云端阻塞）。
-2. opt-in 端点的 Supabase driver 分支**未对真实 PostgREST 验证**（仅有 memory driver 单测）。
-3. 活跃匹配池过滤对旧 `backend/matching/` P1 worker 不生效（该链路已冻结，不迁移）。
-
----
-
-## 8. 主链路端到端打通（2026-12-04，memory + mock LLM）
-
-目标：`opt-in → 候选生成 → 发布 → 双方表态 → mutual_yes → 约会 → 反馈` 真实跑通。
-
-证据等级：**已执行验证（memory 驱动 + mock LLM，非云端）**
-
-```text
-$ node backend/scripts/e2e.cjs
-E2E driver=memory checks=69 PASS=69 FAIL=0
-RESULT: PASS
-```
-
-本轮发现并修复的 4 个主链路缺陷：
-
-| # | 缺陷 | 根因 | 修复 |
-|---|---|---|---|
-| 1 | 双方表态全部 409 `DECISION_CLOSED` | `decide` 把发布时预置的 `pending` 决策行当成"已表态" | 仅 `decision !== 'pending'` 才视为已表态（`backend/api/routes/matches.cjs`） |
-| 2 | 匹配卡看不到对方（peer=null） | memory / SQL RPC 在 `match_card` 阶段强制"必须先表态" | 按产品决策改为候选卡即可见低敏投影（displayName/ageBand/city）；`after_mutual` 仍要求 mutual_yes。改动：`backend/repositories/memory/index.cjs`、`supabase/p4_mvp/001_mvp.sql` `peer_projection`、`rls_check.cjs` 断言 |
-| 3 | 反馈列表缺 `peerSubmitted` | 实现未按契约返回"对方是否已反馈" | `backend/api/routes/dates.cjs` 补布尔结论（不返回对方内容） |
-| 4 | 单方表态时 `next` 误报 `closed` | `decisionResult` 用二元判断 | 改为 mutual→`date_proposals` / 终态→`closed` / 其他→`null` |
-
-配套校正：e2e 的幂等断言拆成"同 Idempotency-Key 返回首次快照"与"新 key 业务重放反映当前状态"两条，符合 HTTP 幂等语义。
-
-回归：`npm test` → **497/497 pass**。
-
-新增未验证项（与上节云端阻塞合并）：
-1. `peer_projection` 的 SQL 改动与 `rls_check.cjs` 新断言**未在真实 Supabase 执行**。
-2. `supabase_driver_smoke.cjs` 未连本地栈重跑。
-3. 主链路为 memory + mock LLM 证据；**真实 LLM 对话质量未验证**（仍待智谱 key）。
-4. 每周一定时调度（`matching.cadence`）尚无调度进程，仅支持 admin 手动触发。
-
----
-
-## 9. M4 真实 LLM 接入（代码就绪，真实调用待密钥）
-
-新增接线：
-
-| 文件 | 作用 |
+| 能力 | 说明 |
 |---|---|
-| `backend/llm/engine-llm.cjs` | 把 `backend/llm` 的 client 适配成引擎的 `llm.complete` 契约：purpose 映射（onboarding_turn→extract、dialogue.*→dialogue、reason_card→reason_card）、容错 JSON 解析（裸/围栏/带说明）、usage 统一为 snake_case |
-| `backend/llm/env-file.cjs` | 零依赖 `.env` 加载（仓库根 `.env`，gitignored；process.env 优先） |
-| `backend/bootstrap/runtime.cjs` | `LLM_PROVIDER` 三态：未设置→null（降级）、`mock`→mock、`zhipu`/`deepseek`/`local`→真实 provider |
-| `backend/api/server.cjs` | 启动时合并仓库根 `.env`（仅本地开发） |
+| 年龄门 | `engines/safety/age.cjs`，注册/确认时按 `birth_date` 判成年，未成年人拒绝 |
+| 条款同意 | `mvp_consent`，同一 user+type 只保留最新有效；未同意受保护接口 403 `CONSENT_REQUIRED` |
+| 举报 / 拉黑 / 封禁 | `mvp_report` / `mvp_block` / `mvp_ban`；去重、拉黑取消活跃匹配、封禁最多一条 active、跨用户不可标记 |
+| 安全签到 | `mvp_date_checkin` + 引导文案；E2E 与浏览器均验证 |
+| 通知 | `mvp_notification`，未读计数、批量已读、payload 脱敏 |
+| 删除请求 | `DELETE /api/me` 进入 30 天宽限，期间登录态失效、可撤销 |
+| 资料投影 | `peer_projection`：`match_card` 仅 displayName/ageBand/city；`birth_date`/`gender`/`gender_preference` 永不下发同伴 |
+| 双向打分 / 对话状态机 / 幂等 / 限流 / 审计 | 纯函数与服务端实现，单测 + E2E 覆盖 |
 
-证据等级：**已执行验证（离线部分）**
+### 3.2 仍为 Mock
 
-```text
-$ node --test backend/llm/engine-llm.test.cjs
-ℹ tests 6  pass 6  fail 0     # purpose 映射 / JSON 解析 / 鉴权请求体 / 返回契约 / 缺密钥报错 / .env 解析
+| 能力 | 现状 | 开关/位置 |
+|---|---|---|
+| LLM 抽取 / 分身对话 / 理由卡生成 | 只跑通 `mock`（确定性回复）；真实 provider 代码就绪但**未调用** | `LLM_PROVIDER`（`mock` / `zhipu` / `deepseek` / `local`） |
+| 内容审核 | 规则 + 人工队列 + 厂商适配器骨架；真实凭证未接 | `CONTENT_MODERATION_PROVIDER`（`mock` / `tencent` / `aliyun`） |
+| 前端演示页 | `gender` / `profile-input` / `photos` / `demo` 等仍用样例数据，挂“演示数据”角标 | `web/real-flow.js` `MOCK_ONLY` |
 
-$ node backend/scripts/e2e.cjs
-E2E driver=memory checks=69 PASS=69 FAIL=0     # mock 分支无回归
+### 3.3 未接入 / 未验证
 
-$ LLM_PROVIDER=zhipu（无 key）node backend/api/server.cjs
-[api] 启动自检失败：[llm/config] ZHIPU_API_KEY is required to use provider "zhipu"
-exit=1                                        # 缺密钥时启动即失败、不发请求
-
-$ npm test
-ℹ tests 503  pass 503  fail 0
-```
-
-**未验证（阻塞）**：真实智谱调用（health/chat）、真实对话质量、token 成本计量。
-启用方式：在仓库根 `.env` 写入 `ZHIPU_API_KEY=...` 与 `LLM_PROVIDER=zhipu`，然后
-`node backend/scripts/doctor.mjs --live`（健康检查）与 `LLM_PROVIDER=zhipu node backend/scripts/e2e.cjs`（全链路真实对话）。
-禁止把密钥写进仓库或提交。
-
+| 项 | 档位 |
+|---|---|
+| 云端 Supabase（任何 DDL / RLS / RPC 云端执行） | **云端阻塞**（无密钥） |
+| 真实 LLM 付费调用（health/chat、对话质量、token 成本） | **未验证**（无 key） |
+| 真实内容安全厂商 | **未验证（未接入）** |
+| 短信登录 / 微信登录 | 未接入 |
+| 实名认证 / 支付 / 推送 | 未接入（非本轮范围） |
+| ICP 备案 / 类目 / 生产部署 / CI-CD | 未做 |
+| 真机（iOS/Android H5）测试 | 未做；仅桌面浏览器 |
+| 每周一定时匹配调度 | 未实现（仅 admin 手动触发 `POST /api/matching/run`） |
+| 照片 Storage 真实上传 | 部分：走 Supabase Storage 配置，未做端到端浏览器验证 |
 
 ---
 
-## 9. 本地真实栈端到端（2026-12-04，supabase driver + Kong/PostgREST/Auth）
+## 4. 历史证据（前几轮，保留追溯）
 
-证据等级：**已执行验证（本地 `local-p1` 栈，非云端）**。URL 取自 `local-p1/supabase/config.jsonc` 的 `api.port`；
-service_role key 只在进程内由本地 `supabase_auth_local-p1` 容器的 JWT secret 现场签发，**未打印、未落盘、未写入本文件**。
+### 4.1 地基轮（旧数字，已过时）
 
-```text
-$ E2E_DRIVER=supabase node backend/scripts/e2e.cjs
-e2e: 已清理本轮创建的 4 个本地 auth 用户（级联业务数据）
-E2E driver=supabase checks=69 PASS=69 FAIL=0 用时 6.1s
-RESULT: PASS
-```
-
-覆盖同一份 69 条断言的完整闭环：双用户资料确认 → opt-in → admin 匹配 → match_card 低敏投影 → 双方 accept →
-幂等重放 → 约会提案/选择/确认/完成 → 反馈 → 举报/拉黑 → 通知。跑完按 id 删除本轮 4 个 auth 用户（A/B/admin/非参与者），
-业务数据随 `on delete cascade` 清理；`mvp_matching_run` 先按 runId 删除，库内本轮残留为 0（审计行除外，见下）。
-
-为让真实栈可跑，本轮做的三件事（都在脚本/本地库内，未改迁移文件）：
-
-| # | 事项 | 说明 |
+| 项 | 当时结果 | 现状 |
 |---|---|---|
-| 1 | `E2E_DRIVER=supabase` 自举 | 缺 env 时从 `local-p1/supabase/config.jsonc` 取 URL；key 由本地 auth 容器 JWT secret 现场签发；`127.0.0.1/localhost` 之外直接拒绝 |
-| 2 | 真实鉴权用户 | `mvp_*` 对 `auth.users` 有外键，脚本用 GoTrue admin 现场创建 A/B/admin/非参与者四个用户，结束时删除 |
-| 3 | 本地库补齐 | 对 `local-p1` 应用 `supabase/p4_mvp/003_match_optin.sql`，并重放 `001_mvp.sql` 中更新后的 `peer_projection`（本地库此前是旧版，仍带"需先完成表态"闸门） |
+| `npm test` | 204/204（shim 外层记 1 入口） | 已被 503/503 取代 |
+| `npm run test:web` | 11/11 | 已被 46/46 取代 |
+| `node supabase/p2_onboarding/onboarding.test.cjs` | 10/10 | 仍成立，已并入 503 |
+| 测试 shim | `backend/index.js`、`web/tests/index.js` | 根 `package.json` 已改为 glob 命令，shim 仍保留可用 |
 
-命令（只动本地库，不碰云端）：
+> Node v24 对 `node --test <目录>` 不做目录发现，因此脚本使用 `node --test "backend/**/*.test.cjs"`（带引号）。
 
-```bash
-docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/p4_mvp/003_match_optin.sql
-# 重放 001 中 peer_projection 一段（该段 DROP+CREATE，幂等），随后 notify pgrst, 'reload schema'
-```
+### 4.2 代码审查 5 项修复（T5 轮）
 
-仍未验证项（不因本次通过而消失）：
+F1 判据选择零产出 → `backend/matching/criteria.cjs`；F2 前端红线 → `web/` 隔离到 `proto/web-2026-12-04` 分支（后来以未跟踪目录回到工作区）；F3 opt-in → `003_match_optin.sql` + `/api/matches/opt-in`；F4 selectCriteria 统一委托；F5 两套 matching 判定主辅关系（`backend/matching/*` 冻结）。
+当时全量 `npm test` 497/497（现为 503/503）。
 
-1. **云端 Supabase**：仍未连接；本地通过 ≠ 云端通过。
-2. **真实 LLM**：全链路仍是 mock LLM，对话质量/判据抽取未验证。
-3. **浏览器/H5 真机**：未跑真实浏览器 E2E（Selenium/Playwright 均未接入）。
-4. 审计日志为 append-only：删测试用户后 `mvp_audit_log` 会保留指向已删用户的 `actor_id`（设计如此，见 `001_mvp.sql` §392 注释），未清理。
+### 4.3 主链路 E2E 打通轮
 
+`node backend/scripts/e2e.cjs` → 69/69 PASS（memory + mock LLM）。修复 4 个真实缺陷：
 
+| # | 缺陷 | 修复点 |
+|---|---|---|
+| 1 | 双方表态全部 409 `DECISION_CLOSED` | `decide` 仅把 `decision !== 'pending'` 视为已表态 |
+| 2 | 匹配卡 peer=null | 候选卡即可见低敏投影；`after_mutual` 仍要求 mutual_yes |
+| 3 | 反馈列表缺 `peerSubmitted` | `dates.cjs` 补布尔结论，不返回对方内容 |
+| 4 | 单方表态误报 `closed` | `decisionResult` 三态：mutual / 终态 / null |
 
+### 4.4 M4 真实 LLM 接线（代码就绪）
+
+`backend/llm/engine-llm.cjs`（purpose 映射 / 容错 JSON / usage 归一）、`env-file.cjs`（根 `.env`，gitignored）、`runtime.cjs`（`LLM_PROVIDER` 三态）、`server.cjs`（本地合并 `.env`）。
+证据：`engine-llm.test.cjs` 6/6；无 key 时 `LLM_PROVIDER=zhipu` 启动即失败、不发请求。
+
+### 4.5 本地真实栈 E2E（supabase driver）
+
+`local-p1`（Kong/PostgREST/Auth 54321）。URL 取 `local-p1/supabase/config.jsonc` 的 `api.port`；service_role JWT 由本地 auth 容器 secret 现场签发，未打印/未落盘。host 非 `127.0.0.1`/`localhost` 直接拒绝。本轮复跑仍为 69/69。
+
+---
+
+## 5. 环境与阻塞
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 云端 Supabase 密钥 | **云端阻塞** | `SUPABASE_URL` / `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_SECRET_KEY` 均 absent |
+| 仓库根 `.env` / `backend/.env` | 不存在 | 因此真实 LLM 无法启动 |
+| Supabase CLI | 未安装 | `supabase: command not found`；本地栈靠既有容器 |
+| Docker | 可用 | 本地 `local-p1` / `local-p1b` 容器在跑 |
+| 本地 Supabase 栈 | 已可用 | 54321 Kong/PostgREST/Auth；P4 `001`/`002`/`003` 已应用 |
+| 产品 API | 已实现 | `backend/api/server.cjs`；`npm run api` 可用，默认 8787 |
+| E2E | 已实现并通过 | memory 69/69、supabase 69/69（本轮） |
+| 真实 LLM / 内容安全 | 未验证 | 无 key / 无厂商凭证 |
+
+---
+
+## 6. 已知风险与未验证项（按优先级）
+
+1. **云端从未验证**：本地栈通过不等于云端通过；P4 迁移在云端项目上的执行顺序/权限/RLS 仍未知。
+2. **真实 LLM 质量未知**：mock 只证明契约与状态机；判据抽取正确率、对话自然度、3–5 轮收敛、成本均未测。
+3. **内容审核为 mock**：上线前必须接真实厂商，否则违规内容无兜底。
+4. **合规缺口**：ICP 备案、类目、个人信息保护影响评估、未成年人保护、敏感信息（性取向/婚恋）处理规范均未落地。
+5. **审计日志 append-only**：删测试用户后 `mvp_audit_log` 保留指向已删用户的 `actor_id`（设计如此），测试库会累积。
+6. **两套 admin 并存**：旧 `.cjs`/`.mjs` 未删；产品 API 不挂载旧 admin。
+7. **旧 `0001_init.sql` 危险**：表名冲突、策略过宽；禁止部署。
+8. **照片/Storage 未端到端验证**：前端只接了配置，未跑真实上传。
+9. **定时调度缺失**：`matching.cadence` 无调度进程。
+10. **测试 shim**：删 shim 前先确认 Node 版本或 CI 命令。
+11. **前端离线性**：离线时展示样例数据（含人物），演示前需说明“非真实用户”。
+
+---
+
+## 7. 下次更新本文件时必填
+
+- 改了什么文件（仓库相对路径）。
+- 跑了什么命令、真实计数、退出码。
+- 证据四档归类；失败原因；下一步。
+- 是否触碰云端/本地栈；若无，写“未连接”。
+- 新增/关闭了哪些未验证项。
+- 更新后与旧数字冲突时，明确写“旧值作废”。

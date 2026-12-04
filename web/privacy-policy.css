@@ -1,0 +1,158 @@
+.project-privacy-policy {
+  --policy-text: #53657e;
+  color: var(--policy-text);
+  font-size: 14px;
+  line-height: 1.95;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.project-privacy-policy .project-privacy-policy__header {
+  margin: 0 0 20px;
+}
+
+.project-privacy-policy .project-privacy-policy__eyebrow {
+  margin: 0 0 9px;
+  color: var(--blue, #0878ff);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+}
+
+.project-privacy-policy h1 {
+  margin: 0;
+  color: var(--heading, #213957);
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.8px;
+  line-height: 1.4;
+}
+
+.project-privacy-policy .project-privacy-policy__meta {
+  margin: 10px 0 0;
+  color: #8291a7;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.project-privacy-policy .project-privacy-policy__draft {
+  margin: 0 0 22px;
+  padding: 15px 16px;
+  border: 1px solid #dce9f8;
+  border-radius: 10px;
+  background: #f4f9ff;
+  color: #607b9e;
+  font-size: 12px;
+  line-height: 1.85;
+}
+
+.project-privacy-policy .project-privacy-policy__draft strong {
+  display: block;
+  margin-bottom: 5px;
+  color: #365f91;
+  font-weight: 600;
+}
+
+.project-privacy-policy .project-privacy-policy__draft p {
+  margin: 0;
+}
+
+.project-privacy-policy .project-privacy-policy__intro {
+  margin: 0 0 28px;
+}
+
+.project-privacy-policy section {
+  margin: 0 0 28px;
+}
+
+.project-privacy-policy section:last-child {
+  margin-bottom: 10px;
+}
+
+.project-privacy-policy h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin: 0 0 12px;
+  color: var(--heading, #213957);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.15px;
+  line-height: 1.7;
+}
+
+.project-privacy-policy h2 span {
+  flex-shrink: 0;
+  color: #79a5d7;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.3px;
+}
+
+.project-privacy-policy p {
+  margin: 0 0 12px;
+}
+
+.project-privacy-policy p:last-child {
+  margin-bottom: 0;
+}
+
+.project-privacy-policy ul {
+  margin: 0;
+  padding: 0 0 0 16px;
+}
+
+.project-privacy-policy li {
+  padding-left: 2px;
+  margin-bottom: 12px;
+}
+
+.project-privacy-policy li::marker {
+  color: #97b5d7;
+  font-size: 10px;
+}
+
+.project-privacy-policy strong {
+  color: #354e70;
+  font-weight: 600;
+}
+
+.project-privacy-policy a {
+  color: #1874db;
+  text-decoration: underline;
+  text-decoration-color: #b5d3f7;
+  text-underline-offset: 3px;
+}
+
+.project-privacy-policy a:focus-visible {
+  outline: 2px solid #8ebeff;
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+.project-privacy-policy .project-privacy-policy__contact {
+  margin: 16px 0 0;
+  padding: 13px 15px;
+  border: 1px solid #e4ebf4;
+  border-radius: 9px;
+  background: #fafcfe;
+  font-size: 12px;
+}
+
+.project-privacy-policy .project-privacy-policy__contact div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 5px 0;
+}
+
+.project-privacy-policy .project-privacy-policy__contact dt {
+  color: #7b8ba1;
+}
+
+.project-privacy-policy .project-privacy-policy__contact dd {
+  margin: 0;
+  color: #4c6482;
+  text-align: right;
+}

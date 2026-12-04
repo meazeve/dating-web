@@ -113,6 +113,37 @@
 
 ---
 
+## D5. 决策辅助，不是自主决策
+
+**决策**
+
+- **保留现有互选 + 人工约见契约**：双 AI 分身 3–5 轮互聊 → 双方各自 `accept/decline` → 双方均 accept（`mutual_yes`）后，由真人提案 3–5 个时间地点 → 对方 `select` → 提案方 `confirm`。
+- 新增 `decisionSupport`（决策辅助）只做**追加**：在既有分数/理由卡之外，追加证据化推断 `inferences[]` 与权衡 `tradeoffs[]`，供真人参考。
+- **不改评分**：不写 `score` / `reasons` / `willingness` / `criteria`，这些字段的生成逻辑与口径不变。
+- **不改 accept/decline**：AI 不代填、不预选、不代发决定。
+- **不做日期锁定**：`decisionSupport` 本身不创建/修改 `date` / `date_proposal`、不改任何状态机（`mutual_yes` 时既有的 date 占位行为不变）；提案与确认只能由真人调用。
+- **不覆盖 L0 硬门**：`gates` / `admitted` 仍由既有引擎唯一判定。
+- **敏感推断只给判断方、不给人被推断者**：`sensitivity=high` 的条目只下发给不是该推断主体的 viewer（附警示，`decisionUse=human_review_only`），不进入被推断者视图、不写 `score` / `reasons`、不作为 accept/decline 依据；管理员 `includeAll` 仅用于审计。
+- **推断必须带原文证据**：每条推断至少一条 `evidence[].quote` 引自有权限的对话/资料原文；无证据不得输出。
+- **按 viewer 过滤**：A 只看到关于 B 的推断，B 只看到关于 A 的推断；不返回关于本人的同伴推断，也不返回对方敏感原值。
+- 旧会话、开关关闭或无 LLM 结果时，该字段为 `null`（不是空对象）。
+
+**理由**
+
+- 见面的决定权与责任必须在真人：AI 替人决定会放大误判，并与“不替用户表态”的红线（`kb/06`、`kb/04`）冲突。
+- 推断只有可追溯到原文才可信；不可追溯的“AI 很懂你”会一次性击穿信任。
+- 追加式字段可随时关闭，不必回滚主流程。
+
+**可逆性**
+
+- 配置 `dialogue.decision_support_enabled=false` 整体关闭；字段为追加，前端忽略即回到旧形状，API 主流程不变。
+
+**状态**：已定并实现（2026-12-04）；后端 / API viewer 过滤 / web 渲染 / memory E2E 回归通过；Supabase E2E 待环境。
+
+**受影响方**：dialogue engine（生成）、API（viewer 过滤与序列化）、前端（理由卡/决策页展示）、文档。
+
+---
+
 ## 附：本轮其他默认值（不单列为决策，但同属演示配置）
 
 | 项 | 默认 | 理由 | 可逆性 |

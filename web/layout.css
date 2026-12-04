@@ -1,0 +1,623 @@
+/* ============================================================
+ * 站点布局层（加载在所有样式之后，覆盖设计稿遗留的"手机壳"）
+ *
+ * 只分两档，不做中间档：
+ *   - 移动端（< 900px）：整页滚动 + 吸顶标题栏 + 固定底部标签栏
+ *   - 桌面端（≥ 900px）：左侧导航 + 右侧内容，两者一起铺满整个浏览器窗口
+ *
+ * 硬性约束：
+ *   1. 任何一层都不允许出现"手机屏幕"的圆角、描边、投影 —— 页面就是浏览器视口本身。
+ *   2. 桌面端内容区不设 max-width，铺满剩余宽度，不做居中收窄。
+ *
+ * 命名一律用 site-*，避开 app.css 里遗留未使用的 .app-shell 等类。
+ * ============================================================ */
+
+/* ---------- 1. 彻底拆掉手机外壳：直角、无描边、无投影、铺满 ---------- */
+.phone,
+.app-shell,
+.board .phone,
+.compact-board .phone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  background: #fff;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+  isolation: auto;
+  transform: none;
+}
+
+.system-bar,
+.home-indicator,
+.wechat-capsule,
+.safe-bottom {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #fff;
+  -webkit-text-size-adjust: 100%;
+}
+
+#app {
+  display: block;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 0;
+}
+
+/* ---------- 2. 结构骨架 ---------- */
+.site-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.site-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+
+/* ---------- 3. 顶部标题栏（移动端吸顶） ---------- */
+.site-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 52px;
+  padding: 0 16px;
+  background: rgba(255, 255, 255, 0.92);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
+  backdrop-filter: saturate(180%) blur(12px);
+  border-bottom: 1px solid #eef2f7;
+}
+
+.site-topbar .nav-title {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--heading, #0749b7);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.site-topbar .back-button {
+  position: absolute;
+  left: 6px;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  background: none;
+  color: #24344b;
+  border-radius: 10px;
+}
+
+.site-topbar .back-button:hover {
+  background: #f2f6fb;
+}
+
+.site-topbar:empty,
+.site-topbar:not(:has(.nav-title)) {
+  display: none;
+}
+
+/* ---------- 4. 内容区：整页滚动，不再是内部滚动容器 ---------- */
+.phone[data-screen] > .phone-content {
+  flex: 1;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 16px 16px 28px;
+  overflow: visible;
+  overscroll-behavior: auto;
+  scrollbar-width: auto;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.phone[data-screen] > .phone-content::-webkit-scrollbar {
+  display: auto;
+}
+
+/* ---------- 5. 导航：移动端是底部标签栏 ---------- */
+.site-side {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+  background: rgba(255, 255, 255, 0.96);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
+  backdrop-filter: saturate(180%) blur(12px);
+  border-top: 1px solid #eaf0f6;
+}
+
+.site-side .side-brand,
+.site-side .side-foot {
+  display: none;
+}
+
+.site-side .phone-tabs {
+  position: static;
+  z-index: auto;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  height: auto;
+  padding: 0;
+  border-top: 0;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.site-side .tab-item {
+  flex: 1;
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #8492a7;
+  background: none;
+  border-radius: 10px;
+}
+
+.site-side .tab-item.active {
+  color: var(--blue, #0878ff);
+  font-weight: 600;
+}
+
+/* 没有标签栏的页面（登录、隐私政策等二级页）不显示底栏 */
+.site-shell.no-tab .site-side {
+  display: none;
+}
+
+/* 给固定底栏留出空间，避免内容被遮挡 */
+.site-shell.has-tab .site-main {
+  padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+}
+
+/* ---------- 6. 桌面端：左侧导航栏 + 右侧内容，一起铺满浏览器 ---------- */
+@media (min-width: 900px) {
+  .site-shell {
+    display: grid;
+    grid-template-columns: 248px minmax(0, 1fr);
+    align-items: start;
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  .site-side {
+    position: sticky;
+    top: 0;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    padding: 28px 16px 20px;
+    background: #fff;
+    border-top: 0;
+    border-right: 1px solid #e8eef6;
+  }
+
+  .site-side .side-brand {
+    display: block;
+    padding: 0 12px 26px;
+    font-size: 28px;
+    font-weight: 800;
+    letter-spacing: -1.2px;
+    color: var(--blue, #0878ff);
+  }
+
+  .site-side .phone-tabs {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .site-side .tab-item {
+    flex: 0 0 auto;
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 14px;
+    color: #51627a;
+    text-align: left;
+  }
+
+  .site-side .tab-item:hover {
+    background: #f3f7fc;
+  }
+
+  .site-side .tab-item.active {
+    background: var(--soft, #edf6ff);
+    color: var(--blue, #0878ff);
+    font-weight: 650;
+  }
+
+  .site-side .tab-item svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .site-side .side-foot {
+    display: block;
+    margin-top: auto;
+    padding: 14px 12px 0;
+    border-top: 1px solid #eef2f7;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #7c8ba0;
+    word-break: break-all;
+  }
+
+  /* 桌面端始终显示侧栏，二级页也保留全局导航 */
+  .site-shell.no-tab .site-side {
+    display: flex;
+  }
+
+  .site-shell.has-tab .site-main {
+    padding-bottom: 0;
+  }
+
+  .site-topbar {
+    position: sticky;
+    height: 64px;
+    padding: 0 40px;
+    justify-content: flex-start;
+    background: rgba(255, 255, 255, 0.88);
+  }
+
+  .site-topbar .nav-title {
+    font-size: 20px;
+  }
+
+  .site-topbar .back-button {
+    position: static;
+    margin-right: 6px;
+  }
+
+  /* 桌面端内容铺满剩余宽度，不收窄、不居中 */
+  .phone[data-screen] > .phone-content {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 32px 40px 56px;
+  }
+
+  /* 桌面端把「我的资料」拆成两栏：左表单、右入口 */
+  .profile-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr);
+    gap: 40px;
+    align-items: start;
+  }
+
+  .profile-col-side {
+    position: sticky;
+    top: 88px;
+    padding: 20px;
+    border: 1px solid #e8eef6;
+    border-radius: 0;
+    background: #fff;
+  }
+
+  .profile-col-side .divider {
+    display: none;
+  }
+
+  .profile-col-side .tiny.muted {
+    margin: 0 0 12px;
+  }
+
+  .text-block textarea {
+    min-height: 148px;
+    font-size: 14px;
+  }
+}
+
+/* ---------- 7. 登录页：移动端整屏；桌面端同样整屏，不套卡片 ---------- */
+.site-shell.auth-shell {
+  background: linear-gradient(180deg, #f0f9ff 0%, #f5f7fb 46%);
+}
+
+.site-shell.auth-shell .site-topbar {
+  display: none;
+}
+
+.site-shell.auth-shell .auth-content {
+  padding: 0;
+  overflow: visible;
+}
+
+.site-shell.auth-shell .auth-wrap {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 48px 24px 40px;
+}
+
+@media (min-width: 900px) {
+  .site-shell.auth-shell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  .site-shell.auth-shell .site-side {
+    display: none;
+  }
+
+  .site-shell.auth-shell .site-main {
+    width: 100%;
+    max-width: none;
+    padding-bottom: 0;
+    background: transparent;
+  }
+
+  /* 桌面端登录页：整屏浅色背景 + 居中表单列，没有卡片边框/圆角/投影 */
+  .site-shell.auth-shell .phone-content {
+    width: 100%;
+    max-width: none;
+    padding: 40px 24px;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .site-shell.auth-shell .auth-wrap {
+    max-width: 420px;
+    margin: 0 auto;
+    padding: 0;
+  }
+}
+
+/* ---------- 8. 长文（隐私政策等）桌面端同样铺满，不收窄 ---------- */
+@media (min-width: 900px) {
+  .project-privacy-policy {
+    max-width: none;
+    font-size: 15px;
+  }
+}
+
+/* ---------- 9. 提示条在移动端不被底栏挡住 ---------- */
+@media (max-width: 899px) {
+  .toast {
+    top: 64px;
+    max-width: 86%;
+  }
+}
+
+/* ---------- 10. 「演示数据」角标：未接后端的页面必须自证 ---------- */
+.demo-flag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid #ffd8a8;
+  border-radius: 0;
+  background: #fff7e8;
+  color: #a35d00;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 移动端标题居中，角标靠右绝对定位，避免把标题挤偏 */
+@media (max-width: 899px) {
+  .site-topbar .demo-flag {
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+}
+
+@media (min-width: 900px) {
+  .site-topbar .demo-flag {
+    margin-left: 12px;
+  }
+}
+
+/* ============ P3 资料层：标签编辑器 / 完整度 / 多选 chip / 照片首图 ============ */
+
+/* 标签编辑器 */
+.tag-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line, #e3e9f0);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: #fff;
+  min-height: 46px;
+}
+.tag-editor:focus-within { border-color: #8dbfff; }
+.tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag-list.static { margin-bottom: 4px; }
+.tag-input {
+  border: 0 !important;
+  outline: 0 !important;
+  padding: 4px 2px !important;
+  min-height: 0 !important;
+  flex: 1 1 120px;
+  font-size: 13px;
+  background: transparent;
+}
+.tag-input:disabled { background: transparent; color: #a7b4c5; }
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px 5px 11px;
+  border-radius: 999px;
+  background: var(--soft, #eef5ff);
+  color: var(--blue, #0878ff);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.tag-chip.static { padding-right: 11px; }
+.tag-remove {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: rgba(8, 120, 255, .14);
+  color: inherit;
+  font-size: 12px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.tag-remove:hover { background: rgba(8, 120, 255, .26); }
+
+/* 推荐标签 / 多选 chip */
+.chip-group { display: flex; flex-wrap: wrap; gap: 7px; }
+.chip {
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line, #e3e9f0);
+  background: #fff;
+  color: #506078;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.chip.selected {
+  border-color: #8dbfff;
+  background: #f1f8ff;
+  color: var(--blue, #0878ff);
+  font-weight: 550;
+}
+.chip-ghost { border-style: dashed; color: #6b7b92; }
+.chip-ghost.used { opacity: .38; }
+
+/* 资料完整度 */
+.completeness {
+  border: 1px solid var(--line, #e3e9f0);
+  border-radius: 12px;
+  padding: 13px 15px;
+  margin: 16px 0 20px;
+  background: #fff;
+}
+.completeness-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 12px;
+  color: #506078;
+  margin-bottom: 8px;
+}
+.completeness-head strong { font-size: 15px; color: var(--blue, #0878ff); }
+.completeness-bar {
+  height: 6px;
+  border-radius: 4px;
+  background: #eef2f7;
+  overflow: hidden;
+}
+.completeness-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--blue, #0878ff);
+  transition: width .25s ease;
+}
+.completeness .tiny { margin-top: 9px; }
+.completeness .text-link { padding: 0; font-size: 11px; }
+
+/* 资料页：只读文本块 */
+.text-block.readonly {
+  border: 1px solid var(--line, #e3e9f0);
+  border-radius: 10px;
+  padding: 12px 13px;
+  font-size: 13px;
+  line-height: 1.8;
+  color: #435169;
+  background: #fbfcfe;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.text-block.readonly .muted { color: #9aa6b8; }
+
+/* 资料页头部：头像 + 名字 + 编辑按钮 */
+.profile-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.profile-head > div { flex: 1; min-width: 0; }
+.profile-head .btn-sm { flex: 0 0 auto; }
+.btn-sm { width: auto; min-height: 36px; padding: 7px 14px; font-size: 13px; border-radius: 9px; }
+
+/* 照片库：首图标记 */
+.kb-item { position: relative; }
+.kb-item.is-primary { border-color: #8dbfff; }
+.kb-primary-flag {
+  position: absolute;
+  left: 6px;
+  bottom: 42px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(8, 120, 255, .9);
+  color: #fff;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+/* 编辑/引导页表单间距 */
+.profile-form .form-section { margin-bottom: 22px; }
+.profile-form .field-grid { margin-bottom: 0; }
+.profile-form .save-bar { margin-top: 8px; }
+.profile-form .save-bar .btn { flex: 1; }
+
+/* 移动端：两列表单在窄屏下保持两列（日期/身高够用），标签与多选自然换行 */
+@media (max-width: 420px) {
+  .profile-form .field-grid { gap: 10px; }
+  .tag-input { flex-basis: 100%; }
+}
+
+/* 桌面端：表单限宽，避免输入框被拉成一条长线 */
+@media (min-width: 900px) {
+  .profile-form { max-width: 720px; }
+  .onboard-page { max-width: 720px; }
+}

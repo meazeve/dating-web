@@ -15,7 +15,11 @@ const PENDING_CONTRACT = Object.freeze([
   'INTERVENTION_KIND',
   'SPEAKERS',
   'LOCAL_CONFIG_DEFAULTS',
-  'REASON_CARD_BANNED_WORDS'
+  'REASON_CARD_BANNED_WORDS',
+  'CONFIDENCE',
+  'SEVERITY',
+  'SENSITIVITY',
+  'DECISION_USE'
 ]);
 
 /** runPair 的返回状态（不是 session.status，session 只认 pending/running/done/failed）。 */
@@ -50,6 +54,12 @@ const INTERVENTION_KIND = Object.freeze({
 
 const SPEAKERS = Object.freeze(['a_agent', 'b_agent', 'moderator']);
 
+/** 决策辅助（decisionSupport）枚举：只是给用户看的推测等级，不参与任何计算。 */
+const CONFIDENCE = Object.freeze({ LOW: 'low', MEDIUM: 'medium', HIGH: 'high' });
+const SEVERITY = Object.freeze({ LOW: 'low', MEDIUM: 'medium', HIGH: 'high' });
+const SENSITIVITY = Object.freeze({ NORMAL: 'normal', HIGH: 'high' });
+const DECISION_USE = Object.freeze({ INFORMATIONAL: 'informational', HUMAN_REVIEW_ONLY: 'human_review_only' });
+
 const LOCAL_CONFIG_DEFAULTS = Object.freeze({
   'dialogue.max_rounds': LIMITS.DIALOGUE_MAX_ROUNDS,
   'dialogue.min_rounds': 3,
@@ -59,7 +69,11 @@ const LOCAL_CONFIG_DEFAULTS = Object.freeze({
   'dialogue.round_timeout_ms': 8000,
   'dialogue.max_interventions': 3,
   'dialogue.history_summary_chars': 600,
-  'dialogue.plan_via_llm': true
+  'dialogue.plan_via_llm': true,
+  'dialogue.decision_support.enabled': true,
+  'dialogue.decision_support.max_inferences': 3,
+  'dialogue.decision_support.max_tradeoffs': 2,
+  'dialogue.decision_support.max_tokens': 500
 });
 
 /** 理由卡黑名单：命中即视为「文学化夸张」，整条理由作废。 */
@@ -94,6 +108,10 @@ module.exports = Object.freeze({
   CRITERION_RESULT,
   INTERVENTION_KIND,
   SPEAKERS,
+  CONFIDENCE,
+  SEVERITY,
+  SENSITIVITY,
+  DECISION_USE,
   LOCAL_CONFIG_DEFAULTS,
   REASON_CARD_BANNED_WORDS,
   readConfig,

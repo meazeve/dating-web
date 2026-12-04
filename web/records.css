@@ -1,0 +1,205 @@
+/* Each encounter is one destination, with identity first and progress below. */
+.phone[data-screen="records"] > .phone-content,
+.phone[data-screen="records-empty"] > .phone-content {
+  padding: 15px 18px 24px;
+  background: #f6f8fc;
+}
+
+.records-refined {
+  min-height: 100%;
+}
+
+.records-refined .records-heading {
+  margin: 0 3px 24px;
+}
+
+.records-refined .records-heading h1 {
+  color: #244b7a;
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1.45;
+  letter-spacing: .2px;
+}
+
+.records-refined .records-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.records-refined .record-card {
+  display: block;
+  width: 100%;
+  padding: 18px;
+  border: 1px solid #e4ecf5;
+  border-radius: 22px;
+  color: #2a4363;
+  background: #fff;
+  box-shadow: 0 4px 18px #264b7a05;
+  text-align: left;
+}
+
+.records-refined .record-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.records-refined .record-avatar {
+  flex: 0 0 54px;
+  width: 54px;
+  height: 54px;
+  border: 1px solid #edf1f6;
+  border-radius: 16px;
+  object-fit: cover;
+  object-position: center 24%;
+  background: #edf3fa;
+}
+
+.records-refined .record-identity {
+  flex: 1;
+  min-width: 0;
+}
+
+.records-refined .record-name-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.records-refined .record-name {
+  color: #244365;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: .2px;
+}
+
+.records-refined .record-gender {
+  display: inline-flex;
+  align-items: center;
+  color: #7ca2cf;
+  line-height: 1;
+}
+
+.records-refined .record-gender .gender {
+  color: inherit;
+  line-height: 1;
+}
+
+.records-refined .record-time {
+  display: block;
+  margin-top: 5px;
+  color: #97a6ba;
+  font-size: 11px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.records-refined .record-trailing {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  gap: 9px;
+  margin-left: auto;
+}
+
+.records-refined .record-trailing > .icon {
+  width: 16px;
+  height: 16px;
+  color: #a4b5c9;
+  stroke-width: 1.6;
+}
+
+.records-refined .record-unread {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3188f3;
+  box-shadow: 0 0 0 3px #eff6ff;
+}
+
+.records-refined .record-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 17px;
+  padding-top: 14px;
+  border-top: 1px solid #f0f3f8;
+}
+
+.records-refined .record-intent {
+  display: inline-flex;
+  align-items: center;
+  min-height: 27px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  color: #5b88c1;
+  background: #f0f6ff;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.records-refined .record-state {
+  color: #7e94af;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.records-refined .record-ended .record-intent {
+  color: #8f9eb2;
+  background: #f4f6f9;
+}
+
+.records-refined .record-ended .record-state {
+  color: #9ba9bb;
+}
+
+.records-is-empty {
+  display: flex;
+  flex-direction: column;
+}
+
+.records-refined .records-empty-state {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 38px 14px 112px;
+  text-align: center;
+}
+
+.records-refined .records-empty-mark {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  margin-bottom: 23px;
+  border: 1px solid #e1ebf8;
+  border-radius: 22px;
+  color: #7ea6d5;
+  background: #edf4fd;
+}
+
+.records-refined .records-empty-mark > .icon {
+  stroke-width: 1.4;
+}
+
+.records-refined .records-empty-state h2 {
+  color: #526c8c;
+  font-size: 18px;
+  font-weight: 550;
+  line-height: 1.6;
+}
+
+.records-refined .records-empty-state p {
+  margin-top: 11px;
+  color: #99a9bd;
+  font-size: 12px;
+  line-height: 1.9;
+}

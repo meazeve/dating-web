@@ -1,0 +1,177 @@
+/* The home illustration stays quieter than the matching scene. */
+.home-start.home-refined {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  padding: 12px 0 20px;
+  text-align: center;
+}
+
+.home-refined .home-visual {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  max-width: 310px;
+  height: 250px;
+  flex: 0 0 250px;
+  margin-bottom: 24px;
+}
+
+.home-refined .home-glow {
+  position: absolute;
+  width: 228px;
+  height: 228px;
+  top: 11px;
+  left: calc(50% - 114px);
+  border-radius: 50%;
+  background: var(--soft);
+}
+
+.home-refined .home-orbit {
+  position: absolute;
+  width: 266px;
+  height: 204px;
+  top: 23px;
+  left: calc(50% - 133px);
+  border: 1px solid #d7e8fc;
+  border-top-color: #bad9ff;
+  border-left-color: transparent;
+  border-radius: 50%;
+  transform: rotate(-18deg);
+}
+
+.home-refined :is(.home-card-back, .home-card-front) {
+  position: absolute;
+  border-radius: 23px;
+  transform: rotate(var(--home-card-angle));
+  transform-origin: center;
+}
+
+.home-refined .home-card-back {
+  --home-card-angle: 12deg;
+  --home-card-lift: 3px;
+  z-index: 1;
+  width: 128px;
+  height: 148px;
+  top: 32px;
+  left: calc(50% - 30px);
+  border: 1px solid #c9e0ff;
+  background: #dcedff;
+}
+
+.home-refined .home-card-front {
+  --home-card-angle: -9deg;
+  --home-card-lift: -3px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 148px;
+  height: 168px;
+  top: 46px;
+  left: calc(50% - 90px);
+  border: 1px solid #d4e3f5;
+  background: white;
+  box-shadow: 0 12px 28px #406fa00c;
+}
+
+.home-refined .home-card-heart {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  color: var(--blue);
+}
+
+.home-refined .home-card-heart .icon {
+  width: 68px;
+  height: 68px;
+  fill: currentColor;
+  stroke-width: 1.3;
+}
+
+.home-refined .home-scene-dot {
+  position: absolute;
+  z-index: 3;
+  border-radius: 50%;
+  background: #c9e2ff;
+}
+
+.home-refined .dot-one { width: 9px; height: 9px; top: 51px; left: 29px; }
+.home-refined .dot-two { width: 6px; height: 6px; right: 32px; bottom: 28px; }
+
+.home-start.home-refined h1 {
+  margin: 0;
+  font-size: 29px;
+  font-weight: 650;
+  line-height: 1.55;
+  letter-spacing: -0.8px;
+  color: var(--ink);
+}
+
+.home-refined h1 span { color: var(--blue); }
+.home-start.home-refined .home-caption { margin: 14px 0 0; font-size: 13px; line-height: 1.6; color: var(--muted); }
+.home-refined .home-action { width: 100%; margin-top: 38px; }
+.home-refined .home-action .btn { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; min-height: 52px; padding: 0 20px; }
+.home-refined .home-action .btn .icon { width: 18px; height: 18px; }
+
+/* Brief card/heart motion, with a single slow orbit; dots stay still. */
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .home-refined :is(.home-card-back, .home-card-front) {
+  animation: home-card-float 3.8s ease-in-out 2;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .home-refined .home-card-heart {
+  animation: home-heart-pulse 3.8s ease-in-out 2;
+}
+
+body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .home-refined .home-orbit {
+  animation: home-orbit-turn 28s linear 1;
+}
+
+body.motion-paused .preview-stage .phone .home-refined :is(.home-card-back, .home-card-front, .home-card-heart, .home-orbit) {
+  animation-play-state: paused !important;
+}
+
+body:is(.motion-off, .motion-static, .board-shot) .preview-stage .phone .home-refined :is(.home-card-back, .home-card-front, .home-card-heart, .home-orbit) {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preview-stage .phone .home-refined :is(.home-card-back, .home-card-front, .home-card-heart, .home-orbit) {
+    animation: none !important;
+  }
+}
+
+@keyframes home-card-float {
+  0%, 100% { transform: translateY(0) rotate(var(--home-card-angle)); }
+  50% { transform: translateY(var(--home-card-lift)) rotate(var(--home-card-angle)); }
+}
+
+@keyframes home-heart-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.035); }
+}
+
+@keyframes home-orbit-turn {
+  from { transform: rotate(-18deg); }
+  to { transform: rotate(342deg); }
+}
+
+/* 配对/报名下方的自动报名勾选框 */
+.optin-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted, #6b7280);
+  cursor: pointer;
+}
+.optin-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  accent-color: var(--brand, #0878ff);
+}

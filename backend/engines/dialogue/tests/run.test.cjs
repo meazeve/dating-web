@@ -70,11 +70,20 @@ test('正常对话：3 轮、状态 done、理由卡 3~5 条且无假分数', as
   assert.equal(matchStatus(repos), 'dialogue_running');
   assert.equal(result.interventions.length, 0);
 
-  // 1 次判据规划 + 3 轮 × 2 分身 + 1 次理由卡
+  // 1 次判据规划 + 3 轮 × 2 分身 + 1 次理由卡 + 1 次决策辅助
   assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.criteria_plan').length, 1);
   assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.agent_turn').length, 6);
   assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.reason_card').length, 1);
+  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.decision_support').length, 1);
   assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.moderator').length, 0);
+
+  // 决策辅助只追加字段，且落进会话存档
+  assert.ok(result.verdict.decisionSupport);
+  assert.equal(result.verdict.decisionSupport.version, 1);
+  assert.equal(result.verdict.decisionSupport.source, 'llm');
+  const stored = await repos.dialogue.getSession('match-1');
+  assert.ok(stored.verdict.decisionSupport);
+  assert.equal(stored.verdict.decisionSupport.source, 'llm');
 
   // 每轮两方各一条消息，说话人只认 a_agent / b_agent
   const messages = await repos.dialogue.listMessages({ sessionId: (await repos.dialogue.getSession('match-1')).id });
@@ -176,6 +185,51 @@ test('幂等：同一 match 重复运行复用已有 verdict，不再调用模�
   assert.equal(second.rounds, first.rounds);
   assert.equal(second.verdict.score, first.verdict.score);
   assert.equal(llm.calls.length, callsAfterFirst);
+});
+
+test('决策辅助不改判定：开关前后 score/reasons/willingness/criteria 逐字段一致', async () => {
+  const pick = verdict => ({
+    score: verdict.score,
+    reasons: verdict.reasons,
+    risks: verdict.risks,
+    criteria: verdict.criteria,
+    willingness: verdict.willingness,
+    summary: verdict.summary,
+    uncertainty: verdict.uncertainty,
+    insufficientInfo: verdict.insufficientInfo,
+    breakdown: verdict.breakdown
+  });
+  const off = await buildEngine({
+    mode: 'normal',
+    config: { 'dialogue.decision_support.enabled': false }
+  }).engine.runPair({ matchId: 'match-1' });
+  const on = await buildEngine({ mode: 'normal' }).engine.runPair({ matchId: 'match-1' });
+
+  assert.equal(off.verdict.decisionSupport, undefined);
+  assert.ok(on.verdict.decisionSupport);
+  assert.deepEqual(pick(on.verdict), pick(off.verdict));
+});
+
+test('决策辅助失败回退 heuristic：LLM 抛错也不影响 verdict', async () => {
+  const base = createFakeLlm({ mode: 'normal' });
+  const repos = seed();
+  const engine = createDialogueEngine({
+    repos,
+    clock,
+    config: { 'dialogue.max_rounds': 3 },
+    llm: {
+      async complete(request) {
+        if (request.purpose === 'dialogue.decision_support') throw new Error('decision support down');
+        return base.complete(request);
+      }
+    }
+  });
+  const result = await engine.runPair({ matchId: 'match-1' });
+
+  assert.equal(result.status, 'done');
+  assert.ok(result.verdict);
+  assert.ok(result.verdict.decisionSupport);
+  assert.equal(result.verdict.decisionSupport.source, 'heuristic');
 });
 
 test('转录权限：参与者可读，非参与者 403；evaluate 返回存档 verdict', async () => {

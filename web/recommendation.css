@@ -1,0 +1,500 @@
+/* The portrait leads; the details stay calm and readable beneath it. */
+.phone[data-screen="recommendation"] > .phone-content,
+.phone[data-screen="match-detail"] > .phone-content,
+.phone[data-screen="declined-detail"] > .phone-content {
+  padding: 12px 18px 22px;
+  background: #f6f8fc;
+}
+
+.recommend-card.recommend-refined {
+  overflow: hidden;
+  border: 1px solid #e1e9f3;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 6px 22px #244a7608;
+}
+
+.recommend-refined .recommend-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #eaf0f6;
+}
+
+.recommend-refined .recommend-hero::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, #152c4500 36%, #152c450a 50%, #152c458c 82%, #152c45bf 100%);
+}
+
+.recommend-refined .recommend-photo {
+  width: 100%;
+  height: 260px;
+  object-fit: cover;
+  object-position: center 25%;
+}
+
+.recommend-refined .recommend-identity {
+  position: absolute;
+  z-index: 1;
+  right: 22px;
+  bottom: 22px;
+  left: 22px;
+  color: #fff;
+}
+
+.recommend-refined .person-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.recommend-refined .person-name {
+  color: #fff;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: .2px;
+  text-shadow: 0 1px 8px #10274024;
+}
+
+.recommend-refined .person-age {
+  margin: 3px 0 0 2px;
+  color: #ffffffed;
+  font-size: 15px;
+  font-weight: 450;
+  line-height: 1.5;
+}
+
+.recommend-refined .person-line .gender {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 23px;
+  height: 23px;
+  margin-top: 2px;
+  border: 1px solid #ffffff40;
+  border-radius: 50%;
+  color: #f1f7ff;
+  background: #ffffff14;
+  line-height: 1;
+}
+
+.recommend-refined .person-meta {
+  margin-top: 10px;
+  color: #ffffffdf;
+  font-size: 13px;
+  line-height: 1.65;
+  letter-spacing: .3px;
+}
+
+.recommend-refined .recommend-body {
+  padding: 22px 20px 21px;
+}
+
+.recommend-refined .recommend-reasons {
+  margin-top: 0;
+}
+
+.recommend-refined .reason-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 11px;
+  color: #23456e;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.recommend-refined .reason-heading > .icon {
+  width: 18px;
+  height: 18px;
+  color: #3684e0;
+  fill: #edf5ff;
+  stroke-width: 1.8;
+}
+
+.recommend-refined .reasons {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recommend-refined .reasons > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+  color: #536780;
+  font-size: 13px;
+  line-height: 1.85;
+}
+
+.recommend-refined .reasons > li + li {
+  margin-top: 0;
+  border-top: 1px solid #f0f3f8;
+}
+
+.recommend-refined .reason-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin-top: 3px;
+  border-radius: 50%;
+  color: #548ed5;
+  background: #edf5ff;
+}
+
+.recommend-refined .reason-mark > .icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2;
+}
+
+.recommend-refined .reason-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.recommend-refined .attention {
+  margin: 19px 0 0;
+  padding: 14px 15px 15px;
+  border: 1px solid #eaf0f7;
+  border-radius: 15px;
+  color: #7a8ba2;
+  background: #f6f8fc;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.recommend-refined .attention-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: #607792;
+}
+
+.recommend-refined .attention-title > .icon {
+  width: 14px;
+  height: 14px;
+  color: #89a1bf;
+}
+
+.recommend-refined .attention-title > strong {
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.recommend-refined .saved-decision {
+  margin-top: 19px;
+  padding: 15px 16px;
+  border: 1px solid #e1ecfa;
+  border-radius: 14px;
+  color: #8093ab;
+  background: #f3f8ff;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.recommend-refined .saved-decision strong {
+  margin-bottom: 4px;
+  color: #356696;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.recommend-refined .saved-decision + .btn {
+  min-height: 48px;
+  margin-top: 13px;
+  border-color: #c9ddf6;
+  border-radius: 14px;
+  font-size: 14px;
+}
+
+/* app.js moves this action row outside the card and scrollable content. */
+.phone[data-screen="recommendation"] .recommend-actions {
+  position: relative;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+  flex-shrink: 0;
+  gap: 10px;
+  padding: 12px 20px 13px;
+  border-top: 1px solid #eaf0f7;
+  background: #fff;
+  box-shadow: 0 -6px 22px #254b7806;
+}
+
+.phone[data-screen="recommendation"] .recommend-actions .btn {
+  min-height: 50px;
+  padding: 12px 10px;
+  border-radius: 15px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.phone[data-screen="recommendation"] .recommend-actions .btn-outline {
+  border: 1px solid #dce5f0;
+  color: #76879f;
+  background: #f8fafc;
+}
+
+.phone[data-screen="recommendation"] .recommend-actions .btn-primary {
+  border: 1px solid var(--blue);
+  color: #fff;
+  background: var(--blue);
+  box-shadow: 0 4px 12px #0878ff24;
+}
+
+.phone[data-screen="recommendation"] .recommend-actions .btn-primary > .icon {
+  width: 18px;
+  height: 18px;
+  fill: #ffffff1f;
+  stroke-width: 1.9;
+}
+
+.phone[data-screen="match-detail"] .saved-caption,
+.phone[data-screen="declined-detail"] .saved-caption {
+  margin: 2px 3px 13px;
+  color: #8a9ab0;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+/* 决策辅助（AI 的额外观察）：追加信息，语气比理由卡更弱，不做任何强调式结论。 */
+.ds-panel {
+  margin: 18px 0 0;
+  padding: 15px 15px 14px;
+  border: 1px solid #e9eef6;
+  border-radius: 16px;
+  color: #73889f;
+  background: #fbfcfe;
+  font-size: 12px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ds-panel .ds-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 7px;
+}
+
+.ds-panel .ds-title {
+  color: #52698a;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .2px;
+}
+
+.ds-panel .ds-sub {
+  color: #9aabc0;
+  font-size: 11px;
+}
+
+.ds-panel .ds-disclaimer {
+  margin: 0 0 11px;
+  color: #8b9bb1;
+  font-size: 11px;
+  line-height: 1.75;
+}
+
+.ds-panel .ds-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ds-panel .ds-item {
+  padding: 11px 12px;
+  border: 1px solid #eef2f8;
+  border-radius: 13px;
+  background: #fff;
+}
+
+.ds-panel .ds-item + .ds-item {
+  margin-top: 9px;
+}
+
+.ds-panel .ds-item-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.ds-panel .ds-label {
+  min-width: 0;
+  color: #4a6076;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ds-panel .ds-hypothesis {
+  margin: 0;
+  color: #6c7f96;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.ds-panel .ds-confidence {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid #e4ebf4;
+  border-radius: 9px;
+  color: #8fa2b8;
+  background: #f6f9fd;
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.ds-panel .ds-confidence.medium {
+  border-color: #dae6f5;
+  color: #6f89a6;
+  background: #f1f6fd;
+}
+
+.ds-panel .ds-confidence.high {
+  border-color: #d3e2f4;
+  color: #54718f;
+  background: #eaf2fb;
+}
+
+.ds-panel .ds-evidence {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 2px solid #dde7f3;
+  border-radius: 0 10px 10px 0;
+  color: #8395ab;
+  background: #f8fafd;
+  font-size: 11px;
+  line-height: 1.8;
+}
+
+.ds-panel .ds-evidence > .ds-quote {
+  margin: 0;
+}
+
+.ds-panel .ds-evidence > .ds-quote + .ds-quote {
+  margin-top: 5px;
+}
+
+.ds-panel .ds-round {
+  margin-left: 5px;
+  color: #a3b2c5;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.ds-panel .ds-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 7px 9px;
+  border: 1px solid #f6e4cd;
+  border-radius: 10px;
+  color: #9a7a49;
+  background: #fdf8ef;
+  font-size: 11px;
+  line-height: 1.75;
+}
+
+.ds-panel .ds-warn > .icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+  color: #c19a63;
+}
+
+.ds-panel .ds-tradeoffs {
+  margin-top: 9px;
+}
+
+.ds-panel .ds-tradeoff {
+  padding: 10px 12px;
+  border: 1px dashed #e6ecf5;
+  border-radius: 12px;
+}
+
+.ds-panel .ds-tradeoff + .ds-tradeoff {
+  margin-top: 8px;
+}
+
+.ds-panel .ds-tradeoff-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 3px;
+}
+
+.ds-panel .ds-type {
+  color: #5f7691;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ds-panel .ds-severity {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 8px;
+  color: #8c9db2;
+  background: #f4f7fb;
+  font-size: 10px;
+  line-height: 1.7;
+}
+
+.ds-panel .ds-severity.medium {
+  color: #7c8ea5;
+  background: #eef3f9;
+}
+
+.ds-panel .ds-severity.high {
+  color: #8a6c43;
+  background: #fbf3e7;
+}
+
+.ds-panel .ds-summary {
+  margin: 0;
+  color: #77889d;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.ds-panel .ds-foot {
+  margin: 11px 0 0;
+  color: #9aabc0;
+  font-size: 11px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+/* 对话屏里同样插入这块面板：跟着消息流滚动，不挤压输入/按钮区。 */
+.dialogue-chat > .ds-panel {
+  max-width: 100%;
+  margin: 4px 0 18px;
+}
+
+@media (max-width: 380px) {
+  .ds-panel {
+    padding: 13px 12px 12px;
+  }
+
+  .ds-panel .ds-item {
+    padding: 10px;
+  }
+}
