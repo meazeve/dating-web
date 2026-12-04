@@ -1,0 +1,542 @@
+'use strict';
+
+/**
+ * MVP 共享常量（唯一来源）
+ * ------------------------------------------------------------------
+ * 本文件是四条后端工作流 + 前端的共同契约常量。零依赖、CommonJS。
+ * 修改本文件属于「地基变更」：必须同步 docs/MVP_CONTRACT.md 与 docs/DECISIONS.md，
+ * 并在 docs/STATUS.md 记录证据等级。业务代码不得在本地复制一份枚举。
+ *
+ * 字段权威来源：supabase/p2_onboarding/字段.schema.json
+ * 状态权威来源：supabase/p2_onboarding/001_onboarding.sql
+ */
+
+const ONBOARDING_STATES = Object.freeze({
+  S0_OPENING: 'S0_opening',
+  S1_SELF: 'S1_self',
+  S2_EXPECT: 'S2_expect',
+  S3_GAPS: 'S3_gaps',
+  S4_CONFIRM: 'S4_confirm',
+  S5_CONFIRMED_NOT_ELIGIBLE: 'S5_confirmed_not_eligible',
+  S5_POOL_ELIGIBLE: 'S5_pool_eligible',
+  ABANDONED: 'abandoned'
+});
+
+const ONBOARDING_STATE_LIST = Object.freeze([
+  ONBOARDING_STATES.S0_OPENING,
+  ONBOARDING_STATES.S1_SELF,
+  ONBOARDING_STATES.S2_EXPECT,
+  ONBOARDING_STATES.S3_GAPS,
+  ONBOARDING_STATES.S4_CONFIRM,
+  ONBOARDING_STATES.S5_CONFIRMED_NOT_ELIGIBLE,
+  ONBOARDING_STATES.S5_POOL_ELIGIBLE,
+  ONBOARDING_STATES.ABANDONED
+]);
+
+const ONBOARDING_TERMINAL_STATES = Object.freeze([
+  ONBOARDING_STATES.S5_CONFIRMED_NOT_ELIGIBLE,
+  ONBOARDING_STATES.S5_POOL_ELIGIBLE,
+  ONBOARDING_STATES.ABANDONED
+]);
+
+const ONBOARDING_ACTIVE_STATES = Object.freeze([
+  ONBOARDING_STATES.S0_OPENING,
+  ONBOARDING_STATES.S1_SELF,
+  ONBOARDING_STATES.S2_EXPECT,
+  ONBOARDING_STATES.S3_GAPS,
+  ONBOARDING_STATES.S4_CONFIRM
+]);
+
+const ONBOARDING_MODES = Object.freeze({
+  STANDARD: 'standard',
+  DEEP: 'deep'
+});
+
+const FIELD_TYPES = Object.freeze({
+  FACT: 'fact',
+  VALUE: 'value',
+  HARD_GATE: 'hard_gate',
+  SOFT_PREF: 'soft_pref'
+});
+
+const SENSITIVITY = Object.freeze({
+  LOW: 'low',
+  MEDIUM: 'medium',
+  HIGH: 'high'
+});
+
+const FIELD_STATUSES = Object.freeze({
+  UNKNOWN: 'unknown',
+  SKIPPED: 'skipped',
+  PENDING: 'pending',
+  ANSWERED: 'answered'
+});
+
+const FIELD_SOURCES = Object.freeze({
+  AGENT_EXTRACT: 'agent_extract',
+  USER_EDIT: 'user_edit',
+  P1_IMPORT: 'p1_import'
+});
+
+/** 默认可见性：match_card / after_mutual / never */
+const VISIBILITY = Object.freeze({
+  MATCH_CARD: 'match_card',
+  AFTER_MUTUAL: 'after_mutual',
+  NEVER: 'never'
+});
+
+const GENDERS = Object.freeze(['female', 'male', 'nonbinary', 'undisclosed']);
+const EDUCATION_LEVELS = Object.freeze([
+  'high_school',
+  'associate',
+  'bachelor',
+  'master',
+  'doctorate',
+  'prefer_not_to_say'
+]);
+const RELATIONSHIP_STATUSES = Object.freeze([
+  'casual',
+  'short_term',
+  'long_term',
+  'marriage',
+  'open'
+]);
+const WANTS_KIDS = Object.freeze(['yes', 'maybe', 'no', 'undecided']);
+
+/**
+ * 12 字段登记（与 字段.schema.json 一一对应）
+ * - defaultVisibility 是本轮产品默认值，不是数据库列；
+ * - high 敏感字段不得出现在候选卡投影中；
+ * - gender 只用于双向硬门，不向匹配对象暴露；
+ * - gender_preference 标注 draft，但 demo 中作为硬门启用（见 DECISIONS.md）。
+ */
+const FIELDS = Object.freeze([
+  Object.freeze({
+    key: 'display_name', label: '怎么称呼你', type: FIELD_TYPES.FACT,
+    sensitivity: SENSITIVITY.LOW, defaultVisibility: VISIBILITY.MATCH_CARD,
+    schema: Object.freeze({ kind: 'string', minLength: 1, maxLength: 40 })
+  }),
+  Object.freeze({
+    key: 'gender', label: '性别', type: FIELD_TYPES.FACT,
+    sensitivity: SENSITIVITY.HIGH, defaultVisibility: VISIBILITY.NEVER,
+    immutableAfterConfirm: true, hardGate: true,
+    schema: Object.freeze({ kind: 'enum', values: GENDERS })
+  }),
+  Object.freeze({
+    key: 'birth_date', label: '出生日期', type: FIELD_TYPES.FACT,
+    sensitivity: SENSITIVITY.HIGH, defaultVisibility: VISIBILITY.NEVER,
+    schema: Object.freeze({ kind: 'date', format: 'YYYY-MM-DD' })
+  }),
+  Object.freeze({
+    key: 'city', label: '常住城市', type: FIELD_TYPES.FACT,
+    sensitivity: SENSITIVITY.MEDIUM, defaultVisibility: VISIBILITY.MATCH_CARD,
+    schema: Object.freeze({ kind: 'string', minLength: 1, maxLength: 40 })
+  }),
+  Object.freeze({
+    key: 'height_cm', label: '身高', type: FIELD_TYPES.FACT,
+    sensitivity: SENSITIVITY.MEDIUM, defaultVisibility: VISIBILITY.AFTER_MUTUAL,
+    schema: Object.freeze({ kind: 'integer', minimum: 100, maximum: 250 })
+  }),
+  Object.freeze({
+    key: 'education_level', label: '学历', type: FIELD_TYPES.FACT,
+    sensitivity: SENSITIVITY.MEDIUM, defaultVisibility: VISIBILITY.AFTER_MUTUAL,
+    schema: Object.freeze({ kind: 'enum', values: EDUCATION_LEVELS })
+  }),
+  Object.freeze({
+    key: 'occupation', label: '职业', type: FIELD_TYPES.FACT,
+    sensitivity: SENSITIVITY.MEDIUM, defaultVisibility: VISIBILITY.AFTER_MUTUAL,
+    schema: Object.freeze({ kind: 'string', minLength: 1, maxLength: 60 })
+  }),
+  Object.freeze({
+    key: 'relationship_status', label: '期待的恋爱状态', type: FIELD_TYPES.VALUE,
+    sensitivity: SENSITIVITY.MEDIUM, defaultVisibility: VISIBILITY.AFTER_MUTUAL,
+    schema: Object.freeze({ kind: 'enum_array', values: RELATIONSHIP_STATUSES, minItems: 1, maxItems: 5 })
+  }),
+  Object.freeze({
+    key: 'wants_kids', label: '是否要孩子', type: FIELD_TYPES.VALUE,
+    sensitivity: SENSITIVITY.MEDIUM, defaultVisibility: VISIBILITY.AFTER_MUTUAL,
+    schema: Object.freeze({ kind: 'enum', values: WANTS_KIDS })
+  }),
+  Object.freeze({
+    key: 'bio_text', label: '关于我', type: FIELD_TYPES.VALUE,
+    sensitivity: SENSITIVITY.MEDIUM, defaultVisibility: VISIBILITY.AFTER_MUTUAL,
+    schema: Object.freeze({ kind: 'string', maxLength: 2000 })
+  }),
+  Object.freeze({
+    key: 'expect_text', label: '我想认识的人', type: FIELD_TYPES.VALUE,
+    sensitivity: SENSITIVITY.MEDIUM, defaultVisibility: VISIBILITY.AFTER_MUTUAL,
+    schema: Object.freeze({ kind: 'string', maxLength: 2000 })
+  }),
+  Object.freeze({
+    key: 'gender_preference', label: '想认识的人的性别', type: FIELD_TYPES.HARD_GATE,
+    sensitivity: SENSITIVITY.HIGH, defaultVisibility: VISIBILITY.NEVER,
+    hardGate: true, draft: true,
+    schema: Object.freeze({ kind: 'enum_array', values: GENDERS, minItems: 1, maxItems: 4 })
+  })
+]);
+
+const FIELD_KEYS = Object.freeze(FIELDS.map(field => field.key));
+
+const FIELD_BY_KEY = Object.freeze(
+  FIELDS.reduce((acc, field) => {
+    acc[field.key] = field;
+    return acc;
+  }, Object.create(null))
+);
+
+const HARD_GATE_FIELDS = Object.freeze(['gender', 'gender_preference']);
+
+const IMMUTABLE_AFTER_CONFIRM_FIELDS = Object.freeze(['gender']);
+
+/** 派生字段：不是 12 字段，不落库为画像字段，由 birth_date 计算。 */
+const DERIVED_FIELDS = Object.freeze([
+  Object.freeze({
+    key: 'age_band', label: '年龄段', derivedFrom: 'birth_date',
+    sensitivity: SENSITIVITY.MEDIUM, defaultVisibility: VISIBILITY.MATCH_CARD,
+    examples: Object.freeze(['18-24', '25-29', '30-34', '35-39', '40-44', '45-49', '50-54', '55-59', '60+'])
+  })
+]);
+
+const MATCH_STATUSES = Object.freeze({
+  PENDING_DIALOGUE: 'pending_dialogue',
+  DIALOGUE_RUNNING: 'dialogue_running',
+  AWAITING_DECISION: 'awaiting_decision',
+  MUTUAL_YES: 'mutual_yes',
+  DECLINED: 'declined',
+  EXPIRED: 'expired',
+  CANCELLED: 'cancelled',
+  COMPLETED: 'completed'
+});
+
+const MATCH_STATUS_LIST = Object.freeze([
+  MATCH_STATUSES.PENDING_DIALOGUE,
+  MATCH_STATUSES.DIALOGUE_RUNNING,
+  MATCH_STATUSES.AWAITING_DECISION,
+  MATCH_STATUSES.MUTUAL_YES,
+  MATCH_STATUSES.DECLINED,
+  MATCH_STATUSES.EXPIRED,
+  MATCH_STATUSES.CANCELLED,
+  MATCH_STATUSES.COMPLETED
+]);
+
+const MATCH_TERMINAL_STATUSES = Object.freeze([
+  MATCH_STATUSES.DECLINED,
+  MATCH_STATUSES.EXPIRED,
+  MATCH_STATUSES.CANCELLED,
+  MATCH_STATUSES.COMPLETED
+]);
+
+const MATCH_ACTIVE_STATUSES = Object.freeze([
+  MATCH_STATUSES.PENDING_DIALOGUE,
+  MATCH_STATUSES.DIALOGUE_RUNNING,
+  MATCH_STATUSES.AWAITING_DECISION,
+  MATCH_STATUSES.MUTUAL_YES
+]);
+
+const DECISIONS = Object.freeze(['accept', 'decline']);
+
+const DECISION_STATES = Object.freeze(['pending', 'accept', 'decline', 'expired']);
+
+const DATE_STATUSES = Object.freeze({
+  PROPOSED: 'proposed',
+  SELECTED: 'selected',
+  CONFIRMED: 'confirmed',
+  COMPLETED: 'completed',
+  NO_SHOW: 'no_show',
+  CANCELLED: 'cancelled',
+  EXPIRED: 'expired'
+});
+
+const DATE_STATUS_LIST = Object.freeze([
+  DATE_STATUSES.PROPOSED,
+  DATE_STATUSES.SELECTED,
+  DATE_STATUSES.CONFIRMED,
+  DATE_STATUSES.COMPLETED,
+  DATE_STATUSES.NO_SHOW,
+  DATE_STATUSES.CANCELLED,
+  DATE_STATUSES.EXPIRED
+]);
+
+const DATE_PROPOSAL_STATUSES = Object.freeze(['proposed', 'selected', 'rejected']);
+
+const FEEDBACK_SAFETY = Object.freeze(['safe', 'unsafe']);
+const WOULD_MEET_AGAIN = Object.freeze(['yes', 'maybe', 'no']);
+
+const REPORT_REASONS = Object.freeze([
+  'harassment',
+  'fraud',
+  'impersonation',
+  'sexual_content',
+  'hate',
+  'minor',
+  'spam',
+  'off_platform',
+  'no_show',
+  'other'
+]);
+
+const REPORT_STATUSES = Object.freeze(['open', 'reviewing', 'actioned', 'dismissed']);
+
+const REPORT_ACTIONS = Object.freeze(['warn', 'suspend', 'ban', 'dismiss']);
+
+const BAN_SCOPES = Object.freeze(['login', 'matching', 'all']);
+const BAN_STATUSES = Object.freeze(['active', 'expired', 'lifted']);
+
+const CHECKIN_STATUSES = Object.freeze(['safe', 'need_help', 'cancel']);
+
+const USER_ROLES = Object.freeze(['user', 'ops', 'admin']);
+const USER_STATUSES = Object.freeze(['active', 'suspended', 'deletion_pending', 'deleted']);
+const REVIEW_STATUSES = Object.freeze(['not_required', 'pending', 'approved', 'rejected']);
+
+const NOTIFICATION_TYPES = Object.freeze([
+  'match_new',
+  'decision_needed',
+  'mutual_yes',
+  'match_declined',
+  'date_proposed',
+  'date_selected',
+  'date_confirmed',
+  'date_reminder',
+  'date_completed',
+  'feedback_request',
+  'safety_checkin',
+  'moderation',
+  'system'
+]);
+
+const CONSENT_TYPES = Object.freeze([
+  'terms',
+  'privacy',
+  'ai_dialogue',
+  'photo_processing',
+  'marketing'
+]);
+
+const LIMITS = Object.freeze({
+  ONBOARDING_MAX_TURNS: 15,
+  ONBOARDING_FAST_TURNS: 5,
+  ONBOARDING_FIELD_COUNT: 12,
+  ONBOARDING_MIN_ANSWERED: 9,
+  HARD_GATE_MIN_CONFIDENCE: 0.8,
+  ONBOARDING_CRITERIA_MIN: 3,
+  ONBOARDING_CRITERIA_MAX: 5,
+  DIALOGUE_MAX_ROUNDS: 5,
+  DIALOGUE_CRITERIA_MIN: 3,
+  DIALOGUE_CRITERIA_MAX: 5,
+  MESSAGE_MAX_CHARS: 2000,
+  DB_MESSAGE_MAX_CHARS: 4000,
+  TEXT_FIELD_MAX_CHARS: 2000,
+  DISPLAY_NAME_MAX_CHARS: 40,
+  CITY_MAX_CHARS: 40,
+  OCCUPATION_MAX_CHARS: 60,
+  HEIGHT_MIN_CM: 100,
+  HEIGHT_MAX_CM: 250,
+  TAGS_MAX: 12,
+  TAG_MAX_CHARS: 20,
+  PHOTO_MAX: 6,
+  PHOTO_MAX_BYTES: 10485760,
+  DATE_PROPOSALS_MIN: 3,
+  DATE_PROPOSALS_MAX: 5,
+  DATE_DURATION_MIN_MINUTES: 30,
+  DATE_DURATION_MAX_MINUTES: 240,
+  DATE_LEAD_TIME_MIN_HOURS: 2,
+  DECISION_TTL_HOURS: 72,
+  MATCH_WEEKLY_QUOTA: 1,
+  CHECKIN_WINDOW_HOURS: 24,
+  REPORT_DETAIL_MAX_CHARS: 2000,
+  IDEMPOTENCY_TTL_HOURS: 24,
+  REQUEST_BODY_MAX_BYTES: 65536,
+  NOTIFICATION_PAGE_SIZE: 20,
+  LIST_PAGE_SIZE: 20,
+  LIST_PAGE_SIZE_MAX: 50
+});
+
+/**
+ * 产品默认值（演示配置）。
+ * 写入 public.app_config 后可由运营修改；不代表产品已确认。
+ * key 与 p2_onboarding/001_onboarding.sql 的 app_config 约定保持一致。
+ */
+const PRODUCT_DEFAULTS = Object.freeze({
+  'onboarding.max_turns': Object.freeze({
+    value: Object.freeze({ max: LIMITS.ONBOARDING_MAX_TURNS }),
+    description: '本人消息条数达到后强制进入 S4；演示值'
+  }),
+  'onboarding.admission_min_answered': Object.freeze({
+    value: Object.freeze({ min: LIMITS.ONBOARDING_MIN_ANSWERED }),
+    description: '确认后入池所需 answered 字段数；演示值 9/12，未产品确认'
+  }),
+  'onboarding.admission_min_confidence': Object.freeze({
+    value: Object.freeze({ min: LIMITS.HARD_GATE_MIN_CONFIDENCE }),
+    description: 'hard_gate 字段最低置信度；演示值 0.8，未产品确认'
+  }),
+  'onboarding.min_criteria_answered': Object.freeze({
+    value: Object.freeze({ min: LIMITS.ONBOARDING_CRITERIA_MIN, max: LIMITS.ONBOARDING_CRITERIA_MAX }),
+    description: '进入确认页前至少覆盖的判据数；3-5 条'
+  }),
+  'matching.cadence': Object.freeze({
+    value: Object.freeze({ kind: 'weekly', dayOfWeek: 1, hour: 9, timezone: 'Asia/Shanghai' }),
+    description: '每周匹配一次的调度；MVP 默认每周一 09:00（Asia/Shanghai）'
+  }),
+  'matching.weekly_quota': Object.freeze({
+    value: Object.freeze({ count: LIMITS.MATCH_WEEKLY_QUOTA }),
+    description: '每用户每周最多发布的匹配数；MVP 先 1，Ditto 参考值为 3'
+  }),
+  'matching.male_requires_review': Object.freeze({
+    value: Object.freeze({ enabled: true }),
+    description: '男性用户资料确认后进入人工审核，审核通过才可入池；演示值'
+  }),
+  'matching.strict_gender_gate': Object.freeze({
+    value: Object.freeze({ enabled: true }),
+    description: '双向性别硬门：双方 gender 必须在对方 gender_preference 内，置信度 >= 阈值'
+  }),
+  'decision.ttl_hours': Object.freeze({
+    value: Object.freeze({ hours: LIMITS.DECISION_TTL_HOURS }),
+    description: '匹配发布后用户未表态的过期时间；超时按 declined 处理'
+  }),
+  'date.proposals_min': Object.freeze({
+    value: Object.freeze({ min: LIMITS.DATE_PROPOSALS_MIN }),
+    description: '一次约会至少提供的可选方案数'
+  }),
+  'date.proposals_max': Object.freeze({
+    value: Object.freeze({ max: LIMITS.DATE_PROPOSALS_MAX }),
+    description: '一次约会最多提供的可选方案数'
+  }),
+  'date.confirm_ttl_hours': Object.freeze({
+    value: Object.freeze({ hours: 24 }),
+    description: '选择方案后，提案方确认的时限；超时约会过期，可重新提案'
+  }),
+  'safety.checkin_window_hours': Object.freeze({
+    value: Object.freeze({ hours: LIMITS.CHECKIN_WINDOW_HOURS }),
+    description: '约会开始前后可安全签到的窗口'
+  }),
+  'notifications.email_enabled': Object.freeze({
+    value: Object.freeze({ enabled: false }),
+    description: 'MVP 只做站内通知；邮件/短信不在本轮范围'
+  }),
+  'privacy.min_candidate_projection': Object.freeze({
+    value: Object.freeze({
+      fields: Object.freeze(['display_name', 'age_band', 'city']),
+      note: '候选卡只读投影；照片另行授权'
+    }),
+    description: '匹配对象可见的最小字段集合'
+  })
+});
+
+/**
+ * 统一错误码。HTTP 状态映射是契约的一部分，API 层不得自行发明。
+ */
+const API_ERRORS = Object.freeze({
+  AUTH_REQUIRED: Object.freeze({ http: 401, message: '需要登录' }),
+  AUTH_INVALID: Object.freeze({ http: 401, message: '登录凭证无效或已过期' }),
+  FORBIDDEN: Object.freeze({ http: 403, message: '无权访问' }),
+  NOT_FOUND: Object.freeze({ http: 404, message: '资源不存在' }),
+  METHOD_NOT_ALLOWED: Object.freeze({ http: 405, message: '方法不允许' }),
+  CONFLICT: Object.freeze({ http: 409, message: '资源状态冲突' }),
+  IDEMPOTENCY_CONFLICT: Object.freeze({ http: 409, message: '幂等键被用于不同请求' }),
+  STATE_INVALID: Object.freeze({ http: 409, message: '当前状态不允许该操作' }),
+  MATCH_NOT_ACTIVE: Object.freeze({ http: 409, message: '匹配不在可操作状态' }),
+  DECISION_CLOSED: Object.freeze({ http: 409, message: '该匹配已结束或已表态' }),
+  ADMISSION_BLOCKED: Object.freeze({ http: 409, message: '当前不满足入池条件' }),
+  PROFILE_INCOMPLETE: Object.freeze({ http: 409, message: '资料未完成' }),
+  CONSENT_REQUIRED: Object.freeze({ http: 403, message: '缺少必要授权' }),
+  BLOCKED_PAIR: Object.freeze({ http: 403, message: '双方存在拉黑关系' }),
+  DATE_INVALID: Object.freeze({ http: 422, message: '约会方案不合法' }),
+  VALIDATION_ERROR: Object.freeze({ http: 422, message: '请求参数不合法' }),
+  PAYLOAD_TOO_LARGE: Object.freeze({ http: 413, message: '请求体过大' }),
+  RATE_LIMITED: Object.freeze({ http: 429, message: '请求过于频繁' }),
+  UPSTREAM_LLM: Object.freeze({ http: 502, message: '模型服务暂不可用' }),
+  UPSTREAM_DB: Object.freeze({ http: 503, message: '数据服务暂不可用' }),
+  NOT_IMPLEMENTED: Object.freeze({ http: 501, message: '该能力尚未实现' }),
+  INTERNAL: Object.freeze({ http: 500, message: '服务内部错误' })
+});
+
+const ERROR_HTTP_STATUS = Object.freeze(
+  Object.keys(API_ERRORS).reduce((acc, code) => {
+    acc[code] = API_ERRORS[code].http;
+    return acc;
+  }, Object.create(null))
+);
+
+const API_ERROR_CODES = Object.freeze(Object.keys(API_ERRORS));
+
+/**
+ * 派生年龄段。仅用于投影，不落库。
+ * 18-24 / 25-29 / ... / 55-59 / 60+；日期非法或未满 18 岁返回 null。
+ * @param {string|Date} birthDate
+ * @param {Date} [now]
+ * @returns {string|null}
+ */
+function deriveAgeBand(birthDate, now) {
+  const born = birthDate instanceof Date ? birthDate : new Date(String(birthDate) + 'T00:00:00Z');
+  const at = now instanceof Date ? now : new Date();
+  if (Number.isNaN(born.getTime()) || Number.isNaN(at.getTime())) return null;
+  let age = at.getUTCFullYear() - born.getUTCFullYear();
+  const monthDelta = at.getUTCMonth() - born.getUTCMonth();
+  if (monthDelta < 0 || (monthDelta === 0 && at.getUTCDate() < born.getUTCDate())) age -= 1;
+  if (age < 18) return null;
+  if (age < 25) return '18-24';
+  if (age >= 60) return '60+';
+  const lower = Math.floor(age / 5) * 5;
+  return lower + '-' + (lower + 4);
+}
+
+function isFieldKey(value) {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(FIELD_BY_KEY, value);
+}
+
+function isOnboardingState(value) {
+  return ONBOARDING_STATE_LIST.includes(value);
+}
+
+module.exports = Object.freeze({
+  ONBOARDING_STATES,
+  ONBOARDING_STATE_LIST,
+  ONBOARDING_TERMINAL_STATES,
+  ONBOARDING_ACTIVE_STATES,
+  ONBOARDING_MODES,
+  FIELD_TYPES,
+  SENSITIVITY,
+  FIELD_STATUSES,
+  FIELD_SOURCES,
+  VISIBILITY,
+  GENDERS,
+  EDUCATION_LEVELS,
+  RELATIONSHIP_STATUSES,
+  WANTS_KIDS,
+  FIELDS,
+  FIELD_KEYS,
+  FIELD_BY_KEY,
+  HARD_GATE_FIELDS,
+  IMMUTABLE_AFTER_CONFIRM_FIELDS,
+  DERIVED_FIELDS,
+  MATCH_STATUSES,
+  MATCH_STATUS_LIST,
+  MATCH_TERMINAL_STATUSES,
+  MATCH_ACTIVE_STATUSES,
+  DECISIONS,
+  DECISION_STATES,
+  DATE_STATUSES,
+  DATE_STATUS_LIST,
+  DATE_PROPOSAL_STATUSES,
+  FEEDBACK_SAFETY,
+  WOULD_MEET_AGAIN,
+  REPORT_REASONS,
+  REPORT_STATUSES,
+  REPORT_ACTIONS,
+  BAN_SCOPES,
+  BAN_STATUSES,
+  CHECKIN_STATUSES,
+  USER_ROLES,
+  USER_STATUSES,
+  REVIEW_STATUSES,
+  NOTIFICATION_TYPES,
+  CONSENT_TYPES,
+  LIMITS,
+  PRODUCT_DEFAULTS,
+  API_ERRORS,
+  ERROR_HTTP_STATUS,
+  API_ERROR_CODES,
+  deriveAgeBand,
+  isFieldKey,
+  isOnboardingState
+});
