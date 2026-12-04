@@ -70,11 +70,21 @@ async function seedConfirmedProfile(input) {
 
   let result;
   if (state === ONBOARDING_STATES.S4_CONFIRM) {
+    // 草稿版本：聊天问过几轮后 draftVersion > 0，仓储按它做乐观锁；这里读当前版本而不是写死 0。
+    let draftVersion = 0;
+    if (typeof repos.onboarding.getDraft === 'function') {
+      try {
+        const draft = await repos.onboarding.getDraft(opts.userId);
+        if (draft && Number.isInteger(draft.versionNo)) draftVersion = draft.versionNo;
+      } catch (error) {
+        logger.warn('seed.draft_read_failed', { userId: opts.userId, code: error && error.code });
+      }
+    }
     result = await repos.onboarding.confirm({
       userId: opts.userId,
       sessionId: session.id,
       confirmIdempotencyKey: randomUUID(),
-      draftVersion: 0,
+      draftVersion,
       fields: buildConfirmFields(opts.fields),
       openQuestions: [],
       termsVersion

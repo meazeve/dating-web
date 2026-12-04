@@ -85,7 +85,20 @@ async function dialogueSummary(repos, matchId) {
   return {
     status: pick(session, 'status') || 'pending',
     rounds: pick(session, 'roundCount', 'round_count') || 0,
-    summary: verdict && typeof verdict.summary === 'string' ? verdict.summary : null
+    summary: verdict && typeof verdict.summary === 'string' ? verdict.summary : null,
+    // 理由卡 / 判据结论（只暴露结论，不暴露对话原始打分与内部权重）。
+    reasons: verdict && Array.isArray(verdict.reasons)
+      ? verdict.reasons.map(item => ({
+        kind: item && item.kind ? String(item.kind) : 'criterion',
+        text: item && typeof item.text === 'string' ? item.text : ''
+      })).filter(item => item.text)
+      : [],
+    criteria: verdict && Array.isArray(verdict.criteria)
+      ? verdict.criteria.map(item => ({
+        id: item && item.id ? String(item.id) : null,
+        result: item && item.result ? String(item.result) : 'unknown'
+      }))
+      : []
   };
 }
 

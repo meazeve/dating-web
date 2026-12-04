@@ -180,3 +180,37 @@ $ npm test
 2. opt-in 端点的 Supabase driver 分支**未对真实 PostgREST 验证**（仅有 memory driver 单测）。
 3. 活跃匹配池过滤对旧 `backend/matching/` P1 worker 不生效（该链路已冻结，不迁移）。
 
+---
+
+## 8. 主链路端到端打通（2026-12-04，memory + mock LLM）
+
+目标：`opt-in → 候选生成 → 发布 → 双方表态 → mutual_yes → 约会 → 反馈` 真实跑通。
+
+证据等级：**已执行验证（memory 驱动 + mock LLM，非云端）**
+
+```text
+$ node backend/scripts/e2e.cjs
+E2E driver=memory checks=69 PASS=69 FAIL=0
+RESULT: PASS
+```
+
+本轮发现并修复的 4 个主链路缺陷：
+
+| # | 缺陷 | 根因 | 修复 |
+|---|---|---|---|
+| 1 | 双方表态全部 409 `DECISION_CLOSED` | `decide` 把发布时预置的 `pending` 决策行当成"已表态" | 仅 `decision !== 'pending'` 才视为已表态（`backend/api/routes/matches.cjs`） |
+| 2 | 匹配卡看不到对方（peer=null） | memory / SQL RPC 在 `match_card` 阶段强制"必须先表态" | 按产品决策改为候选卡即可见低敏投影（displayName/ageBand/city）；`after_mutual` 仍要求 mutual_yes。改动：`backend/repositories/memory/index.cjs`、`supabase/p4_mvp/001_mvp.sql` `peer_projection`、`rls_check.cjs` 断言 |
+| 3 | 反馈列表缺 `peerSubmitted` | 实现未按契约返回"对方是否已反馈" | `backend/api/routes/dates.cjs` 补布尔结论（不返回对方内容） |
+| 4 | 单方表态时 `next` 误报 `closed` | `decisionResult` 用二元判断 | 改为 mutual→`date_proposals` / 终态→`closed` / 其他→`null` |
+
+配套校正：e2e 的幂等断言拆成"同 Idempotency-Key 返回首次快照"与"新 key 业务重放反映当前状态"两条，符合 HTTP 幂等语义。
+
+回归：`npm test` → **497/497 pass**。
+
+新增未验证项（与上节云端阻塞合并）：
+1. `peer_projection` 的 SQL 改动与 `rls_check.cjs` 新断言**未在真实 Supabase 执行**。
+2. `supabase_driver_smoke.cjs` 未连本地栈重跑。
+3. 主链路为 memory + mock LLM 证据；**真实 LLM 对话质量未验证**（仍待智谱 key）。
+4. 每周一定时调度（`matching.cadence`）尚无调度进程，仅支持 admin 手动触发。
+
+

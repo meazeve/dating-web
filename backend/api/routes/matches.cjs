@@ -195,7 +195,14 @@ async function getMatch(ctx) {
     me: { userId: ctx.userId, decision: myDecision },
     peer,
     dialogue: dialogue
-      ? { status: dialogue.status, rounds: dialogue.rounds, summary: dialogue.summary, messages }
+      ? {
+        status: dialogue.status,
+        rounds: dialogue.rounds,
+        summary: dialogue.summary,
+        reasons: dialogue.reasons || [],
+        criteria: dialogue.criteria || [],
+        messages
+      }
       : null,
     date: dateView,
     feedback
@@ -224,7 +231,8 @@ async function decide(ctx) {
 
   const before = await ctx.repos.matching.getDecisions(match.id);
   const mineBefore = before.find(row => pick(row, 'userId', 'user_id') === ctx.userId);
-  if (mineBefore) {
+  // 发布时仓储会预置一行 pending；pending 不是"已表态"，不能据此拒绝。
+  if (mineBefore && pick(mineBefore, 'decision') !== 'pending') {
     if (pick(mineBefore, 'decision') !== decision) {
       throw new ApiError('DECISION_CLOSED', '已提交过不同表态');
     }
@@ -350,13 +358,20 @@ async function decisionResult(ctx, match, opts) {
   const mutual = pick(match, 'status') === MATCH_STATUSES.MUTUAL_YES
     || (myDecision === 'accept' && peer && pick(peer, 'decision') === 'accept');
   const date = await ctx.repos.dates.getByMatch(match.id);
+  const status = pick(match, 'status');
+  // 业务重放：mutual 之后下一步是提案；只有已结束的匹配才是 closed；单方已表态等待对方为 null。
+  const next = mutual
+    ? 'date_proposals'
+    : ([MATCH_STATUSES.DECLINED, MATCH_STATUSES.EXPIRED, MATCH_STATUSES.CANCELLED, MATCH_STATUSES.COMPLETED].includes(status)
+      ? 'closed'
+      : null);
   return {
     matchId: match.id,
-    status: pick(match, 'status'),
+    status,
     myDecision,
     peerDecision: peer ? pick(peer, 'decision') : 'pending',
     mutual,
-    next: mutual ? 'date_proposals' : 'closed',
+    next,
     dateId: date ? pick(date, 'id') : null,
     replayed: Boolean(opts && opts.replayed)
   };

@@ -315,12 +315,22 @@ async function listFeedback(ctx) {
     const date = await ctx.repos.dates.getDate(pick(feedback, 'dateId', 'date_id'));
     let matchId = null;
     let peerDisplayName = null;
+    let peerSubmitted = false;
     if (date) {
       matchId = pick(date, 'matchId', 'match_id');
       const match = await ctx.repos.matching.getMatch(matchId);
       if (match) {
-        const peer = await peerProjection(ctx.repos, ctx.userId, peerIdOf(match, ctx.userId), 'match_card');
+        const peerId = peerIdOf(match, ctx.userId);
+        const peer = await peerProjection(ctx.repos, ctx.userId, peerId, 'match_card');
         peerDisplayName = peer ? peer.displayName : null;
+        // 只给结论：对方是否已反馈（不返回对方内容）
+        if (typeof ctx.repos.feedback.getByDateAndUser === 'function') {
+          const peerFeedback = await ctx.repos.feedback.getByDateAndUser({
+            dateId: pick(feedback, 'dateId', 'date_id'),
+            userId: peerId
+          });
+          peerSubmitted = Boolean(peerFeedback);
+        }
       }
     }
     items.push({
@@ -329,7 +339,8 @@ async function listFeedback(ctx) {
         ? { id: pick(date, 'id'), status: pick(date, 'status'), createdAt: pick(date, 'createdAt', 'created_at') }
         : null,
       matchId,
-      peerDisplayName
+      peerDisplayName,
+      peerSubmitted
     });
   }
   return { items, nextCursor: result.nextCursor || null };

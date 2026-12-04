@@ -484,7 +484,6 @@ declare
   v_match public.mvp_match;
   v_stage text := coalesce(nullif(p_stage, ''), 'match_card');
   v_extra boolean := false;
-  v_decided boolean := false;
 begin
   if p_viewer is null or p_target is null then
     raise exception '缺少 viewer/target' using errcode = '22023';
@@ -514,14 +513,8 @@ begin
     if v_match.id is null then
       raise exception '无可见匹配' using errcode = 'P0002';
     end if;
-    -- 未表态前不给看：必须先完成本人 decision（或 match 已互相接受）
-    select exists (
-      select 1 from public.mvp_match_decision d
-       where d.match_id = v_match.id and d.user_id = p_viewer and d.decision <> 'pending'
-    ) into v_decided;
-    if v_match.status = 'awaiting_decision' and not v_decided then
-      raise exception '需先完成表态' using errcode = 'P0001';
-    end if;
+    -- 产品决策（2026-12-04）：候选卡阶段就要能看到对方低敏资料（display_name/age_band/city），
+    -- 否则用户无法决定见不见；高敏字段与扩展字段仍只在 mutual_yes/completed 后返回。
     v_extra := v_match.status in ('mutual_yes', 'completed');
   end if;
 

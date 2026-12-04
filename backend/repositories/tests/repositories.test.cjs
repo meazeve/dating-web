@@ -110,11 +110,10 @@ test('profiles.getProjection：match_card 只含 displayName/ageBand/city，绝�
   });
 
   const match = await publishAndAccept(repos, A, B);
-  // 未表态前不允许投影
-  await assert.rejects(
-    repos.profiles.getProjection({ viewerId: A, targetUserId: B, stage: 'match_card' }),
-    (err) => err.code === 'CONFLICT' && err.http === 409
-  );
+  // 产品决策（2026-12-04）：候选卡阶段即可见低敏资料（未表态也必须能看，否则用户盲选）。
+  const cardBeforeDecision = await repos.profiles.getProjection({ viewerId: A, targetUserId: B, stage: 'match_card' });
+  assert.deepEqual(Object.keys(cardBeforeDecision).sort(), ['ageBand', 'city', 'displayName', 'userId']);
+  assert.equal(cardBeforeDecision.displayName, 'Bob');
 
   await repos.matching.setDecision({ matchId: match.id, userId: A, decision: 'accept' });
 

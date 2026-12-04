@@ -301,8 +301,11 @@ async function runChecks({ a, b, c }) {
     const notDecided = await asUser(b.token, 'POST', '/rest/v1/rpc/peer_projection', {
       body: { p_viewer: b.id, p_target: a.id, p_stage: 'match_card' }
     });
-    check('peer_projection 未表态时拒绝（B 仍 pending）',
-      notDecided.status >= 400, `status=${notDecided.status}`);
+    const notDecidedRow = Array.isArray(notDecided.payload) ? notDecided.payload[0] : notDecided.payload;
+    // 产品决策 2026-12-04：候选卡阶段即应可见低敏投影；未表态也必须能看 name/age_band/city。
+    check('peer_projection 未表态时仍可看候卡低敏字段（B 仍 pending）',
+      notDecided.status === 200 && Boolean(notDecidedRow && notDecidedRow.age_band),
+      `status=${notDecided.status} age_band=${notDecidedRow && notDecidedRow.age_band}`);
   }
 
   // ---------- 6. 举报/封禁/审计不对 authenticated 开放；不能改 match ----------

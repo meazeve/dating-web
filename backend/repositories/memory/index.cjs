@@ -410,10 +410,8 @@ function createMemoryRepositories(deps) {
         : null;
       if (!visible) throw repoError('NOT_FOUND', '无可见匹配', { targetUserId });
 
-      const decision = db.decisions.get(`${visible.id}:${viewerId}`);
-      if (visible.status === 'awaiting_decision' && (!decision || decision.decision === 'pending')) {
-        throw repoError('CONFLICT', '需先完成表态', { matchId: visible.id });
-      }
+      // 产品决策（2026-12-04）：match_card 阶段即可见低敏投影（name/ageBand/city），
+      // 用户需要先看到对方是谁才能决定见不见；扩展字段仍要求 mutual_yes/completed。
       const extra = ['mutual_yes', 'completed'].includes(visible.status);
       if (stage === 'after_mutual' && !extra) {
         throw repoError('CONFLICT', '尚未互相接受', { matchId: visible.id });
