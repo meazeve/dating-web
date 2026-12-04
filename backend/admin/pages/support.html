@@ -44,6 +44,17 @@
       <div id="tickets-body"></div>
     </section>
 
+    <section class="panel">
+      <h2>举报队列（只读）</h2>
+      <form class="row" id="reports-form">
+        <label>状态<select id="reports-status"></select></label>
+        <button type="submit">刷新</button>
+      </form>
+      <div class="notice warn">客服只能查看举报并写处理意见；警告 / 停权 / 封禁 / 驳回由超管在产品后台执行。每次查看都写 <code>report_queue_view</code> 审计。</div>
+      <div id="reports-notice" class="notice err"></div>
+      <div id="reports-body"></div>
+    </section>
+
     <section class="panel" id="ticket-detail-panel" hidden>
       <h2>工单详情</h2>
       <div id="ticket-detail"></div>

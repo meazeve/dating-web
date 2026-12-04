@@ -1,8 +1,8 @@
 {
   "kind": "P3_STATIC_ONLY",
   "notice": "静态检查不代表数据库可执行；本 SQL 未在任何 Supabase 实例运行。",
-  "total": 246,
-  "passed": 246,
+  "total": 263,
+  "passed": 263,
   "failed": 0,
   "failed_items": [],
   "checks": [
@@ -42,14 +42,74 @@
       "detail": ""
     },
     {
+      "name": "002 补丁存在且使用显式 begin/commit",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "002 补丁对两条约束都用 drop constraint if exists（幂等可重跑）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "002 补丁补的 action 与 001 里 p3_audit 写入的一致",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "002 补丁补的 target_type 与 001 里 p3_audit 写入的一致",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "002 补丁不碰数据、授权与函数（只改 check 约束）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "003 举报队列 RPC 存在且 security definer",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "003 举报队列只给 support / super_admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "003 举报队列不返回 email / detail 原文 / evidence 内容",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "003 举报队列每次调用写审计",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "003 用 volatile（默认）而非 stable（因为要写审计）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "003 枚举重建覆盖 action 与 target_type 两条",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "003 不含处置动作（warn/suspend/ban/dismiss 由产品 API 超管执行）",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "全部建表都带 if not exists（幂等）",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "建表集合与预期 7 张一致",
+      "name": "建表集合与预期 8 张一致",
       "ok": true,
-      "detail": "实际=['admin_audit_log', 'admin_roles', 'admin_user_bans', 'llm_model_config', 'llm_usage', 'support_ticket_messages', 'support_tickets']"
+      "detail": "实际=['admin_audit_log', 'admin_roles', 'admin_user_bans', 'llm_model_config', 'llm_provider_registry', 'llm_usage', 'support_ticket_messages', 'support_tickets']"
     },
     {
       "name": "全部 create table 都在 public schema",
@@ -147,6 +207,16 @@
       "detail": ""
     },
     {
+      "name": "启用 RLS public.llm_provider_registry",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "表级 revoke anon+authenticated public.llm_provider_registry",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "不存在任何 grant ... to anon",
       "ok": true,
       "detail": "[]"
@@ -167,9 +237,9 @@
       "detail": "{}"
     },
     {
-      "name": "7 张表都显式授权了 service_role 只读",
+      "name": "8 张表都显式授权了 service_role 只读",
       "ok": true,
-      "detail": "['admin_audit_log', 'admin_roles', 'admin_user_bans', 'llm_model_config', 'llm_usage', 'support_ticket_messages', 'support_tickets']"
+      "detail": "['admin_audit_log', 'admin_roles', 'admin_user_bans', 'llm_model_config', 'llm_provider_registry', 'llm_usage', 'support_ticket_messages', 'support_tickets']"
     },
     {
       "name": "不存在 using (true) / with check (true) 过宽策略",
@@ -387,11 +457,6 @@
       "detail": ""
     },
     {
-      "name": "用户侧 RPC p3_my_tickets 以 auth.uid() 限定范围且未登录报 42501",
-      "ok": true,
-      "detail": ""
-    },
-    {
       "name": "用户侧 RPC p3_close_ticket 以 auth.uid() 限定范围且未登录报 42501",
       "ok": true,
       "detail": ""
@@ -402,12 +467,12 @@
       "detail": ""
     },
     {
-      "name": "用户侧 RPC p3_reply_ticket 以 auth.uid() 限定范围且未登录报 42501",
+      "name": "用户侧 RPC p3_my_tickets 以 auth.uid() 限定范围且未登录报 42501",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "p3_grant_role 只允许 super_admin",
+      "name": "用户侧 RPC p3_reply_ticket 以 auth.uid() 限定范围且未登录报 42501",
       "ok": true,
       "detail": ""
     },
@@ -422,12 +487,7 @@
       "detail": ""
     },
     {
-      "name": "p3_support_list_tickets 允许 support/super_admin（客服可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_support_ticket_detail 允许 support/super_admin（客服可用）",
+      "name": "p3_grant_role 只允许 super_admin",
       "ok": true,
       "detail": ""
     },
@@ -437,22 +497,12 @@
       "detail": ""
     },
     {
-      "name": "p3_ban_user 允许 ops/super_admin（客服不可用）",
+      "name": "p3_support_ticket_detail 允许 support/super_admin（客服可用）",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "p3_list_roles 允许 ops/super_admin（客服不可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_get_model_config 允许 ops/super_admin（客服不可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_ops_user_snapshot 允许 ops/super_admin（客服不可用）",
+      "name": "p3_support_list_tickets 允许 support/super_admin（客服可用）",
       "ok": true,
       "detail": ""
     },
@@ -462,12 +512,7 @@
       "detail": ""
     },
     {
-      "name": "p3_audit_query_self 允许 ops/super_admin（客服不可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_list_bans 允许 ops/super_admin（客服不可用）",
+      "name": "p3_ban_user 允许 ops/super_admin（客服不可用）",
       "ok": true,
       "detail": ""
     },
@@ -478,6 +523,31 @@
     },
     {
       "name": "p3_unban_user 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_query_self 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_ops_user_snapshot 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_list_bans 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_get_model_config 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_list_roles 允许 ops/super_admin（客服不可用）",
       "ok": true,
       "detail": ""
     },
@@ -730,6 +800,16 @@
       "name": "审计 actor_role / actor_type 含 anonymous（登录失败等无会话事件）",
       "ok": true,
       "detail": ""
+    },
+    {
+      "name": "所有 RPC 写入的审计 action 都在表枚举内（双向漂移防护）",
+      "ok": true,
+      "detail": "未列入枚举=[]"
+    },
+    {
+      "name": "所有 RPC 写入的审计 target_type 都在表枚举内（双向漂移防护）",
+      "ok": true,
+      "detail": "未列入枚举=[]"
     },
     {
       "name": "profile_view 由客服读用户信息的唯一入口写入",
@@ -1004,7 +1084,7 @@
     {
       "name": "每个 create function 都有 language plpgsql",
       "ok": true,
-      "detail": "33 vs 33"
+      "detail": "36 vs 36"
     },
     {
       "name": "每个函数都固定 search_path = ''",
@@ -1014,7 +1094,7 @@
     {
       "name": "security definer 函数全部固定 search_path",
       "ok": true,
-      "detail": "27"
+      "detail": "29"
     },
     {
       "name": "声明为 stable 的函数不含写库语句",
@@ -1053,6 +1133,11 @@
     },
     {
       "name": "契约.md 覆盖表 llm_usage",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "契约.md 覆盖表 llm_provider_registry",
       "ok": true,
       "detail": ""
     },

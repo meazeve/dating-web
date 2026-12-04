@@ -52,11 +52,13 @@ create table if not exists public.admin_audit_log (
     -- 业务变更：由 RPC 在同一事务内写
     'role_grant', 'role_revoke', 'user_ban', 'user_unban', 'profile_view', 'data_export',
     'model_config_change', 'ticket_create', 'ticket_reply', 'ticket_status_change',
+    'provider_registry_change',
     -- 服务端事件：没有数据库会话的失败路径（登录失败、鉴权拒绝等），经 p3_audit_event 追加
     'login_success', 'login_failed', 'login_denied', 'logout', 'authz_denied',
     'ops_user_list', 'ops_user_detail', 'ticket_transition_rejected')),
   target_type text not null check (target_type in (
-    'user', 'role', 'ban', 'ticket', 'model_config', 'llm_usage', 'export', 'app', 'endpoint')),
+    'user', 'role', 'ban', 'ticket', 'model_config', 'llm_usage', 'export', 'app', 'endpoint',
+    'provider_registry')),
   target_id text check (target_id is null or char_length(target_id) <= 200),
   phase text not null default 'result' check (phase in ('intent', 'result')),
   before_state jsonb,

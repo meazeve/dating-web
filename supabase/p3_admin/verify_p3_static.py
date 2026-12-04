@@ -4,7 +4,7 @@
 
 检查内容（并明确区分「静态通过」与「已执行验证」）：
   1. 001_admin.sql 的事务边界、幂等性（if not exists / create or replace / drop ... if exists）。
-  2. 7 张后台表：建表、RLS 开启、表级对 anon+authenticated 零授权、无 grant all、无 using(true)。
+  2. 8 张后台表：建表、RLS 开启、表级对 anon+authenticated 零授权、无 grant all、无 using(true)。
   3. append-only 表（admin_audit_log / llm_usage）：无 UPDATE/DELETE 授权、无 UPDATE/DELETE 策略、
      且有连 owner 都拦的触发器。
   4. 角色表：软撤销列存在、无物理删除路径、部分唯一索引、自我提权防护。
@@ -29,6 +29,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SQL_MAIN = os.path.join(HERE, "001_admin.sql")
+SQL_PATCH = os.path.join(HERE, "002_admin_audit_enum_fix.sql")
+SQL_REPORT = os.path.join(HERE, "003_admin_report_queue.sql")
 CONTRACT = os.path.join(HERE, "契约.md")
 README = os.path.join(HERE, "README.md")
 REPORT = os.path.join(HERE, "verify_p3_static_report.json")
@@ -41,6 +43,7 @@ TABLES = [
     "support_ticket_messages",
     "llm_model_config",
     "llm_usage",
+    "llm_provider_registry",
 ]
 APPEND_ONLY = ["admin_audit_log", "llm_usage"]
 USER_SCOPE_RPCS = {"p3_create_ticket", "p3_my_tickets", "p3_reply_ticket", "p3_close_ticket"}
@@ -118,10 +121,53 @@ def main() -> int:
     check("001 不使用 force row level security（会拦死 owner 的 RPC）",
           "force row level security" not in code_l)
 
+    # 002 枚举补丁：必须幂等（drop constraint if exists）、必须覆盖 001 里
+    # p3_audit 实际写入而 001 枚举又确实缺的值，否则旧库修不好、新库重复跑会报错。
+    patch_raw = read(SQL_PATCH) if os.path.isfile(SQL_PATCH) else ""
+    patch_l = strip_sql_comments(patch_raw).lower()
+    check("002 补丁存在且使用显式 begin/commit",
+          bool(patch_l) and "begin;" in patch_l and "commit;" in patch_l)
+    check("002 补丁对两条约束都用 drop constraint if exists（幂等可重跑）",
+          patch_l.count("drop constraint if exists admin_audit_log_action_check") >= 1
+          and patch_l.count("drop constraint if exists admin_audit_log_target_type_check") >= 1)
+    check("002 补丁补的 action 与 001 里 p3_audit 写入的一致",
+          "provider_registry_change" in patch_l and "'provider_registry_change'" in code_l)
+    check("002 补丁补的 target_type 与 001 里 p3_audit 写入的一致",
+          "'provider_registry'" in patch_l and "'provider_registry'" in code_l)
+    check("002 补丁不碰数据、授权与函数（只改 check 约束）",
+          not re.search(r"\binsert\s+into\b|\bdelete\s+from\b|\bupdate\b|\bgrant\b|\brevoke\b|create or replace function",
+                        patch_l))
+
+    # 003 举报队列：只读、有审计、无 email / detail 原文、无处置权。
+    report_raw = read(SQL_REPORT) if os.path.isfile(SQL_REPORT) else ""
+    report_l = strip_sql_comments(report_raw).lower()
+    report_body = ""
+    if report_l:
+        m = re.search(r"create or replace function public\.p3_support_report_queue\(.*?\)\s+returns jsonb(.*?)\$\$;",
+                      report_l, re.S)
+        report_body = m.group(1) if m else ""
+    check("003 举报队列 RPC 存在且 security definer",
+          bool(report_body) and "security definer" in report_body)
+    check("003 举报队列只给 support / super_admin",
+          "private.p3_require_role(array['support', 'super_admin'])" in report_body)
+    check("003 举报队列不返回 email / detail 原文 / evidence 内容",
+          "email" not in report_body
+          and "'detail', r.detail" not in report_body
+          and "'evidence', r.evidence" not in report_body)
+    check("003 举报队列每次调用写审计",
+          "private.p3_audit(" in report_body and "report_queue_view" in report_body)
+    check("003 用 volatile（默认）而非 stable（因为要写审计）",
+          "stable" not in report_body)
+    check("003 枚举重建覆盖 action 与 target_type 两条",
+          report_l.count("drop constraint if exists admin_audit_log_action_check") >= 1
+          and report_l.count("drop constraint if exists admin_audit_log_target_type_check") >= 1)
+    check("003 不含处置动作（warn/suspend/ban/dismiss 由产品 API 超管执行）",
+          not re.search(r"\bupdate\s+public\.mvp_report\b|\bdelete\s+from\s+public\.mvp_report\b", report_body))
+
     created_tables = re.findall(r"create table if not exists public\.(\w+)", code_l)
     bare_tables = re.findall(r"create table (?!if not exists)public\.(\w+)", code_l)
     check("全部建表都带 if not exists（幂等）", not bare_tables, ",".join(bare_tables))
-    check("建表集合与预期 7 张一致", sorted(created_tables) == sorted(TABLES),
+    check(f"建表集合与预期 {len(TABLES)} 张一致", sorted(created_tables) == sorted(TABLES),
           f"实际={sorted(created_tables)}")
     check("全部 create table 都在 public schema",
           len(re.findall(r"create table if not exists", code_l)) == len(created_tables))
@@ -164,7 +210,7 @@ def main() -> int:
     check("service_role 对后台表只有 select",
           all(v.strip() == "select" for v in table_grants_service.values()),
           str({k: v for k, v in table_grants_service.items() if v.strip() != "select"}))
-    check("7 张表都显式授权了 service_role 只读",
+    check(f"{len(TABLES)} 张表都显式授权了 service_role 只读",
           sorted(table_grants_service) == sorted(TABLES), str(sorted(table_grants_service)))
 
     check("不存在 using (true) / with check (true) 过宽策略",
@@ -398,6 +444,36 @@ def main() -> int:
           "'app', 'endpoint'" in code_l)
     check("审计 actor_role / actor_type 含 anonymous（登录失败等无会话事件）",
           "'service_role', 'anonymous'" in code_l and "'system', 'anonymous'" in code_l)
+
+    # 双向一致性：RPC 里实际写进审计的字面量，必须都在表 check 枚举内。
+    # 单向检查（只问"已知动作在不在枚举里"）抓不到"后加的 RPC 用了新动作但忘了扩枚举"——
+    # 那种错误静态全绿、运行时才 23514 炸（曾发生在 p3_set_provider_registry 的
+    # provider_registry_change / provider_registry 上）。
+    action_enum = set(re.findall(r"'([a-z_]+)'", re.search(
+        r"action text not null check \(action in \((.*?)\)\)", code_l, re.S).group(1)))
+    target_enum = set(re.findall(r"'([a-z_]+)'", re.search(
+        r"target_type text not null check \(target_type in \((.*?)\)\)", code_l, re.S).group(1)))
+    # 枚举取 003 的最终值（它是最后一个重建约束的迁移），审计调用扫 001 + 003。
+    final_action_enum = action_enum
+    final_target_enum = target_enum
+    if report_l:
+        m = re.search(r"add constraint admin_audit_log_action_check check \(action in \((.*?)\)\)",
+                      report_l, re.S)
+        if m:
+            final_action_enum = set(re.findall(r"'([a-z_]+)'", m.group(1)))
+        m = re.search(r"add constraint admin_audit_log_target_type_check check \(target_type in \((.*?)\)\)",
+                      report_l, re.S)
+        if m:
+            final_target_enum = set(re.findall(r"'([a-z_]+)'", m.group(1)))
+    audit_calls = re.findall(
+        r"private\.p3_audit\(\s*[^,]+,\s*[^,]+,\s*'([a-z_]+)'\s*,\s*'([a-z_]+)'", code_l) + re.findall(
+        r"private\.p3_audit\(\s*[^,]+,\s*[^,]+,\s*'([a-z_]+)'\s*,\s*'([a-z_]+)'", report_l)
+    check("所有 RPC 写入的审计 action 都在表枚举内（双向漂移防护）",
+          all(a in final_action_enum for a, _ in audit_calls),
+          "未列入枚举=" + str(sorted({a for a, _ in audit_calls} - final_action_enum)))
+    check("所有 RPC 写入的审计 target_type 都在表枚举内（双向漂移防护）",
+          all(t in final_target_enum for _, t in audit_calls),
+          "未列入枚举=" + str(sorted({t for _, t in audit_calls} - final_target_enum)))
     check("profile_view 由客服读用户信息的唯一入口写入",
           "private.p3_audit(v_uid, v_role, 'profile_view'" in code_l)
     check("profile_view 也由运维快照入口写入（ops 查看用户资料必须留痕）",

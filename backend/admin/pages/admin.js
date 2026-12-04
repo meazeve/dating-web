@@ -136,6 +136,7 @@
     $('app').hidden = false;
     $('who').textContent = '角色：' + session.role;
     fillSelect($('tickets-status'), session.ticket_states, '全部');
+    fillSelect($('reports-status'), session.report_statuses, '全部');
     fillSelect($('reply-priority'), session.ticket_priorities, '不修改');
     setupTabs();
   }
@@ -782,6 +783,41 @@
     }).catch(function (error) {
       $('tickets-body').innerHTML = '';
       notice('tickets-notice', notConnected(error, '工单表未接入'));
+    });
+  }
+
+  // ---- 举报队列（只读）----
+
+  function loadReports() {
+    notice('reports-notice', '');
+    var status = $('reports-status') ? $('reports-status').value : '';
+    var query = status ? '?status=' + encodeURIComponent(status) : '';
+    api('/api/reports' + query).then(function (data) {
+      var html = '<table><thead><tr><th>id</th><th>举报原因</th><th>举报人</th><th>被举报人</th>'
+        + '<th>状态</th><th>有详情</th><th>证据数</th><th>创建时间</th></tr></thead><tbody>';
+      (data.reports || []).forEach(function (report) {
+        html += '<tr><td><code>' + esc(report.id) + '</code></td><td>' + esc(report.reason)
+          + '</td><td><code>' + esc(report.reporter_id) + '</code></td>'
+          + '<td><code>' + esc(report.target_user_id) + '</code></td>'
+          + '<td><span class="badge ' + esc(report.status) + '">' + esc(report.status) + '</span></td>'
+          + '<td>' + (report.has_detail ? '是' : '否') + '</td>'
+          + '<td>' + esc(report.evidence_count) + '</td>'
+          + '<td>' + esc(fmtTime(report.created_at)) + '</td></tr>';
+      });
+      html += '</tbody></table>';
+      if (!data.reports || !data.reports.length) html = '<div class="empty">没有举报。</div>';
+      $('reports-body').innerHTML = html;
+    }).catch(function (error) {
+      $('reports-body').innerHTML = '';
+      notice('reports-notice', notConnected(error, '举报队列未接入'));
+    });
+  }
+
+  var reportsForm = $('reports-form');
+  if (reportsForm) {
+    reportsForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      loadReports();
     });
   }
 

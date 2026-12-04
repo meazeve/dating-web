@@ -40,6 +40,8 @@ function loadContract(env = process.env) {
       supportListTickets: `${prefix}support_list_tickets`,
       supportTicketDetail: `${prefix}support_ticket_detail`,
       supportReply: `${prefix}support_reply`,
+      // 举报队列（只读 + 审计，support / super_admin；无处置权）。
+      supportReportQueue: `${prefix}support_report_queue`,
       listRoles: `${prefix}list_roles`,
       grantRole: `${prefix}grant_role`,
       revokeRole: `${prefix}revoke_role`,

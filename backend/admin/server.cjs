@@ -25,6 +25,8 @@ const COOKIE_NAME = 'admin_sid';
 const MAX_BODY_BYTES = 64 * 1024;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REASON_MAX = 500;
+// 举报状态与 mvp_report 的 check 约束一致；客服只读，不提供处置动作。
+const REPORT_STATUSES = ['open', 'reviewing', 'actioned', 'dismissed'];
 
 // 所有响应都带这些头。noindex 是防收录，不是安全边界。
 const BASE_HEADERS = {
@@ -367,6 +369,7 @@ function createAdminServer(options = {}) {
       model_config_writable: config.modelConfigWritable,
       ticket_states: STATES,
       ticket_priorities: PRIORITIES,
+      report_statuses: REPORT_STATUSES,
       purposes: PURPOSES,
       known_roles: ROLES,
     });
@@ -875,6 +878,25 @@ function createAdminServer(options = {}) {
     });
   }
 
+  // 举报队列（只读）：客服能看举报的最小字段，每次调用由数据库写 report_queue_view 审计。
+  // 这里**没有**任何写接口——warn/suspend/ban/dismiss 仍由产品 API 的超管/ops 执行，
+  // 避免把 support 映射成产品 API 的 ops 而扩大权限面。
+  async function handleReportsList(ctx) {
+    const { res, session, url } = ctx;
+    const status = url.searchParams.get('status');
+    if (status && !REPORT_STATUSES.includes(status)) {
+      return json(res, 400, { error: 'bad_request', message: '未知举报状态' });
+    }
+    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50) || 50));
+    const rows = await store.reports.queue(session.accessToken, { status: status || null, limit });
+    return json(res, 200, {
+      reports: Array.isArray(rows) ? rows : [],
+      audited: '数据库已写 report_queue_view 审计',
+      // 明确告知前端：这里只读，处置走产品 API 超管。
+      readonly: true,
+    });
+  }
+
   async function handleTicketReply(ctx) {
     const { res, session, params, body } = ctx;
     if (!UUID_PATTERN.test(params.id)) return json(res, 400, { error: 'bad_request', message: 'id 格式不合法' });
@@ -942,6 +964,8 @@ function createAdminServer(options = {}) {
 
   route('GET', '/api/users', 'user.read', handleUsersList);
   route('GET', '/api/users/:id', 'user.read', handleUserDetail);
+
+  route('GET', '/api/reports', 'report.read', handleReportsList);
 
   route('GET', '/api/tickets', 'ticket.read', handleTicketsList);
   route('GET', '/api/tickets/:id', 'ticket.read', handleTicketDetail);

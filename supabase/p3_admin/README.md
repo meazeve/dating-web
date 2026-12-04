@@ -1,6 +1,12 @@
 # P3 运维后台 + 客服后台（`p3_admin`）— 使用说明
 
-状态：**契约草案 + 迁移草案，未在任何 Supabase 实例执行**。本轮只完成离线静态校验与验证脚本编写。
+状态（2026-12-04 更新）：**本地 real 栈 `local-p1` 已执行 001 + 002，离线静态校验 256/256 通过；云端项目尚未部署任何 P3 表/RPC**。
+
+证据等级（不混用）：
+- `001_admin.sql` / `002_admin_audit_enum_fix.sql`：已在**本地** `supabase_db_local-p1` 执行；002 的枚举修复已用真实 INSERT 实测（旧库 23514 → 补丁后成功）。
+- 静态校验：`python verify_p3_static.py` 256/256 通过（含审计 action / target_type 双向漂移防护）。
+- 真实越权验证 `verify_p3_api.py`：**未执行**（需超管账号口令，不猜、不写入仓库）。
+- 云端（`lmwtuduhxjsfqljlnabc.supabase.co`）：只读探测到 8 张 P3 表全 404、`p3_*` RPC 全 PGRST202 → **未部署**。
 
 ---
 
@@ -44,8 +50,9 @@ docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -c "notify pgrs
 | 文件 | 作用 | 已执行？ |
 |---|---|---|
 | `契约.md` | 表清单、授权矩阵、设计决策、工单状态机、审计动作、证据等级、待决策项 | — |
-| `001_admin.sql` | 7 张表 + 守卫触发器 + 22 个 RPC + 表级权限 + RLS（幂等，可重复执行） | **否**，仅静态检查 |
-| `verify_p3_static.py` | 离线静态校验（不连库、不发网络请求） | **是**（结果见下） |
+| `001_admin.sql` | 8 张表（含 `llm_provider_registry`）+ 守卫触发器 + 24 个 RPC + 表级权限 + RLS（幂等，可重复执行） | **是**（本地 `local-p1`）；云端否 |
+| `002_admin_audit_enum_fix.sql` | 幂等补丁：把 `provider_registry_change` / `provider_registry` 补进审计 check 枚举（旧库修复必跑） | **是**（本地 `local-p1`，已实测 23514 → 成功） |
+| `verify_p3_static.py` | 离线静态校验（不连库、不发网络请求），256 项 | **是**（结果见下） |
 | `verify_p3_api.py` | 真实实例越权验证（需超管账号 + 匿名 + 普通用户） | **否**，仅 `--dry-run` 自检 |
 
 ## 表与权限速查
@@ -86,10 +93,13 @@ docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -c "notify pgrs
 $env:PYTHONDONTWRITEBYTECODE='1'
 python verify_p3_static.py
 
-# 2. 在目标库执行迁移
+# 2. 在目标库执行迁移（001 → 002 顺序固定，不可只跑其一）
 #    禁止使用 supabase db query（它走 prepared statement，不支持多命令，已踩过坑）
 docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < 001_admin.sql
+docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < 002_admin_audit_enum_fix.sql
 docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -c "notify pgrst, 'reload schema';"
+#    002 是幂等补丁：新库（001 已含新枚举）重复跑无害；旧库（缺枚举）必须跑，
+#    否则 p3_set_provider_registry() 一调用就 23514。
 
 # 3. 引导第一个超级管理员（只能经 psql，service_role 无此权限）
 #    先在 Supabase Auth 里建好账号并拿到 user_id，然后：

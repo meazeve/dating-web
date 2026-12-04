@@ -21,6 +21,8 @@ const PERMISSIONS = {
   // 客服侧
   'ticket.read': ['support', 'super_admin'],
   'ticket.write': ['support', 'super_admin'],
+  // 举报队列只读：客服可看，但不含处置权（warn/suspend/ban/dismiss 走产品 API 超管）。
+  'report.read': ['support', 'super_admin'],
   // 运维侧
   'model.read': ['ops', 'super_admin'],
   'model.write': ['ops', 'super_admin'],

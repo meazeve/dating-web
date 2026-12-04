@@ -45,6 +45,23 @@ function createFakeStore(options = {}) {
     bans: [],
     audit: [],
     events: [],
+    // 举报队列（只读）：字段与 p3_support_report_queue 的输出一致，不含 email / detail 原文。
+    reports: [
+      {
+        id: '33333333-cccc-4ccc-8ccc-333333333333',
+        reporter_id: END_USER_ID,
+        target_user_id: SUPPORT_ID,
+        reason: 'spam',
+        has_detail: true,
+        evidence_count: 0,
+        status: 'open',
+        resolution: null,
+        resolution_action: null,
+        handled_by: null,
+        created_at: '2026-12-04T00:00:00.000Z',
+        updated_at: '2026-12-04T00:00:00.000Z',
+      },
+    ],
     tickets: [
       {
         id: '11111111-aaaa-4aaa-8aaa-111111111111',
@@ -163,6 +180,20 @@ function createFakeStore(options = {}) {
         return { user_id: userId, role };
       },
     },
+    // 举报队列只读：support / super_admin，ops 无权限（与数据库 RPC 一致）。
+    reports: {
+      async queue(accessToken, { status, limit }) {
+        guard('reports');
+        const actor = requireRole(accessToken, ['support', 'super_admin']);
+        audit(actor, 'report_queue_view', 'report', null, null,
+          { status: status || null, limit: limit || 50 }, null);
+        return state.reports
+          .filter(row => !status || row.status === status)
+          .slice(0, limit || 50)
+          .map(row => ({ ...row }));
+      },
+    },
+
     tickets: {
       async list(accessToken, { status, limit }) {
         guard('tickets');

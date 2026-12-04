@@ -164,6 +164,17 @@ function createStore({ supabaseUrl, secretKey, anonKey, contract, fetchImpl = fe
       },
     },
 
+    // 举报队列：只读。RPC 内校验 support / super_admin，每次调用写 report_queue_view 审计。
+    // 本层不提供处置方法——warn/suspend/ban/dismiss 由产品 API 的超管/ops 执行。
+    reports: {
+      async queue(accessToken, { status, limit } = {}) {
+        return rpc(contract.rpc.supportReportQueue, {
+          p_status: status || null,
+          p_limit: limit,
+        }, accessToken);
+      },
+    },
+
     bans: {
       async list(accessToken) {
         return rpc(contract.rpc.listBans, {}, accessToken);
