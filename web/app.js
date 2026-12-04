@@ -213,9 +213,14 @@ function renderAuth(initialStatus) {
   KB.onSdkChange = () => { if (document.querySelector('.auth-shell')) renderAuth(); };
 }
 
-/* 离线演示：只渲染原型页面，不请求 Supabase/API。
-   用于「未配置」「SDK 加载失败」「API 不可用但想继续看页面」三种降级。 */
+/* ---------- 演示/游客入口 ----------
+ * "浏览演示页面" 按钮 → 进入演示登录态（user/user），所有读方法返回假数据、写方法静默。
+ * boot() 里未登录也能进 home（游客态），不再强制跳登录页。
+ * 需要身份的操作点 toast 提示 → renderAuth()。 */
+
+/* 离线演示：原型页面 + 演示账号登录态。不请求 Supabase/API。 */
 function enterDemoMode(reason) {
+  window.enterDemoLogin?.();
   window.DEMO_MODE = true;
   window.APP_MODE = 'demo';
   window.SCREENS.forEach(s => { if (window.DemoHtml && window.DemoHtml[s.id]) s.html = window.DemoHtml[s.id]; });
@@ -223,12 +228,11 @@ function enterDemoMode(reason) {
   state.active = 'home';
   state.history = [];
   openScreen('home', false);
-  /* openScreen 会清页面级横幅，所以演示横幅在渲染后设置 */
   state.banner = {
-    text: reason || '离线演示模式：未连接 Supabase / 产品 API，页面人物与对话均为样例数据。',
+    text: reason || '离线演示模式：未连接 Supabase / 产品 API，页面人物与对话均为样例数据。点右上角「退出登录」可回到登录页。',
     kind: 'warn',
-    action: '重新加载',
-    reload: true,
+    action: '回到登录',
+    reload: false,
     sticky: true
   };
   render();
@@ -286,9 +290,9 @@ function profileContent() {
         ${chips ? `<div class="section-title">兴趣标签</div><div class="tag-list static">${chips}</div>` : ''}
 
         <div class="section-title">关于我</div>
-        <div class="text-block readonly">${p.intro?.trim() ? esc(p.intro) : '<span class="muted">还没写，点「编辑资料」补充</span>'}</div>
+        <div class="text-block readonly">${p.intro?.trim() ? esc(p.intro) : '<span class="muted">还没有写关于我，快来补充吧</span>'}</div>
         <div class="section-title">我想认识的人</div>
-        <div class="text-block readonly">${p.expect?.trim() ? esc(p.expect) : '<span class="muted">还没写，点「编辑资料」补充</span>'}</div>
+        <div class="text-block readonly">${p.expect?.trim() ? esc(p.expect) : '<span class="muted">还没有写择偶偏好，快来补充吧</span>'}</div>
 
         <div class="kb-head"><h2>我的照片库</h2><button class="btn btn-soft btn-sm" id="kb-upload-btn">＋ 上传</button></div>
         <input type="file" id="kb-file" multiple hidden accept="image/jpeg,image/png,image/webp,image/gif">
@@ -504,6 +508,18 @@ function render() {
 
 document.addEventListener('click', e => {
   if (e.target.closest('[data-banner-action]')) {
+    if (state.banner && state.banner.action === '去登录') {
+      renderAuth();
+      return;
+    }
+    if (state.banner && state.banner.action === '回到登录') {
+      try { window.KB?.signOut?.(); } catch (_) {}
+      window.DEMO_MODE = false;
+      window.APP_MODE = 'cloud';
+      window.SCREENS.forEach(s => { window.DemoHtml && window.DemoHtml[s.id] && (s.html = window.DemoHtml[s.id]); });
+      renderAuth();
+      return;
+    }
     if (state.banner && state.banner.reload) { location.reload(); return; }
     window.RealFlow?.onBannerAction?.();
     return;
@@ -587,11 +603,19 @@ async function boot() {
     openScreen((result && result.entry) || 'home', false);
     return;
   }
-  /* 3) 正常云端模式：Supabase 会话 + 产品 API */
+  /* 3) 正常云端模式：Supabase 会话 + 产品 API；无会话时游客态进 home */
   let session;
   try { session = await KB.restore(); }
-  catch (_) { renderAuth('无法恢复登录，请检查网络后刷新。'); return; }
-  if (!session) { renderAuth(); return; }
+  catch (_) { /* SDK 彻底不可用，进演示模式 */ enterDemoMode('登录服务加载失败，已进入离线演示模式。'); return; }
+
+  if (!session) {
+    /* 游客态：不再强制 renderAuth，让用户先浏览。需要身份时才弹登录。 */
+    window.RealFlow?.bootstrapGuest?.();
+    state.banner = { text: '游客模式：浏览后可在登录页选择「user / user」进入演示，或注册真实账号。', kind: 'info', action: '去登录', sticky: false };
+    openScreen('home', false);
+    return;
+  }
+
   let entry = 'home';
   if (window.RealFlow && typeof window.RealFlow.bootstrap === 'function') {
     /* 真实接口启动：GET /api/me → 补授权 → GET /api/profile，并决定落点页面 */
@@ -646,9 +670,9 @@ async function refreshFiles() {
     </div>
   </section>`;
   const dates = findScreen('dates');
-  if (dates) dates.html = () => `<section class="records-refined"><header class="records-heading"><h1>约会</h1></header><div class="records-empty-state"><div class="records-empty-mark">${ICON('calendar', 30)}</div><h2>约会服务正在准备</h2><p class="muted">服务接入后，你可以在这里查看和安排约会。</p><button class="btn btn-outline" data-go="home">返回心动</button></div></section>`;
+  if (dates) dates.html = () => `<section class="records-refined"><header class="records-heading"><h1>约会</h1></header><div class="records-empty-state"><div class="records-empty-mark">${ICON('calendar', 30)}</div><h2>还没有确定的约会</h2><p class="muted">匹配成功后，双方确认方案就会出现在这里，快来看看吧。</p><button class="btn btn-outline" data-go="home">返回心动</button></div></section>`;
   const records = findScreen('records');
-  if (records) records.html = () => `<section class="records-refined"><header class="records-heading"><h1>记录</h1></header><div class="records-empty-state"><div class="records-empty-mark">${ICON('message', 30)}</div><h2>匹配记录正在准备</h2><p class="muted">匹配服务接入后，你可以在这里查看记录。</p><button class="btn btn-outline" data-go="home">返回心动</button></div></section>`;
+  if (records) records.html = () => `<section class="records-refined"><header class="records-heading"><h1>记录</h1></header><div class="records-empty-state"><div class="records-empty-mark">${ICON('message', 30)}</div><h2>还没有匹配记录</h2><p class="muted">首次匹配后，聊天记录和见面意向就会出现在这里，快来匹配吧。</p><button class="btn btn-outline" data-go="home">返回心动</button></div></section>`;
   const me = findScreen('me');
   if (me) { me.html = profileContent; me.title = '我的资料'; me.nav = '我的资料'; }
   window.SCREENS.push({ id: 'profile-edit', group: 'account', title: '编辑资料', route: 'profile-edit', nav: '编辑资料', back: true, tab: 'me', html: editContent });

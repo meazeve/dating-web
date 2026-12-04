@@ -485,7 +485,7 @@
     </section>`;
     if (phase !== 'waiting') return scanning;
     return `<section class="stack matching-page matching-refined">
-      <header class="matching-heading"><h1>本周还没有<br>新的匹配结果</h1></header>
+      <header class="matching-heading"><h1>还没有<br>新的匹配结果</h1></header>
       <div class="soft-card stack-sm">
         <div class="row between"><strong class="small">当前状态</strong>${statusTag('等待中')}</div>
         <p class="small muted">匹配按周期在后台运行。有合适的人时，结果会出现在这里，也会发通知给你。</p>
@@ -1007,8 +1007,8 @@
     if (status !== 'ready') return `<div class="stack">${D.head('我的约会')}${tabs}${loadingBlock('正在读取你的约会…')}</div>`;
     const items = (RS.data[key] && RS.data[key].items) || [];
     if (!items.length) {
-      const emptyText = key === 'datesUpcoming' ? '还没有确定的约会<br>双方确认时间和地点后，约会就会出现在这里。'
-        : key === 'datesCompleted' ? '还没有已完成的约会。' : '没有已取消的约会。';
+      const emptyText = key === 'datesUpcoming' ? '还没有确定的约会<br>双方确认时间和地点后，约会就会出现在这里，快来约吧。'
+        : key === 'datesCompleted' ? '还没有已完成的约会，快去赴约吧。' : '还没有已取消的约会。';
       return `<div class="stack dates-empty-page">${D.head('我的约会')}${tabs}
         <section class="dates-empty-state"><div class="dates-empty-art" aria-hidden="true"><div class="dates-empty-orbit"></div><div class="dates-empty-calendar">${ICON('calendar', 42)}</div><span class="dates-empty-heart">${ICON('heart', 16)}</span></div>
         <h2>${key === 'datesUpcoming' ? '还没有确定的约会' : '这里是空的'}</h2><p>${emptyText}</p>
@@ -1310,7 +1310,7 @@
       return `<section class="records-refined records-is-empty">
         <header class="records-heading"><h1>记录</h1></header>
         <div class="records-empty-state"><div class="records-empty-mark">${ICON('message', 30)}</div>
-        <h2>还没有匹配记录</h2><p>匹配后的见面意向和安排进度，<br>会在这里记录。</p>
+        <h2>还没有匹配记录</h2><p>匹配后的见面意向和安排进度，<br>会在这里记录，快来匹配吧。</p>
         <button class="btn btn-outline" data-go="home">返回心动</button></div>
       </section>`;
     }
@@ -1353,7 +1353,7 @@
     if (RS.status.feedbackList === 'offline') return offlineBlock('feedback');
     if (!target) {
       return emptyBlock({
-        icon: 'message', title: '暂时没有待反馈的约会',
+        icon: 'message', title: '还没有待反馈的约会',
         text: '约会完成后，这里会出现反馈入口。',
         actions: '<button class="btn btn-outline" data-go="feedback-list">我的反馈</button>'
       });
@@ -1474,7 +1474,7 @@
           <p class="small muted">${esc(fmtWhen(feedback.createdAt))} · ${feedback.safety === 'unsafe' ? '反馈让我不安' : '过程安全'}${feedback.rating ? ` · 评分 ${feedback.rating}/5` : ''}</p>
           ${feedback.note ? `<p class="small muted">${esc(feedback.note)}</p>` : ''}
         </div>`;
-      }).join('') : '<p class="small muted">还没有提交过反馈。</p>'}
+      }).join('') : '<p class="small muted">还没有提交过反馈，约会完成后快来填吧。</p>'}
       <button class="btn btn-ghost" data-retry="feedbackList">刷新</button>
     </div>`;
   }
@@ -1519,7 +1519,7 @@
         <div class="row between"><strong class="small">${esc(n.title || n.type)}</strong><span class="tag">${n.readAt ? '已读' : '未读'}</span></div>
         <p class="small muted">${esc(n.body || '')}</p>
         <p class="tiny muted">${esc(fmtWhen(n.createdAt))}</p>
-      </button>`).join('') : '<p class="small muted">还没有通知。</p>'}
+      </button>`).join('') : '<p class="small muted">还没有通知，稍后再来看看吧。</p>'}
       <div class="action-pair">
         <button class="btn btn-outline" id="notif-read-all" ${unread ? '' : 'disabled'}>全部标为已读</button>
         <button class="btn btn-soft" data-retry="notifications">刷新</button>
@@ -2103,16 +2103,25 @@
     };
   }
 
-  /* 401：回登录页，不静默失败 */
+  /* 401：游客态弹登录（用户主动触发），已登录过期也弹登录 */
   window.onApiUnauthorized = () => {
-    try { window.renderAuth(); } catch (_) {}
-    toast('登录已过期，请重新登录');
+    const guest = KB.guestMode;
+    toast(guest ? '请先登录或注册' : '登录已过期，请重新登录');
+    try { window.renderAuth(guest ? '' : '登录已过期，请重新登录。'); } catch (_) {}
   };
   window.addEventListener('api:unauthorized', () => window.onApiUnauthorized());
 
   /* 横幅动作：重新连接 */
   window.RealFlow = {
     bootstrap,
+    /* 游客态启动：不调任何 API，直接把各页设为 idle，让页面渲染空态占位 */
+    bootstrapGuest() {
+      RS.status.home = 'idle';
+      RS.status.profile = 'idle';
+      RS.status.matching = 'idle';
+      RS.status.datesUpcoming = 'idle';
+      RS.status.feedbackList = 'idle';
+    },
     /* 横幅上的「重新连接」：清掉缓存状态后重试当前页对应的数据 */
     onBannerAction: async () => {
       setBanner(null);

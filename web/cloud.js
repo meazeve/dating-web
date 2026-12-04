@@ -329,5 +329,58 @@ window.KB = {
   }
 };
 
+/* ---------- 演示账号系统 ----------
+ * 当 Supabase SDK 不可用（网络/配置问题）时，提供 user / user 演示身份。
+ * 所有读方法返回假/空数据，写方法静默（不报错也不落库）。
+ * 用户可浏览所有公开页面、看到"还没有...快来..."的占位；
+ * 点到需要身份的写操作时 toast 提示演示模式。
+ * 登录成功后自动切换回真实 KB。 */
+const DEMO_USER = {
+  session: { user: { id: 'demo-user', email: 'user', aud: 'demo', role: 'authenticated' }, access_token: 'demo-token' },
+  profile: {
+    user_id: 'demo-user', display_name: '小演', gender: 'female', city: '上海',
+    occupation: '设计师', tags: ['散步', '看展', '摄影'],
+    intro: '我喜欢周末去苏州河边散步，看到好看的展也会冲去。',
+    expect: '希望对方沟通顺畅，生活节奏不要完全相反。',
+    relationship_status: ['long_term'], gender_preference: ['male'],
+    onboarding_completed: true, profile_version: 1
+  },
+  files: [],
+  qa: []
+};
+function demoWrap() {
+  KB.mode = 'demo';
+  KB.session = DEMO_USER.session;
+  KB.displayName = () => '小演（演示）';
+  /* 保存原始方法，让它们自动走"演示模式友好降级" */
+  if (!KB.__orig) {
+    KB.__orig = {
+      loadProfile: KB.loadProfile, saveProfile: KB.saveProfile,
+      listFiles: KB.listFiles, uploadFiles: KB.uploadFiles,
+      listQA: KB.listQA, addQA: KB.addQA, deleteQA: KB.deleteQA,
+      signOut: KB.signOut
+    };
+  }
+  KB.loadProfile = async () => DEMO_USER.profile;
+  KB.saveProfile = async () => DEMO_USER.profile; /* 演示模式下不报错，只是不落库 */
+  KB.listFiles = async () => DEMO_USER.files;
+  KB.uploadFiles = async () => { throw new Error('演示模式下不能上传照片，请先登录'); };
+  KB.signedUrl = async () => null;
+  KB.listQA = async () => DEMO_USER.qa;
+  KB.addQA = async () => ({ id: 'demo-q', question: arguments[0], answer: arguments[1] });
+  KB.deleteQA = async () => true;
+  /* signOut 在演示模式下清掉假 session，回到 renderAuth 让用户选择 */
+  KB.signOut = async () => { KB.mode = 'cloud'; KB.session = null; };
+}
+window.enterDemoLogin = function () { demoWrap(); boot(); };
+
+/* ---------- 游客态：未登录也能浏览 ----------
+ * KB.guestMode 标识当前没有 Supabase 会话。
+ * 所有依赖 session 的方法在未登录时抛错，上层（real-flow.js）捕获后弹登录。 */
+Object.defineProperty(KB, 'guestMode', {
+  get() { return !this.session && this.configured; },
+  configurable: true
+});
+
 /* 若页面/测试里已经加载了 SDK，保持原有行为：立刻建 client 并监听登录态；否则等登录时按需加载 */
 getClient();

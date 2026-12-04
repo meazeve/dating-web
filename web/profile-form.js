@@ -113,7 +113,7 @@
     const list = document.getElementById('tag-list');
     if (!list) return;
     list.innerHTML = tags.map((t, i) => `<span class="tag-chip">${esc(t)}<button type="button" class="tag-remove" data-tag-index="${i}" aria-label="移除标签 ${esc(t)}">×</button></span>`).join('')
-      || '<span class="tiny muted">还没有标签，上面输入或点下面的推荐</span>';
+      || '<span class="tiny muted">还没有添加标签，快来上面输入或点推荐吧</span>';
     const count = document.getElementById('tag-count');
     if (count) count.textContent = `已选 ${tags.length}/12 个`;
     const input = document.getElementById('tag-input');
