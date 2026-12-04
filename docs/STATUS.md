@@ -107,9 +107,9 @@ $ node supabase/p2_onboarding/onboarding.test.cjs
 | 云端 Supabase 密钥 | **云端阻塞** | `SUPABASE_URL`、`SUPABASE_ANON_KEY`、`SUPABASE_SERVICE_ROLE_KEY`、`SUPABASE_SECRET_KEY`、`P1_EXPECT_PROJECT_REF` 全部 absent |
 | Supabase CLI | **未安装** | `supabase: command not found` |
 | Docker daemon | 可达 | `docker info` 返回 ServerVersion `29.7.2` |
-| 本地 Supabase 栈 | **未验证** | 无 CLI，未启动；不能把 Docker 可达当成栈可用 |
-| 产品 API | **未验证（未实现）** | `backend/api/server.cjs` 尚未创建；`npm run api` 不可用 |
-| E2E | **未验证（未实现）** | `backend/scripts/e2e.cjs` 尚未创建；`npm run e2e` 不可用 |
+| 本地 Supabase 栈 | **已可用（`local-p1`）** | Kong/PostgREST/Auth `127.0.0.1:54321`；P4 `001`/`003` 已应用到本机库；见 §9 |
+| 产品 API | **已实现** | `backend/api/server.cjs`；`npm run api` 可用 |
+| E2E | **已实现并通过** | `backend/scripts/e2e.cjs`；memory 69/69、本地栈 69/69（见 §8/§9） |
 | 真实 LLM 网络 | **未验证** | 只有 fake fetch 单测；无真实模型调用 |
 | 真实内容安全 | **未验证（未接入）** | 无服务商；只有规则 + 人工队列设计 |
 | 生产部署 | 非目标 | 不涉及 |
@@ -212,5 +212,82 @@ RESULT: PASS
 2. `supabase_driver_smoke.cjs` 未连本地栈重跑。
 3. 主链路为 memory + mock LLM 证据；**真实 LLM 对话质量未验证**（仍待智谱 key）。
 4. 每周一定时调度（`matching.cadence`）尚无调度进程，仅支持 admin 手动触发。
+
+---
+
+## 9. M4 真实 LLM 接入（代码就绪，真实调用待密钥）
+
+新增接线：
+
+| 文件 | 作用 |
+|---|---|
+| `backend/llm/engine-llm.cjs` | 把 `backend/llm` 的 client 适配成引擎的 `llm.complete` 契约：purpose 映射（onboarding_turn→extract、dialogue.*→dialogue、reason_card→reason_card）、容错 JSON 解析（裸/围栏/带说明）、usage 统一为 snake_case |
+| `backend/llm/env-file.cjs` | 零依赖 `.env` 加载（仓库根 `.env`，gitignored；process.env 优先） |
+| `backend/bootstrap/runtime.cjs` | `LLM_PROVIDER` 三态：未设置→null（降级）、`mock`→mock、`zhipu`/`deepseek`/`local`→真实 provider |
+| `backend/api/server.cjs` | 启动时合并仓库根 `.env`（仅本地开发） |
+
+证据等级：**已执行验证（离线部分）**
+
+```text
+$ node --test backend/llm/engine-llm.test.cjs
+ℹ tests 6  pass 6  fail 0     # purpose 映射 / JSON 解析 / 鉴权请求体 / 返回契约 / 缺密钥报错 / .env 解析
+
+$ node backend/scripts/e2e.cjs
+E2E driver=memory checks=69 PASS=69 FAIL=0     # mock 分支无回归
+
+$ LLM_PROVIDER=zhipu（无 key）node backend/api/server.cjs
+[api] 启动自检失败：[llm/config] ZHIPU_API_KEY is required to use provider "zhipu"
+exit=1                                        # 缺密钥时启动即失败、不发请求
+
+$ npm test
+ℹ tests 503  pass 503  fail 0
+```
+
+**未验证（阻塞）**：真实智谱调用（health/chat）、真实对话质量、token 成本计量。
+启用方式：在仓库根 `.env` 写入 `ZHIPU_API_KEY=...` 与 `LLM_PROVIDER=zhipu`，然后
+`node backend/scripts/doctor.mjs --live`（健康检查）与 `LLM_PROVIDER=zhipu node backend/scripts/e2e.cjs`（全链路真实对话）。
+禁止把密钥写进仓库或提交。
+
+
+---
+
+## 9. 本地真实栈端到端（2026-12-04，supabase driver + Kong/PostgREST/Auth）
+
+证据等级：**已执行验证（本地 `local-p1` 栈，非云端）**。URL 取自 `local-p1/supabase/config.jsonc` 的 `api.port`；
+service_role key 只在进程内由本地 `supabase_auth_local-p1` 容器的 JWT secret 现场签发，**未打印、未落盘、未写入本文件**。
+
+```text
+$ E2E_DRIVER=supabase node backend/scripts/e2e.cjs
+e2e: 已清理本轮创建的 4 个本地 auth 用户（级联业务数据）
+E2E driver=supabase checks=69 PASS=69 FAIL=0 用时 6.1s
+RESULT: PASS
+```
+
+覆盖同一份 69 条断言的完整闭环：双用户资料确认 → opt-in → admin 匹配 → match_card 低敏投影 → 双方 accept →
+幂等重放 → 约会提案/选择/确认/完成 → 反馈 → 举报/拉黑 → 通知。跑完按 id 删除本轮 4 个 auth 用户（A/B/admin/非参与者），
+业务数据随 `on delete cascade` 清理；`mvp_matching_run` 先按 runId 删除，库内本轮残留为 0（审计行除外，见下）。
+
+为让真实栈可跑，本轮做的三件事（都在脚本/本地库内，未改迁移文件）：
+
+| # | 事项 | 说明 |
+|---|---|---|
+| 1 | `E2E_DRIVER=supabase` 自举 | 缺 env 时从 `local-p1/supabase/config.jsonc` 取 URL；key 由本地 auth 容器 JWT secret 现场签发；`127.0.0.1/localhost` 之外直接拒绝 |
+| 2 | 真实鉴权用户 | `mvp_*` 对 `auth.users` 有外键，脚本用 GoTrue admin 现场创建 A/B/admin/非参与者四个用户，结束时删除 |
+| 3 | 本地库补齐 | 对 `local-p1` 应用 `supabase/p4_mvp/003_match_optin.sql`，并重放 `001_mvp.sql` 中更新后的 `peer_projection`（本地库此前是旧版，仍带"需先完成表态"闸门） |
+
+命令（只动本地库，不碰云端）：
+
+```bash
+docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/p4_mvp/003_match_optin.sql
+# 重放 001 中 peer_projection 一段（该段 DROP+CREATE，幂等），随后 notify pgrst, 'reload schema'
+```
+
+仍未验证项（不因本次通过而消失）：
+
+1. **云端 Supabase**：仍未连接；本地通过 ≠ 云端通过。
+2. **真实 LLM**：全链路仍是 mock LLM，对话质量/判据抽取未验证。
+3. **浏览器/H5 真机**：未跑真实浏览器 E2E（Selenium/Playwright 均未接入）。
+4. 审计日志为 append-only：删测试用户后 `mvp_audit_log` 会保留指向已删用户的 `actor_id`（设计如此，见 `001_mvp.sql` §392 注释），未清理。
+
 
 

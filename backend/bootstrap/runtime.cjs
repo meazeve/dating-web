@@ -170,6 +170,23 @@ function withLlmGuard(engine, llm) {
   return wrapped;
 }
 
+/**
+ * 按 LLM_PROVIDER 选择 LLM 实现：
+ *   - 未设置      → null（引擎降级；onboarding 报 NOT_IMPLEMENTED，matching 跳过对话）
+ *   - 'mock'      → 确定性 mock（测试/E2E）
+ *   - 'zhipu' / 'deepseek' / 'local' → 真实 provider（backend/llm 接入层）
+ * 真实 provider 缺密钥时抛 `[llm/config] ...`，由启动自检转成清晰报错。
+ */
+function createLlmFromEnv(env, options) {
+  const opts = options || {};
+  const provider = String((env && env.LLM_PROVIDER) || '').toLowerCase();
+  if (!provider) return null;
+  if (provider === 'mock') {
+    return require('../llm/mock.cjs').createMockLlm({ logger: opts.logger });
+  }
+  return require('../llm/engine-llm.cjs').createEngineLlm(env, { logger: opts.logger });
+}
+
 function createRuntime(options) {
   const opts = options || {};
   const env = opts.env || process.env || {};
@@ -195,9 +212,7 @@ function createRuntime(options) {
   }
   adaptRepositories(repos, { logger });
 
-  const llm = opts.llm || (String(env.LLM_PROVIDER || '').toLowerCase() === 'mock'
-    ? require('../llm/mock.cjs').createMockLlm({ logger })
-    : null);
+  const llm = opts.llm || createLlmFromEnv(env, { logger });
 
   const config = createConfigAccessor({ repos, env });
   const engineConfig = createEngineConfig({ env, snapshot: Object.create(null) });
@@ -301,6 +316,7 @@ function createRuntime(options) {
 module.exports = {
   createRuntime,
   createEngineConfig,
+  createLlmFromEnv,
   adaptRepositories,
   normalizeClock,
   EXTRA_CONFIG_KEYS,

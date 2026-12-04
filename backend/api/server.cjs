@@ -15,8 +15,10 @@
  */
 
 const http = require('node:http');
+const path = require('node:path');
 const { createRuntime } = require('../bootstrap/runtime.cjs');
 const { seedConfirmedProfile } = require('../bootstrap/seed.cjs');
+const { loadEnvFile } = require('../llm/env-file.cjs');
 
 /**
  * 内存驱动的演示画像（2 个用户）。经 `seedConfirmedProfile` 写入，
@@ -126,7 +128,9 @@ function buildDependencies(env, opts) {
 }
 
 async function main() {
-  const env = process.env;
+  // 先读仓库根 .env（gitignored），process.env 优先；只用于本地开发。
+  const fileEnv = loadEnvFile(path.join(__dirname, '..', '..', '.env'));
+  const env = Object.assign({}, fileEnv, process.env);
   let runtime;
   try {
     runtime = buildDependencies(env);
