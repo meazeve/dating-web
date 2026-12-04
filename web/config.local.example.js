@@ -1,30 +1,38 @@
 /*
- * 本地配置示例 —— 复制为 config.local.js 后填写。config.local.js 已被 .gitignore 忽略。
+ * 配置示例 —— 复制为 config.local.js 后填写。config.local.js 已被 .gitignore 忽略。
  *
  * 绝不写入 service_role key、JWT signing secret、数据库密码或任何云端密钥。
- * 这里只放「本地 Supabase 隔离栈」或「测试项目」的公开 anon / publishable key；
+ * 这里只放 Supabase 项目的公开 anon / publishable key；
  * 它本来就会发到浏览器，不是秘密，但仍不应把真实项目的 key 提交进仓库。
  *
- * 默认本地地址（supabase start -x edge-runtime,imgproxy）：
- *   Supabase API      http://127.0.0.1:54321
- *   产品 API（Node）  http://127.0.0.1:8787
+ * === 三套环境参考 ===
  *
- * 也可用页面参数临时覆盖：
- *   http://127.0.0.1:8000/?supabase=http://127.0.0.1:54321&api=http://127.0.0.1:8787
- *   ?datingApi= 是本文件的显式覆盖（优先）；
- *   ?api= 推荐留给 api-client.js 自行解析 —— 它会过滤掉等于 SUPABASE_CONFIG.url 的值，
- *   避免把 Supabase 地址误当产品 API。若要固定业务 API，请用 ?datingApi=。
+ * 【本地隔离栈】（supabase start -x edge-runtime,imgproxy）
+ *   Supabase API      http://127.0.0.1:54321
+ *   产品 API          http://127.0.0.1:8787
+ *   publishableKey    本地 stack 的 anon key（supabase status 可查）
+ *
+ * 【生产部署 · dating-web】（阿里云 60.205.221.103）
+ *   Supabase URL      https://lmwtuduhxjsfqljlnabc.supabase.co
+ *   产品 API          http://60.205.221.103:8787
+ *   publishableKey    sb_publishable_js_UjVJqONoBDxW0GnJA9Q_7ZwrdjO2
+ *   服务器文件位置    /opt/dating-web/config.local.js
+ *   注意：Supabase Dashboard → Auth → URL Config 必须加允许 http://60.205.221.103:8080
+ *
+ * === 页面参数临时覆盖（不落盘） ===
+ *   http://<host>/?supabase=<supabaseUrl>&datingApi=<apiBase>&anonKey=<anonKey>
+ *   只认 ?datingApi= 作为产品 API 的覆盖键；?api= 由 api-client.js 自行解析。
  */
 (function () {
   var params = new URLSearchParams(window.location.search);
 
   window.SUPABASE_CONFIG = Object.freeze({
-    // 本地隔离栈的 anon key，或测试项目的 publishable key；不要填 service_role。
+    // 本地默认值；生产部署请改成 Supabase 项目 URL（https://...）
     url: params.get('supabase') || 'http://127.0.0.1:54321',
     publishableKey: '<LOCAL_ANON_OR_PUBLISHABLE_KEY>'
   });
 
   // 产品业务 API（backend/api/server.cjs）。所有业务数据走这里，不直接查业务表。
-  // 只认 ?datingApi=；?api= 由 api-client.js 解析并过滤 Supabase 地址，这里不派生，避免把 Supabase 当成业务 API。
+  // 只认 ?datingApi= 作为覆盖键；?api= 由 api-client.js 自行解析并过滤。
   window.DATING_API_BASE = params.get('datingApi') || 'http://127.0.0.1:8787';
 })();
