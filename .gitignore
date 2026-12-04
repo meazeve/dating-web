@@ -60,5 +60,15 @@ local-p1/
 **/.tmp/
 # 批量测试用户夹具的生成物（假邮箱/假手机号，生成器与 README 入库存，产物不入库）
 tools/fixtures/fixtures-under-test/
-# 本地覆盖层（前端密钥覆盖，见 app/.gitignore）
+# 本地覆盖层（前端密钥覆盖，见 web/.gitignore）
 config.local.js
+web/config.local.js
+
+# MVP 后端本地环境（只保留 .env.example）
+backend/**/.env
+
+# 验证/测试报告（可能含账号或运行细节）
+*.report.json
+
+# local-p1 隔离栈与验证产物
+local-p1/

@@ -1,0 +1,18 @@
+{
+  "name": "dating-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "AI 分身交友 MVP：H5 + 零依赖 Node 产品 API + Supabase 数据层",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test backend",
+    "test:web": "node --test web/tests",
+    "api": "node backend/api/server.cjs",
+    "e2e": "node backend/scripts/e2e.cjs"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

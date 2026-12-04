@@ -1,0 +1,499 @@
+'use strict';
+
+/**
+ * 路由：匹配 / 表态 / 约会提案
+ * 契约：MVP_CONTRACT.md §9.7
+ */
+
+const { MATCH_STATUSES, DATE_STATUSES, LIMITS, isoWeekKey } = require('../../core/constants.cjs');
+const { ApiError } = require('../errors.cjs');
+const {
+  assertBoolean,
+  assertEnum,
+  assertInteger,
+  assertIsoDateTime,
+  assertString,
+  assertUuid,
+  parseLimit,
+  queryValue
+} = require('../validate.cjs');
+const {
+  assertParticipant,
+  audit,
+  buildDateView,
+  buildMatchSummary,
+  dateSummary,
+  dialogueSummary,
+  getMatchOr404,
+  isPublished,
+  isTerminal,
+  notify,
+  notImplemented,
+  pagination,
+  peerIdOf,
+  peerProjection,
+  pick,
+  requireConsents
+} = require('../services.cjs');
+const { computeEligibility } = require('./home.cjs');
+
+// ---------------- matching run（admin/ops） ----------------
+
+async function runMatching(ctx) {
+  if (!['admin', 'ops'].includes(ctx.role)) {
+    throw new ApiError('FORBIDDEN', '需要 admin 或 ops 角色');
+  }
+  const body = ctx.body || {};
+  const scope = body.scope === undefined ? 'all' : assertEnum(body.scope, ['all', 'user'], 'scope');
+  const limit = body.limit === undefined ? 50 : assertInteger(body.limit, 'limit', 1, 50);
+  const dryRun = body.dryRun === undefined ? false : assertBoolean(body.dryRun, 'dryRun');
+  let userId = null;
+  if (scope === 'user') {
+    userId = assertUuid(body.userId, 'userId');
+  }
+  const matchingEngine = ctx.engines && ctx.engines.matching;
+  if (!matchingEngine || typeof matchingEngine.run !== 'function') {
+    throw notImplemented('匹配引擎');
+  }
+  const result = await matchingEngine.run({ scope, userId, limit, dryRun, requestId: ctx.requestId });
+  return {
+    runId: result.runId || (result.run && pick(result.run, 'id')) || null,
+    status: result.status || 'succeeded',
+    counts: result.counts || null,
+    skipped: result.skipped || [],
+    startedAt: result.startedAt || null,
+    finishedAt: result.finishedAt || null
+  };
+}
+
+// ---------------- 活跃匹配池（本周窗口） ----------------
+// 产品决策：只有本周主动点「开始匹配」的用户才进候选池。
+
+function currentWeekKey(ctx) {
+  const at = typeof ctx.clock === 'function' ? ctx.clock() : new Date();
+  return isoWeekKey(at);
+}
+
+async function getOptIn(ctx) {
+  const weekKey = currentWeekKey(ctx);
+  const row = typeof ctx.repos.matching.getWeeklyOptIn === 'function'
+    ? await ctx.repos.matching.getWeeklyOptIn({ userId: ctx.userId, weekKey })
+    : null;
+  const eligibility = await computeEligibility(ctx);
+  return {
+    weekKey,
+    optedIn: Boolean(row),
+    optedInAt: row ? pick(row, 'optedInAt', 'opted_in_at') : null,
+    eligibility
+  };
+}
+
+async function optIn(ctx) {
+  const eligibility = await computeEligibility(ctx);
+  if (!eligibility.canMatch) {
+    throw new ApiError('ADMISSION_BLOCKED', '当前不满足入池条件，暂不能开始本周匹配', {
+      reason: eligibility.reason
+    });
+  }
+  if (typeof ctx.repos.matching.optInWeekly !== 'function') {
+    throw notImplemented('活跃匹配池');
+  }
+  const weekKey = currentWeekKey(ctx);
+  const row = await ctx.repos.matching.optInWeekly({ userId: ctx.userId, weekKey });
+  return {
+    weekKey,
+    optedIn: true,
+    optedInAt: row ? pick(row, 'optedInAt', 'opted_in_at') : null
+  };
+}
+
+// ---------------- 读取 ----------------
+
+async function getCurrent(ctx) {
+  const match = await ctx.repos.matching.getCurrentMatch(ctx.userId);
+  if (!match || !isPublished(match)) return { match: null };
+  return { match: await buildMatchSummary({ repos: ctx.repos, match, viewerId: ctx.userId }) };
+}
+
+async function listMatches(ctx) {
+  const status = queryValue(ctx.query, 'status') || 'all';
+  if (!['all', 'active', 'closed'].includes(status)) {
+    throw new ApiError('VALIDATION_ERROR', 'status 必须是 all|active|closed', { field: 'status' });
+  }
+  const { limit, cursor } = pagination(ctx.query);
+  const result = await ctx.repos.matching.listMatches({ userId: ctx.userId, status, limit, cursor });
+  const privileged = ['admin', 'ops'].includes(ctx.role);
+  const items = [];
+  for (const match of result.items || []) {
+    if (!privileged && !isPublished(match)) continue;
+    items.push(await buildMatchSummary({ repos: ctx.repos, match, viewerId: ctx.userId }));
+  }
+  return { items, nextCursor: result.nextCursor || null };
+}
+
+async function getMatch(ctx) {
+  const match = await getMatchOr404(ctx.repos, ctx.params.id);
+  const privileged = ['admin', 'ops'].includes(ctx.role);
+  if (!assertParticipantOrNull(match, ctx.userId) && !privileged) {
+    throw new ApiError('NOT_FOUND', '匹配不存在');
+  }
+  if (!isPublished(match) && !privileged) throw new ApiError('NOT_FOUND', '匹配不存在');
+
+  const peerId = peerIdOf(match, ctx.userId);
+  const revealed = [MATCH_STATUSES.MUTUAL_YES, MATCH_STATUSES.COMPLETED].includes(pick(match, 'status'));
+  const peer = await peerProjection(ctx.repos, ctx.userId, peerId, revealed ? 'after_mutual' : 'match_card');
+
+  const decisions = await ctx.repos.matching.getDecisions(match.id);
+  const mine = decisions.find(decision => pick(decision, 'userId', 'user_id') === ctx.userId);
+  const theirs = decisions.find(decision => pick(decision, 'userId', 'user_id') === peerId);
+  const myDecision = mine ? pick(mine, 'decision') : 'pending';
+  const peerVisible = isTerminal(match) || myDecision !== 'pending';
+
+  const dialogue = await dialogueSummary(ctx.repos, match.id);
+  let messages = [];
+  if (dialogue && ctx.repos.dialogue.listMessages) {
+    const session = await ctx.repos.dialogue.getSession(match.id);
+    if (session) {
+      const rows = await ctx.repos.dialogue.listMessages({ sessionId: pick(session, 'id'), limit: 100 });
+      messages = (rows || []).map(row => ({
+        round: pick(row, 'round'),
+        speaker: pick(row, 'speaker'),
+        content: pick(row, 'content'),
+        createdAt: pick(row, 'createdAt', 'created_at')
+      }));
+    }
+  }
+
+  const date = await ctx.repos.dates.getByMatch(match.id);
+  const dateView = date ? await buildDateView({ repos: ctx.repos, date, viewerId: ctx.userId }) : null;
+  let feedback = { mine: null, peerSubmitted: false };
+  if (date && ctx.repos.feedback) {
+    const dateId = pick(date, 'id');
+    const own = await ctx.repos.feedback.getByDateAndUser({ dateId, userId: ctx.userId });
+    const peerFeedback = await ctx.repos.feedback.getByDateAndUser({ dateId, userId: peerId });
+    feedback = { mine: own || null, peerSubmitted: Boolean(peerFeedback) };
+  }
+
+  if (privileged && !assertParticipantOrNull(match, ctx.userId)) {
+    await audit(ctx.repos, ctx.logger, {
+      actorId: ctx.userId,
+      action: 'admin.match.read',
+      targetType: 'match',
+      targetId: match.id,
+      meta: { role: ctx.role }
+    });
+  }
+
+  return {
+    match: {
+      id: match.id,
+      status: pick(match, 'status'),
+      score: pick(match, 'score') === undefined ? null : pick(match, 'score'),
+      reasons: Array.isArray(match.reasons) ? match.reasons : [],
+      decisionDueAt: pick(match, 'decisionDueAt', 'decision_due_at') || null
+    },
+    me: { userId: ctx.userId, decision: myDecision },
+    peer,
+    dialogue: dialogue
+      ? { status: dialogue.status, rounds: dialogue.rounds, summary: dialogue.summary, messages }
+      : null,
+    date: dateView,
+    feedback
+  };
+}
+
+function assertParticipantOrNull(match, userId) {
+  try {
+    assertParticipant(match, userId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------- 表态 ----------------
+
+async function decide(ctx) {
+  const match = await getMatchOr404(ctx.repos, ctx.params.id);
+  assertParticipant(match, ctx.userId);
+  const body = ctx.body || {};
+  const decision = assertEnum(body.decision, ['accept', 'decline'], 'decision');
+  const reason = body.reason === undefined || body.reason === null
+    ? null
+    : assertString(body.reason, 'reason', { min: 0, max: 200 });
+
+  const before = await ctx.repos.matching.getDecisions(match.id);
+  const mineBefore = before.find(row => pick(row, 'userId', 'user_id') === ctx.userId);
+  if (mineBefore) {
+    if (pick(mineBefore, 'decision') !== decision) {
+      throw new ApiError('DECISION_CLOSED', '已提交过不同表态');
+    }
+    return decisionResult(ctx, match, { replayed: true });
+  }
+  if (isTerminal(match)) throw new ApiError('DECISION_CLOSED', '该匹配已结束');
+  if (pick(match, 'status') !== MATCH_STATUSES.AWAITING_DECISION) {
+    throw new ApiError('MATCH_NOT_ACTIVE', '匹配尚未发布或不在可表态状态');
+  }
+
+  const expiresAt = pick(match, 'decisionDueAt', 'decision_due_at') || null;
+  try {
+    await ctx.repos.matching.setDecision({
+      matchId: match.id,
+      userId: ctx.userId,
+      decision,
+      reason,
+      expiresAt
+    });
+  } catch (error) {
+    if (error && error.code === 'CONFLICT') {
+      throw new ApiError('DECISION_CLOSED', '该匹配已结束或已表态');
+    }
+    if (error && error.code === 'NOT_FOUND') throw new ApiError('NOT_FOUND', '匹配不存在');
+    throw error;
+  }
+
+  const decisions = await ctx.repos.matching.getDecisions(match.id);
+  const peerId = peerIdOf(match, ctx.userId);
+  const mine = decisions.find(row => pick(row, 'userId', 'user_id') === ctx.userId);
+  const peer = decisions.find(row => pick(row, 'userId', 'user_id') === peerId);
+  const myDecision = mine ? pick(mine, 'decision') : 'pending';
+  const peerDecision = peer ? pick(peer, 'decision') : 'pending';
+
+  let nextStatus = pick(match, 'status');
+  let mutual = false;
+  let next = null;
+  let dateId = null;
+
+  if (myDecision === 'accept' && peerDecision === 'accept') {
+    try {
+      const updated = await ctx.repos.matching.updateMatchStatus({
+        matchId: match.id,
+        status: MATCH_STATUSES.MUTUAL_YES,
+        reason: 'mutual_accept'
+      });
+      nextStatus = pick(updated, 'status') || MATCH_STATUSES.MUTUAL_YES;
+    } catch (error) {
+      if (!error || error.code !== 'CONFLICT') throw error;
+      nextStatus = MATCH_STATUSES.MUTUAL_YES;
+    }
+    mutual = true;
+    next = 'date_proposals';
+    const date = await ensureDate(ctx.repos, match.id, ctx.logger);
+    dateId = date ? pick(date, 'id') : null;
+    for (const userId of [match.userA || pick(match, 'user_a'), match.userB || pick(match, 'user_b')]) {
+      await notify(ctx.repos, ctx.logger, {
+        userId,
+        type: 'mutual_yes',
+        title: '你们都想见面',
+        body: '去商量第一次见面吧。',
+        payload: { matchId: match.id, dateId }
+      });
+    }
+  } else if (myDecision === 'decline' || peerDecision === 'decline') {
+    try {
+      const updated = await ctx.repos.matching.updateMatchStatus({
+        matchId: match.id,
+        status: MATCH_STATUSES.DECLINED,
+        reason: 'declined'
+      });
+      nextStatus = pick(updated, 'status') || MATCH_STATUSES.DECLINED;
+    } catch (error) {
+      if (!error || error.code !== 'CONFLICT') throw error;
+      nextStatus = MATCH_STATUSES.DECLINED;
+    }
+    next = 'closed';
+    for (const userId of [match.userA || pick(match, 'user_a'), match.userB || pick(match, 'user_b')]) {
+      await notify(ctx.repos, ctx.logger, {
+        userId,
+        type: 'match_declined',
+        title: '本次匹配结束',
+        body: '这次没有继续，下一轮匹配再见。',
+        payload: { matchId: match.id }
+      });
+    }
+  } else {
+    await notify(ctx.repos, ctx.logger, {
+      userId: peerId,
+      type: 'decision_needed',
+      title: '对方已表态',
+      body: '去看看吧。',
+      payload: { matchId: match.id }
+    });
+  }
+
+  await audit(ctx.repos, ctx.logger, {
+    actorId: ctx.userId,
+    action: 'match.decision',
+    targetType: 'match',
+    targetId: match.id,
+    meta: { decision, status: nextStatus }
+  });
+
+  return {
+    matchId: match.id,
+    status: nextStatus,
+    myDecision,
+    peerDecision: mutual || nextStatus === MATCH_STATUSES.DECLINED ? peerDecision : (peerDecision === 'pending' ? 'pending' : peerDecision),
+    mutual,
+    next,
+    dateId,
+    replayed: false
+  };
+}
+
+async function decisionResult(ctx, match, opts) {
+  const decisions = await ctx.repos.matching.getDecisions(match.id);
+  const peerId = peerIdOf(match, ctx.userId);
+  const mine = decisions.find(row => pick(row, 'userId', 'user_id') === ctx.userId);
+  const peer = decisions.find(row => pick(row, 'userId', 'user_id') === peerId);
+  const myDecision = mine ? pick(mine, 'decision') : 'pending';
+  const mutual = pick(match, 'status') === MATCH_STATUSES.MUTUAL_YES
+    || (myDecision === 'accept' && peer && pick(peer, 'decision') === 'accept');
+  const date = await ctx.repos.dates.getByMatch(match.id);
+  return {
+    matchId: match.id,
+    status: pick(match, 'status'),
+    myDecision,
+    peerDecision: peer ? pick(peer, 'decision') : 'pending',
+    mutual,
+    next: mutual ? 'date_proposals' : 'closed',
+    dateId: date ? pick(date, 'id') : null,
+    replayed: Boolean(opts && opts.replayed)
+  };
+}
+
+/**
+ * mutual_yes 后「预建」约会记录：Lane A 仓储没有 ensureDateForMatch，也不接受
+ * proposerId=null 的空提案。这里只做「有就返回、没有就等提案时再建」，
+ * 不伪造日期，也不让预建失败回滚已经成立的 mutual_yes。
+ */
+async function ensureDate(repos, matchId, logger) {
+  try {
+    if (typeof repos.dates.ensureDateForMatch === 'function') {
+      return await repos.dates.ensureDateForMatch({ matchId });
+    }
+    return await repos.dates.getByMatch(matchId);
+  } catch (error) {
+    if (logger && typeof logger.warn === 'function') {
+      logger.warn('约会记录预建失败（等待提案时创建）', { code: error && error.code });
+    }
+    return null;
+  }
+}
+
+// ---------------- 约会提案 ----------------
+
+async function createProposals(ctx) {
+  const match = await getMatchOr404(ctx.repos, ctx.params.id);
+  assertParticipant(match, ctx.userId);
+  if (pick(match, 'status') !== MATCH_STATUSES.MUTUAL_YES) {
+    throw new ApiError('MATCH_NOT_ACTIVE', '只有 mutual_yes 的匹配可以提案');
+  }
+  await requireConsents(ctx, ['terms', 'privacy']);
+
+  const body = ctx.body || {};
+  const rawProposals = body.proposals;
+  if (!Array.isArray(rawProposals)) {
+    throw new ApiError('VALIDATION_ERROR', 'proposals 必须是数组', { field: 'proposals' });
+  }
+  const min = await ctx.config.getNumber('date.proposals_min', 'min', LIMITS.DATE_PROPOSALS_MIN);
+  const max = await ctx.config.getNumber('date.proposals_max', 'max', LIMITS.DATE_PROPOSALS_MAX);
+  if (rawProposals.length < min || rawProposals.length > max) {
+    throw new ApiError('DATE_INVALID', '一次需要 ' + min + '-' + max + ' 个方案', { field: 'proposals' });
+  }
+  const leadHours = LIMITS.DATE_LEAD_TIME_MIN_HOURS;
+  const now = ctx.clock();
+  const proposals = rawProposals.map((raw, index) => {
+    const prefix = 'proposals[' + index + ']';
+    const startAt = assertIsoDateTime(raw && raw.startAt, prefix + '.startAt');
+    const endAt = assertIsoDateTime(raw && raw.endAt, prefix + '.endAt');
+    if (endAt.getTime() <= startAt.getTime()) {
+      throw new ApiError('DATE_INVALID', prefix + ' 结束时间必须晚于开始时间', { field: prefix });
+    }
+    const durationMinutes = (endAt.getTime() - startAt.getTime()) / 60000;
+    if (durationMinutes < LIMITS.DATE_DURATION_MIN_MINUTES || durationMinutes > LIMITS.DATE_DURATION_MAX_MINUTES) {
+      throw new ApiError('DATE_INVALID', prefix + ' 时长必须是 30-240 分钟', { field: prefix });
+    }
+    if (startAt.getTime() < now.getTime() + leadHours * 3600_000) {
+      throw new ApiError('DATE_INVALID', prefix + ' 开始时间至少晚于当前 2 小时', { field: prefix });
+    }
+    return {
+      startAt: startAt.toISOString(),
+      endAt: endAt.toISOString(),
+      timezone: raw.timezone === undefined ? 'Asia/Shanghai' : assertString(raw.timezone, prefix + '.timezone', {
+        min: 1,
+        max: 64
+      }),
+      placeName: assertString(raw.placeName, prefix + '.placeName', { min: 1, max: 200 }),
+      placeArea: assertString(raw.placeArea, prefix + '.placeArea', { min: 1, max: 200 }),
+      placeNote: raw.placeNote === undefined || raw.placeNote === null
+        ? null
+        : assertString(raw.placeNote, prefix + '.placeNote', { min: 0, max: 200 })
+    };
+  });
+  const note = body.note === undefined || body.note === null
+    ? null
+    : assertString(body.note, 'note', { min: 0, max: 200 });
+
+  const existing = await ctx.repos.dates.getByMatch(match.id);
+  if (existing) {
+    const status = pick(existing, 'status');
+    if (status === DATE_STATUSES.PROPOSED) {
+      if (Array.isArray(existing.proposals) && existing.proposals.length > 0) {
+        throw new ApiError('STATE_INVALID', '已提交过约会方案');
+      }
+    } else if (status === DATE_STATUSES.CANCELLED || status === DATE_STATUSES.EXPIRED) {
+      // 契约 §9.7：取消/过期后可重新提案（PENDING_CONTRACT: RepositorySet 无 reopen 方法）
+      if (typeof ctx.repos.dates.reopenForProposals !== 'function') {
+        throw new ApiError('STATE_INVALID', '当前约会记录不可重新提案', { status });
+      }
+      await ctx.repos.dates.reopenForProposals({ dateId: pick(existing, 'id') });
+    } else {
+      throw new ApiError('STATE_INVALID', '已有进行中的约会', { status });
+    }
+  }
+
+  let date;
+  try {
+    date = await ctx.repos.dates.createProposals({
+      matchId: match.id,
+      proposerId: ctx.userId,
+      proposals,
+      note
+    });
+  } catch (error) {
+    if (error && error.code === 'CONFLICT') throw new ApiError('STATE_INVALID', '已提交过约会方案');
+    if (error && error.code === 'STATE_INVALID') throw new ApiError('STATE_INVALID', '当前约会状态不可提案');
+    throw error;
+  }
+
+  await notify(ctx.repos, ctx.logger, {
+    userId: peerIdOf(match, ctx.userId),
+    type: 'date_proposed',
+    title: '收到新的约会方案',
+    body: '去挑一个合适的时间吧。',
+    payload: { matchId: match.id, dateId: pick(date, 'id') }
+  });
+  await audit(ctx.repos, ctx.logger, {
+    actorId: ctx.userId,
+    action: 'date.proposals',
+    targetType: 'date',
+    targetId: pick(date, 'id'),
+    meta: { matchId: match.id, count: proposals.length }
+  });
+
+  return { date: await buildDateView({ repos: ctx.repos, date, viewerId: ctx.userId }) };
+}
+
+module.exports = {
+  runMatching,
+  getCurrent,
+  getOptIn,
+  optIn,
+  listMatches,
+  getMatch,
+  decide,
+  createProposals,
+  dateSummary,
+  parseLimit
+};

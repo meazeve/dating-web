@@ -1,3 +1,6 @@
+// P1 试验入口（已冻结）：处理 matching_jobs 里的单条任务。
+// 生产匹配链路是 backend/engines/matching/（经 /api/matching/run 注入），
+// 本文件只服务历史 P1 表，请勿在此扩展功能。
 const { createRepository } = require('./supabase.cjs');
 const { processJob } = require('./worker.cjs');
 

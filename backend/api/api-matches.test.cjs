@@ -1,0 +1,349 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  withApi,
+  grantConsents,
+  completeOnboarding,
+  seedUsers,
+  seedProfile,
+  seedMatch
+} = require('./test-support/harness.cjs');
+
+const USER_A = '11111111-1111-4111-8111-111111111111';
+const USER_B = '22222222-2222-4222-8222-222222222222';
+const USER_C = '33333333-3333-4333-8333-333333333333';
+const FIXED_NOW = '2026-12-04T10:00:00.000Z';
+const fixedClock = () => new Date(FIXED_NOW);
+
+function proposal(startIso, minutes, placeName) {
+  const start = new Date(startIso);
+  return {
+    startAt: start.toISOString(),
+    endAt: new Date(start.getTime() + (minutes || 60) * 60_000).toISOString(),
+    placeName: placeName || '静安寺星巴克',
+    placeArea: '静安区'
+  };
+}
+
+function threeProposals() {
+  return [
+    proposal('2026-12-05T14:00:00.000Z'),
+    proposal('2026-12-06T11:00:00.000Z', 120, '徐汇滨江美术馆'),
+    proposal('2026-12-07T19:00:00.000Z', 90, '静安公园散步')
+  ];
+}
+
+async function mutualMatch(api, userA, userB) {
+  await seedUsers(api.repos, [userA, userB]);
+  await seedProfile(api.repos, userB);
+  const match = await seedMatch(api.repos, { userA, userB, status: 'awaiting_decision' });
+  const first = await api.request('POST', '/api/matches/' + match.id + '/decision', {
+    user: userA,
+    body: { decision: 'accept' }
+  });
+  assert.equal(first.status, 200);
+  const second = await api.request('POST', '/api/matches/' + match.id + '/decision', {
+    user: userB,
+    body: { decision: 'accept' }
+  });
+  assert.equal(second.status, 200);
+  assert.equal(second.body.data.mutual, true);
+  return { matchId: match.id, dateId: second.body.data.dateId };
+}
+
+test('未发布匹配（pending_dialogue）不可见：current=null / list 空 / detail 404', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await seedUsers(api.repos, [USER_A, USER_B]);
+    await seedProfile(api.repos, USER_B);
+    const hidden = await seedMatch(api.repos, { userA: USER_A, userB: USER_B });
+
+    const current = await api.request('GET', '/api/matches/current', { user: USER_A });
+    assert.equal(current.status, 200);
+    assert.equal(current.body.data.match, null);
+
+    const list = await api.request('GET', '/api/matches', { user: USER_A });
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.body.data.items, []);
+
+    const detail = await api.request('GET', '/api/matches/' + hidden.id, { user: USER_A });
+    assert.equal(detail.status, 404);
+
+    await api.repos.matching.updateMatchStatus({ matchId: hidden.id, status: 'awaiting_decision' });
+    const published = await api.request('GET', '/api/matches/current', { user: USER_A });
+    assert.equal(published.body.data.match.id, hidden.id);
+    assert.equal(published.body.data.match.peer.displayName, '阿岚');
+    assert.ok(published.body.data.match.peer.ageBand);
+  });
+});
+
+test('非参与者 404，且响应不泄露性别/生日等敏感字段', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await seedUsers(api.repos, [USER_A, USER_B, USER_C]);
+    await seedProfile(api.repos, USER_B);
+    const match = await seedMatch(api.repos, { userA: USER_A, userB: USER_B, status: 'awaiting_decision' });
+
+    const detail = await api.request('GET', '/api/matches/' + match.id, { user: USER_A });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.text.includes('gender'), false);
+    assert.equal(detail.text.includes('birth'), false);
+    assert.equal(detail.text.includes('1996-05-12'), false);
+    assert.equal(detail.body.data.peer.revealed, false);
+    assert.equal(detail.body.data.peer.occupation, undefined);
+
+    const outsider = await api.request('GET', '/api/matches/' + match.id, { user: USER_C });
+    assert.equal(outsider.status, 404);
+
+    const outsiderDecide = await api.request('POST', '/api/matches/' + match.id + '/decision', {
+      user: USER_C,
+      body: { decision: 'accept' }
+    });
+    assert.equal(outsiderDecide.status, 404);
+  });
+});
+
+test('表态状态机：单方接受→双方接受跳转 mutual_yes 并建约会；重放/改口/未发布', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await seedUsers(api.repos, [USER_A, USER_B]);
+    await seedProfile(api.repos, USER_B);
+    const match = await seedMatch(api.repos, { userA: USER_A, userB: USER_B, status: 'awaiting_decision' });
+
+    const first = await api.request('POST', '/api/matches/' + match.id + '/decision', {
+      user: USER_A,
+      body: { decision: 'accept', reason: '感兴趣' }
+    });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.data.myDecision, 'accept');
+    assert.equal(first.body.data.peerDecision, 'pending');
+    assert.equal(first.body.data.mutual, false);
+    assert.equal(first.body.data.dateId, null);
+
+    const peerView = await api.request('GET', '/api/matches/' + match.id, { user: USER_B });
+    assert.equal(peerView.body.data.me.decision, 'pending');
+    assert.equal(peerView.body.data.peerDecision, undefined);
+
+    const replay = await api.request('POST', '/api/matches/' + match.id + '/decision', {
+      user: USER_A,
+      body: { decision: 'accept' }
+    });
+    assert.equal(replay.status, 200);
+    assert.equal(replay.body.data.replayed, true);
+
+    const changed = await api.request('POST', '/api/matches/' + match.id + '/decision', {
+      user: USER_A,
+      body: { decision: 'decline' }
+    });
+    assert.equal(changed.status, 409);
+    assert.equal(changed.body.error.code, 'DECISION_CLOSED');
+
+    const second = await api.request('POST', '/api/matches/' + match.id + '/decision', {
+      user: USER_B,
+      body: { decision: 'accept' }
+    });
+    assert.equal(second.status, 200);
+    assert.equal(second.body.data.status, 'mutual_yes');
+    assert.equal(second.body.data.mutual, true);
+    assert.equal(second.body.data.next, 'date_proposals');
+    assert.ok(second.body.data.dateId);
+
+    const after = await api.request('GET', '/api/matches/' + match.id, { user: USER_B });
+    assert.equal(after.body.data.peer.revealed, true);
+    assert.equal(after.text.includes('gender_preference'), false);
+
+    const notifications = await api.request('GET', '/api/notifications', { user: USER_A });
+    assert.equal(notifications.body.data.unreadCount >= 1, true);
+
+    const audits = await api.repos.audit.list();
+    assert.equal(audits.filter(entry => entry.action === 'match.decision').length, 2);
+  });
+});
+
+test('拒绝：任一方 decline 即整场结束，双方收到通知', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await seedUsers(api.repos, [USER_A, USER_B]);
+    await seedProfile(api.repos, USER_B);
+    const match = await seedMatch(api.repos, { userA: USER_A, userB: USER_B, status: 'awaiting_decision' });
+
+    const res = await api.request('POST', '/api/matches/' + match.id + '/decision', {
+      user: USER_A,
+      body: { decision: 'decline', reason: '节奏不合' }
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.status, 'declined');
+    assert.equal(res.body.data.next, 'closed');
+
+    const again = await api.request('POST', '/api/matches/' + match.id + '/decision', {
+      user: USER_B,
+      body: { decision: 'accept' }
+    });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error.code, 'DECISION_CLOSED');
+
+    const closed = await api.request('GET', '/api/matches?status=closed', { user: USER_B });
+    assert.equal(closed.status, 200);
+    assert.equal(closed.body.data.items.length, 1);
+    assert.equal(closed.body.data.items[0].peerDecision, 'decline');
+  });
+});
+
+test('未发布匹配不可表态（409 MATCH_NOT_ACTIVE）', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await seedUsers(api.repos, [USER_A, USER_B]);
+    await seedProfile(api.repos, USER_B);
+    const match = await seedMatch(api.repos, { userA: USER_A, userB: USER_B });
+    const res = await api.request('POST', '/api/matches/' + match.id + '/decision', {
+      user: USER_A,
+      body: { decision: 'accept' }
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'MATCH_NOT_ACTIVE');
+  });
+});
+
+test('约会提案：数量/时长/提前量/地点校验，成功后二次提案 409', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await completeOnboarding(api, USER_A);
+    const { matchId } = await mutualMatch(api, USER_A, USER_B);
+    const path = '/api/matches/' + matchId + '/dates/proposals';
+
+    let res = await api.request('POST', path, {
+      user: USER_A,
+      body: { proposals: threeProposals().slice(0, 2) }
+    });
+    assert.equal(res.status, 422);
+    assert.equal(res.body.error.code, 'DATE_INVALID');
+
+    res = await api.request('POST', path, {
+      user: USER_A,
+      body: { proposals: [proposal('2026-12-05T14:00:00.000Z', 10)] }
+    });
+    assert.equal(res.status, 422);
+
+    res = await api.request('POST', path, {
+      user: USER_A,
+      body: { proposals: [proposal('2026-12-04T11:00:00.000Z')] }
+    });
+    assert.equal(res.status, 422);
+
+    res = await api.request('POST', path, {
+      user: USER_A,
+      body: { proposals: [{ startAt: '2026-12-05T14:00:00.000Z', endAt: '2026-12-05T15:00:00.000Z', placeArea: '静安区' }] }
+    });
+    assert.equal(res.status, 422);
+
+    const ok = await api.request('POST', path, {
+      user: USER_A,
+      body: { proposals: threeProposals(), note: '都可以微调' }
+    });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.data.date.status, 'proposed');
+    assert.equal(ok.body.data.date.proposals.length, 3);
+    assert.equal(ok.body.data.date.proposals[0].place.name, '静安寺星巴克');
+    assert.equal(ok.body.data.date.proposerId, USER_A);
+
+    res = await api.request('POST', path, {
+      user: USER_A,
+      body: { proposals: threeProposals() }
+    });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'STATE_INVALID');
+
+    await grantConsents(api, USER_B);
+    res = await api.request('POST', path, {
+      user: USER_B,
+      body: { proposals: threeProposals() }
+    });
+    assert.equal(res.status, 409);
+  });
+});
+
+test('提案需要 terms/privacy 有效授权（撤销后 403 CONSENT_REQUIRED）', async () => {
+  await withApi({}, async api => {
+    await completeOnboarding(api, USER_A);
+    const { matchId } = await mutualMatch(api, USER_A, USER_B);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const revoke = await api.request('POST', '/api/consents', {
+      user: USER_A,
+      body: { type: 'terms', version: '2026-12-01', granted: false }
+    });
+    assert.equal(revoke.status, 200);
+
+    const res = await api.request('POST', '/api/matches/' + matchId + '/dates/proposals', {
+      user: USER_A,
+      body: { proposals: threeProposals() }
+    });
+    assert.equal(res.status, 403);
+    assert.equal(res.body.error.code, 'CONSENT_REQUIRED');
+    assert.ok(Array.isArray(res.body.error.details.missing));
+  });
+});
+
+test('匹配运行：普通用户 403，ops 200 且透传 counts', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    let res = await api.request('POST', '/api/matching/run', { user: USER_A, body: {} });
+    assert.equal(res.status, 403);
+
+    res = await api.request('POST', '/api/matching/run', { user: USER_A, role: 'ops', body: { limit: 10 } });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.status, 'succeeded');
+    assert.equal(res.body.data.counts.matchesPublished, 1);
+    assert.equal(api.calls.matchingRun.length, 1);
+
+    res = await api.request('POST', '/api/matching/run', {
+      user: USER_A,
+      role: 'admin',
+      body: { scope: 'user' }
+    });
+    assert.equal(res.status, 422);
+
+    res = await api.request('POST', '/api/matching/run', {
+      user: USER_A,
+      role: 'admin',
+      body: { scope: 'user', userId: USER_B }
+    });
+    assert.equal(res.status, 200);
+    assert.equal(api.calls.matchingRun[1].userId, USER_B);
+  });
+});
+
+// ---------------- 活跃匹配池（本周 opt-in） ----------------
+
+test('活跃匹配池：未完成 onboarding 的用户 opt-in 返回 409 ADMISSION_BLOCKED', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await seedUsers(api.repos, [USER_A]);
+
+    const res = await api.request('POST', '/api/matches/opt-in', { user: USER_A, body: {} });
+    assert.equal(res.status, 409);
+    assert.equal(res.body.error.code, 'ADMISSION_BLOCKED');
+
+    const status = await api.request('GET', '/api/matches/opt-in', { user: USER_A });
+    assert.equal(status.status, 200);
+    assert.equal(status.body.data.optedIn, false);
+    assert.equal(status.body.data.weekKey, '2026-11-30');
+    assert.equal(status.body.data.eligibility.canMatch, false);
+  });
+});
+
+test('活跃匹配池：准入用户 opt-in 幂等，GET 回读本周状态', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await seedUsers(api.repos, [USER_A]);
+    await completeOnboarding(api, USER_A);
+
+    const first = await api.request('POST', '/api/matches/opt-in', { user: USER_A, body: {} });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.data.weekKey, '2026-11-30');
+    assert.equal(first.body.data.optedIn, true);
+    assert.ok(first.body.data.optedInAt);
+
+    const second = await api.request('POST', '/api/matches/opt-in', { user: USER_A, body: {} });
+    assert.equal(second.status, 200);
+    assert.equal(second.body.data.optedInAt, first.body.data.optedInAt, '同周重复 opt-in 必须幂等');
+
+    const status = await api.request('GET', '/api/matches/opt-in', { user: USER_A });
+    assert.equal(status.status, 200);
+    assert.equal(status.body.data.optedIn, true);
+    assert.equal(status.body.data.weekKey, '2026-11-30');
+    assert.equal(status.body.data.eligibility.canMatch, true);
+  });
+});

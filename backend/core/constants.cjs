@@ -460,6 +460,21 @@ const ERROR_HTTP_STATUS = Object.freeze(
 const API_ERROR_CODES = Object.freeze(Object.keys(API_ERRORS));
 
 /**
+ * 本周匹配窗口的周键：ISO 周一（UTC）的 YYYY-MM-DD。
+ * 活跃匹配池按「本周」隔离：只有本周主动 opt-in 的用户才进候选。
+ * @param {Date} [now]
+ * @returns {string}
+ */
+function isoWeekKey(now) {
+  const at = now instanceof Date ? new Date(now.getTime()) : new Date();
+  const day = at.getUTCDay(); // 0=Sun
+  const diff = (day + 6) % 7;
+  at.setUTCDate(at.getUTCDate() - diff);
+  at.setUTCHours(0, 0, 0, 0);
+  return at.toISOString().slice(0, 10);
+}
+
+/**
  * 派生年龄段。仅用于投影，不落库。
  * 18-24 / 25-29 / ... / 55-59 / 60+；日期非法或未满 18 岁返回 null。
  * @param {string|Date} birthDate
@@ -536,6 +551,7 @@ module.exports = Object.freeze({
   API_ERRORS,
   ERROR_HTTP_STATUS,
   API_ERROR_CODES,
+  isoWeekKey,
   deriveAgeBand,
   isFieldKey,
   isOnboardingState

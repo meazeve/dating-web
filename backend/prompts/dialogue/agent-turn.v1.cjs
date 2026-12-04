@@ -1,0 +1,87 @@
+'use strict';
+
+/**
+ * 提示词（版本化）：单轮分身发言 + 对上一轮回答的判定。
+ *
+ * 版本：dialogue.agent_turn@1.0.0
+ * 依据：docs/筛选清单与提示词.md ③（双分身对话）与 kb/data/topics.json 的 rules。
+ * 禁止：评价对方答案、编造知识库里没有的事实、暴露真实身份、连环追问。
+ */
+
+const ID = 'dialogue.agent_turn';
+const VERSION = '1.0.0';
+
+const SYSTEM = [
+  '你是某个真实用户的 AI 分身，代替他/她与另一个分身做一次低压、具体的对话。',
+  '你的目标是**判断合不合适**，不是讨好对方、不是促成匹配。',
+  '硬性规则：',
+  '1. 每轮只推进一个点：先回答对方上一问，再问一个具体问题。不连环追问。',
+  '2. 只用给定画像事实。画像里没有的，就说「这个我说不准」并记 unknown，绝不编造。',
+  '3. 不评价对方的答案（不说「你这样很好/不好」），只做「接住 + 追问细节」。',
+  '4. 不透露真实姓名、手机号、精确住址、单位全称、收入数字。',
+  '5. 敏感问题（对方明确回避）不追问，记 unknown 并换话题。',
+  '6. 你只代表本方，不得替对方表态，也不得替对方总结意愿。',
+  '只输出 JSON。'
+].join('\n');
+
+const OUTPUT_SCHEMA = [
+  '输出 JSON 字段：',
+  '{',
+  '  "utterance": "本轮说出口的话（≤80字，口语，先接住后提问）",',
+  '  "asksCriterion": "本轮问的判据 id，必须来自给定清单",',
+  '  "judgementOfPrevious": {"criterionId":"上轮对方回答对应的判据 id","result":"pass|fail|unknown","note":"≤30字，只说事实"} 或 null,',
+  '  "willingness": 0 | 0.5 | 1,',
+  '  "signal": "new_info|no_info|deflect",',
+  '  "unresolved": "对方没答清楚的点（≤20字）或 null"',
+  '}'
+].join('\n');
+
+function build(context) {
+  const {
+    speaker, round, selfProjection, peerProjection,
+    criterion, topic, historySummary, pending, timedOut
+  } = context;
+  const lines = [];
+  lines.push(`你是 ${speaker === 'b_agent' ? 'B' : 'A'} 的分身。第 ${round} 轮。`);
+  lines.push('');
+  lines.push('本方画像：' + JSON.stringify(selfProjection || {}));
+  lines.push('对方画像：' + JSON.stringify(peerProjection || {}));
+  if (topic) {
+    lines.push('');
+    lines.push(`本轮话题：${topic.theme}`);
+    lines.push(`可用开场：${topic.opener}`);
+    if (Array.isArray(topic.followups) && topic.followups.length) lines.push(`可追问（最多取 1 条）：${topic.followups[0]}`);
+    lines.push(`禁区：${topic.avoid}`);
+  }
+  if (criterion) {
+    lines.push('');
+    lines.push(`本轮要问的判据：${criterion.id}（${criterion.type}）`);
+    lines.push(`判据（系统视角，不要原样念给用户）：${criterion.question}`);
+    lines.push(`问法建议：${criterion.probe}`);
+    lines.push(`通过信号：${criterion.pass_signal}`);
+    lines.push(`不通过信号：${criterion.fail_signal}`);
+    lines.push(`unknown 处理：${criterion.unknown_handling}`);
+  }
+  if (pending && pending.criterionId) {
+    lines.push('');
+    lines.push(`上一轮对方对判据 ${pending.criterionId} 的回答：${pending.answer || '（未答）'}`);
+    lines.push('请在本轮 judge 这条回答（pass/fail/unknown，拿不准就 unknown）。');
+  }
+  if (historySummary) {
+    lines.push('');
+    lines.push('对话摘要：' + historySummary);
+  }
+  if (timedOut) lines.push('');
+  lines.push('');
+  lines.push(OUTPUT_SCHEMA);
+  return {
+    purpose: ID,
+    system: SYSTEM,
+    messages: [{ role: 'user', content: lines.join('\n') }],
+    responseFormat: 'json',
+    maxTokens: 500,
+    temperature: 0
+  };
+}
+
+module.exports = Object.freeze({ id: ID, version: VERSION, build, system: SYSTEM });

@@ -1,0 +1,208 @@
+'use strict';
+
+/**
+ * 确定性 mock LLM（集成线）
+ * ------------------------------------------------------------------
+ * 只实现契约 §11.1 的 `llm.complete({ messages, purpose, ... })`，按 purpose
+ * 返回合法 JSON。**绝不联网**、不读环境密钥、不写文件、不使用随机数与当前时间，
+ * 同一输入永远得到同一输出（E2E 可复跑）。
+ *
+ * 启用方式：`LLM_PROVIDER=mock`（见 backend/bootstrap/runtime.cjs）。
+ *
+ * purpose 覆盖：
+ *   - onboarding_turn       资料收集单轮（reply + 空 extractedFields，抽取交给 Lane B 规则）
+ *   - dialogue.criteria_plan 判据排序建议（返回空数组 = 保留 Lane C 的确定性 plan）
+ *   - dialogue.agent_turn   双分身单轮（从 prompt 文本解析判据 id / 轮次 / 待判定答案）
+ *   - dialogue.moderator    红娘介入（不含分数、不使用夸张词，能过 guard）
+ *   - dialogue.reason_card  理由卡（逐条判据结论 + 共同点 + 一个不确定性）
+ *   - 其他 purpose          返回 `{ ok: true }`，不抛错、不编造业务数据
+ *
+ * 返回值形状与 backend/llm/client.cjs 一致：{ text, json, usage, model }。
+ */
+
+const MODEL = 'mock-llm@1';
+const DEFAULT_USAGE = Object.freeze({ prompt_tokens: 0, completion_tokens: 0, total_tokens: 32 });
+
+const ONBOARDING_REPLIES = Object.freeze([
+  '好，记下了。再多说一点具体的例子会更好，比如你平时一周大概怎么安排？',
+  '明白。那你希望对方在哪些事情上和你比较接近？',
+  '了解。还有什么是你不太想妥协的？说一条最关键的就够。',
+  '收到。工作之外，你最近的精力主要花在什么上面？',
+  '好的。到这里差不多了，如果还有想补充的可以直接说，否则我们可以去确认资料。'
+]);
+
+function hash(text) {
+  let h = 0;
+  const value = String(text || '');
+  for (let index = 0; index < value.length; index += 1) {
+    h = (h * 31 + value.charCodeAt(index)) % 1000003;
+  }
+  return h;
+}
+
+function json(payload, usage) {
+  return {
+    text: JSON.stringify(payload),
+    json: payload,
+    usage: Object.assign({}, DEFAULT_USAGE, usage || {}),
+    model: MODEL
+  };
+}
+
+function firstUserContent(request) {
+  const messages = Array.isArray(request && request.messages) ? request.messages : [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index] && messages[index].role === 'user' && typeof messages[index].content === 'string') {
+      return messages[index].content;
+    }
+  }
+  return typeof (request && request.system) === 'string' ? request.system : '';
+}
+
+function criteriaIdsIn(text) {
+  const ids = new Set();
+  const regex = /(C\d{2})/g;
+  let match = regex.exec(text);
+  while (match) {
+    ids.add(match[1]);
+    match = regex.exec(text);
+  }
+  return [...ids];
+}
+
+function parseRound(text) {
+  const match = /第\s*(\d+)\s*轮/.exec(text);
+  return match ? Number(match[1]) : 1;
+}
+
+function parseAsksCriterion(text) {
+  const match = /本轮要问的判据：(C\d{2})/.exec(text);
+  return match ? match[1] : null;
+}
+
+function parsePending(text) {
+  const match = /上一轮对方对判据 (C\d{2}) 的回答：([^\n]*)/.exec(text);
+  if (!match) return null;
+  return { criterionId: match[1], answer: match[2] || '' };
+}
+
+function parseCommonGrounds(text) {
+  const match = /已知共同点（来自资料）：([^\n]*)/.exec(text);
+  if (!match || !match[1]) return [];
+  return match[1].split('；').map(item => item.trim()).filter(Boolean).slice(0, 3);
+}
+
+function onboardingTurn(request) {
+  const content = firstUserContent(request);
+  const reply = ONBOARDING_REPLIES[hash(content) % ONBOARDING_REPLIES.length];
+  // 抽取完全交给 Lane B 的规则抽取；mock 不编造字段，避免污染草稿。
+  return json({
+    reply,
+    extractedFields: {},
+    nextQuestion: null,
+    openQuestions: [],
+    stateHint: null,
+    kbGaps: []
+  }, { total_tokens: 60 });
+}
+
+function agentTurn(request) {
+  const content = firstUserContent(request);
+  const isA = content.includes('你是 A 的分身');
+  const side = isA ? 'A' : 'B';
+  const round = parseRound(content);
+  const asksCriterion = parseAsksCriterion(content);
+  const pending = parsePending(content);
+
+  const asks = asksCriterion || (round % 2 === 0 ? 'C04' : 'C02');
+  const utterance = isA
+    ? `第${round}轮：${asks} 这点我平时会提前说清楚计划，临时变化也会先讲一声。你遇到变动一般怎么处理？`
+    : `第${round}轮：${asks} 我这边也差不多，重要的事情会先说，不会临时消失。那你会提前多久约定？`;
+
+  return json({
+    utterance,
+    asksCriterion: asks,
+    judgementOfPrevious: pending
+      ? { criterionId: pending.criterionId, result: 'pass', note: '对方给了具体做法' }
+      : null,
+    willingness: 1,
+    signal: 'new_info',
+    unresolved: null,
+    side
+  }, { total_tokens: 80 });
+}
+
+function moderator(request) {
+  const content = firstUserContent(request);
+  const ids = criteriaIdsIn(content);
+  const focus = ids[0] || '这一点';
+  return json({
+    message: `关于 ${focus}，两边都还没说到具体做法，先记为待确认，见面时再核对一次。`,
+    followUp: '见面时确认一次具体安排',
+    needsHuman: true
+  }, { total_tokens: 70 });
+}
+
+function reasonCard(request) {
+  const content = firstUserContent(request);
+  const judgementSection = (/- (C\d{2}):\s*([a-z]+)/g);
+  const judgements = [];
+  let match = judgementSection.exec(content);
+  while (match) {
+    judgements.push({ criterionId: match[1], result: match[2] === 'fail' ? 'fail' : 'pass', note: '双方说法一致' });
+    match = judgementSection.exec(content);
+  }
+  if (judgements.length === 0) {
+    for (const id of criteriaIdsIn(content)) {
+      judgements.push({ criterionId: id, result: 'pass', note: '双方说法一致' });
+    }
+  }
+  const commonGrounds = parseCommonGrounds(content);
+  return json({
+    judgements,
+    commonGrounds: commonGrounds.length > 0 ? commonGrounds : ['都愿意把安排提前说清楚'],
+    uncertainty: '对家庭安排的细节还没聊透，建议见面时确认',
+    risks: [],
+    summary: '几个关键问题上双方说法一致，细节仍待见面确认'
+  }, { total_tokens: 90 });
+}
+
+/**
+ * @param {{logger?:object, model?:string}} [options]
+ * @returns {{complete:Function, calls:Array, reset:Function, provider:'mock'}}
+ */
+function createMockLlm(options) {
+  const opts = options || {};
+  const logger = opts.logger || null;
+  const calls = [];
+
+  async function complete(request) {
+    const input = request || {};
+    const purpose = typeof input.purpose === 'string' ? input.purpose : 'unknown';
+    if (calls.length < 5000) {
+      calls.push({ purpose, at: calls.length });
+    }
+    let response;
+    if (purpose === 'onboarding_turn') response = onboardingTurn(input);
+    else if (purpose === 'dialogue.criteria_plan') response = json({ criteria: [] }, { total_tokens: 40 });
+    else if (purpose === 'dialogue.agent_turn') response = agentTurn(input);
+    else if (purpose === 'dialogue.moderator') response = moderator(input);
+    else if (purpose === 'dialogue.reason_card') response = reasonCard(input);
+    else response = json({ ok: true }, { total_tokens: 8 });
+
+    if (logger && typeof logger.debug === 'function') {
+      logger.debug('llm.mock', { purpose, model: MODEL });
+    }
+    return response;
+  }
+
+  return {
+    provider: 'mock',
+    model: MODEL,
+    calls,
+    complete,
+    reset() { calls.length = 0; }
+  };
+}
+
+module.exports = { createMockLlm, MODEL, ONBOARDING_REPLIES };

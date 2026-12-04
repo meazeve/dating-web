@@ -45,11 +45,16 @@ L0 硬过滤(SQL) → L1 画像抽取(LLM 一次) → L2 语义粗筛(embedding,
 
 | 文档 | 内容 |
 |---|---|
+| [MVP 契约](docs/MVP_CONTRACT.md) | **本轮施工唯一依据**：范围、目录归属、枚举、12 字段与隐私投影、默认配置、HTTP API、仓储/引擎接口、测试与证据等级 |
+| [决策记录](docs/DECISIONS.md) | 4 项地基默认决策与理由（12 字段、敏感投影、准入阈值、表命名） |
+| [状态基线](docs/STATUS.md) | 当前证据表：已执行验证 / 静态通过 / 未验证 / 云端阻塞，供后续 agent 更新 |
 | [双向匹配打分算法设计](docs/双向匹配打分算法设计.md) | 门控 / 画像匹配 / 对话验证三层打分，`S = gate(A→B)·gate(B→A)·√(desire(A→B)·desire(B→A))` |
 | [筛选清单与提示词](docs/筛选清单与提示词.md) | 44 个开源项三档审计（保留 7 / 备查 12 / 排除 25）+ 六套可直接粘贴的提示词 + 落地顺序 |
 | [数据层说明](supabase/README.md) | Supabase 本地启动、RLS 验证用例、字段与打分算法对齐 |
 
-## 数据层（已完成）
+## 数据层（历史草稿，不可直接部署）
+
+> 本节描述旧 `migrations/0001_init.sql` 的十表草稿。该文件**禁止修改/部署**；真实数据层是 `p1_standalone` + `p2_onboarding` + `p3_profile` + `p4_mvp`（见 [MVP 契约](docs/MVP_CONTRACT.md) §3）。以下保留为历史记录。
 
 `supabase/` 下已产出 10 张表 + RLS 的初始化迁移（`migrations/0001_init.sql`）、`seed.sql`（假数据）与 [数据层说明](supabase/README.md)。状态：**已静态复核，尚未在装好 Supabase CLI 的机器上实跑验收**。
 
@@ -58,7 +63,7 @@ L0 硬过滤(SQL) → L1 画像抽取(LLM 一次) → L2 语义粗筛(embedding,
 - 算法文档称 `rejection_list`，实际建表为 `rejection_log`（按提示词命名），语义对应。
 - 本机缺 Supabase CLI / psql，需装好后 `supabase db reset` 验证可重复执行与两个账号的 RLS 用例。
 
-## 落地顺序（建议）
+## 落地顺序（历史规划，本轮以 MVP 契约 §2/§15 为准）
 
 1. 起 uni-app 项目，跑通 4 个 tabBar 页 + 登录门（`dev:h5` 网站形态）—— 1 周
 2. 建 Supabase 数据层（10 张表 + RLS）—— 3 天
@@ -67,6 +72,47 @@ L0 硬过滤(SQL) → L1 画像抽取(LLM 一次) → L2 语义粗筛(embedding,
 5. 补 23 页剩余页面 —— 2 周
 6. 接双分身对话（先单对，再批量）—— 2 周
 7. 种子池分池（200+ 人后再做）—— 3 天
+
+## 本轮 MVP 地基（2026-12-04）
+
+本轮只做端到端 MVP 的地基，不实现业务功能。施工依据见 [docs/MVP_CONTRACT.md](docs/MVP_CONTRACT.md)。
+
+```
+gitee/
+├── docs/MVP_CONTRACT.md        契约（唯一施工依据）
+├── docs/DECISIONS.md           4 项默认决策
+├── docs/STATUS.md              证据基线
+├── backend/
+│   ├── core/constants.cjs      枚举/12 字段/限制/错误码（零依赖）
+│   ├── repositories/           数据层（后续 agent 创建）
+│   ├── engines/                资料收集 / 匹配 / 对话 / 安全（后续）
+│   ├── api/                    产品 HTTP API（后续）
+│   ├── scripts/                e2e（后续）
+│   └── index.js                测试目录入口 shim（非业务）
+├── supabase/p4_mvp/            MVP 新表与 demo bootstrap（后续）
+├── web/                        H5 原型副本（39 屏，7 屏已接后端）
+└── package.json                根脚本（private, commonjs）
+```
+
+根命令：
+
+```bash
+npm test          # node --test backend；经 backend/index.js 目录 shim
+npm run test:web  # node --test web/tests；经 web/tests/index.js 目录 shim
+npm run api       # node backend/api/server.cjs（文件由 API lane 创建，当前可能不存在）
+npm run e2e       # node backend/scripts/e2e.cjs（文件由 API lane 创建，当前可能不存在）
+```
+
+当前 Node v24.22.1 不把 `node --test <目录>` 当目录递归发现，因此仓库放了两个**测试入口 shim**：它们只负责用子进程运行测试文件，不含业务逻辑。备用命令：
+
+```bash
+node --test "backend/**/*.test.cjs"
+node --test "web/tests/**/*.test.cjs"
+```
+
+`backend/package.json` 保持原样（`type: module`）；根 `package.json` 是 `type: commonjs`，契约/共享文件用 `.cjs`。
+
+前端本地起服务、Supabase 栈与产品 API 的指向见 [web/README.md](web/README.md)。云端 Supabase 当前**阻塞**：本机没有密钥环境变量，禁止猜密钥或连接云端。
 
 ## 本地操作
 

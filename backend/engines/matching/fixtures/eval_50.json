@@ -1,0 +1,3642 @@
+{
+  "meta": {
+    "pairCount": 50,
+    "anchorCount": 10,
+    "candidatesPerAnchor": 5,
+    "noisyLabels": 5,
+    "positives": 25,
+    "labelSource": "rule-based synthetic (gate + shared tag), with 5 deliberate flips"
+  },
+  "pairs": [
+    {
+      "anchorId": "anchor-0",
+      "candidateId": "cand-0-0",
+      "anchor": {
+        "userId": "anchor-0",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-0",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-0-0",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-0-0",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗",
+          "徒步"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": true
+    },
+    {
+      "anchorId": "anchor-0",
+      "candidateId": "cand-0-1",
+      "anchor": {
+        "userId": "anchor-0",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-0",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-0-1",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-0-1",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "烘焙"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-0",
+      "candidateId": "cand-0-2",
+      "anchor": {
+        "userId": "anchor-0",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-0",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-0-2",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-0-2",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "bachelor",
+          "occupation": "销售",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-0",
+      "candidateId": "cand-0-3",
+      "anchor": {
+        "userId": "anchor-0",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-0",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-0-3",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-0-3",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "北京",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-0",
+      "candidateId": "cand-0-4",
+      "anchor": {
+        "userId": "anchor-0",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-0",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-0-4",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-0-4",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "high_school",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "casual"
+          ],
+          "wants_kids": "maybe",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "剧本杀",
+          "电竞",
+          "夜店"
+        ],
+        "confidence": {},
+        "answeredCount": 10,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-1",
+      "candidateId": "cand-1-0",
+      "anchor": {
+        "userId": "anchor-1",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-1",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-1-0",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-1-0",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗",
+          "徒步"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": true
+    },
+    {
+      "anchorId": "anchor-1",
+      "candidateId": "cand-1-1",
+      "anchor": {
+        "userId": "anchor-1",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-1",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-1-1",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-1-1",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "烘焙"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-1",
+      "candidateId": "cand-1-2",
+      "anchor": {
+        "userId": "anchor-1",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-1",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-1-2",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-1-2",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "bachelor",
+          "occupation": "销售",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-1",
+      "candidateId": "cand-1-3",
+      "anchor": {
+        "userId": "anchor-1",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-1",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-1-3",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-1-3",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "北京",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-1",
+      "candidateId": "cand-1-4",
+      "anchor": {
+        "userId": "anchor-1",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-1",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-1-4",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-1-4",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "high_school",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "casual"
+          ],
+          "wants_kids": "maybe",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "剧本杀",
+          "电竞",
+          "夜店"
+        ],
+        "confidence": {},
+        "answeredCount": 10,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-2",
+      "candidateId": "cand-2-0",
+      "anchor": {
+        "userId": "anchor-2",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-2",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-2-0",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-2-0",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗",
+          "徒步"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": true
+    },
+    {
+      "anchorId": "anchor-2",
+      "candidateId": "cand-2-1",
+      "anchor": {
+        "userId": "anchor-2",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-2",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-2-1",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-2-1",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "烘焙"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-2",
+      "candidateId": "cand-2-2",
+      "anchor": {
+        "userId": "anchor-2",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-2",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-2-2",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-2-2",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "bachelor",
+          "occupation": "销售",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-2",
+      "candidateId": "cand-2-3",
+      "anchor": {
+        "userId": "anchor-2",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-2",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-2-3",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-2-3",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "北京",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-2",
+      "candidateId": "cand-2-4",
+      "anchor": {
+        "userId": "anchor-2",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-2",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-2-4",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-2-4",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "high_school",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "casual"
+          ],
+          "wants_kids": "maybe",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "剧本杀",
+          "电竞",
+          "夜店"
+        ],
+        "confidence": {},
+        "answeredCount": 10,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-3",
+      "candidateId": "cand-3-0",
+      "anchor": {
+        "userId": "anchor-3",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-3",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-3-0",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-3-0",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗",
+          "徒步"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": true
+    },
+    {
+      "anchorId": "anchor-3",
+      "candidateId": "cand-3-1",
+      "anchor": {
+        "userId": "anchor-3",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-3",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-3-1",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-3-1",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "烘焙"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-3",
+      "candidateId": "cand-3-2",
+      "anchor": {
+        "userId": "anchor-3",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-3",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-3-2",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-3-2",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "bachelor",
+          "occupation": "销售",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-3",
+      "candidateId": "cand-3-3",
+      "anchor": {
+        "userId": "anchor-3",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-3",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-3-3",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-3-3",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "北京",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-3",
+      "candidateId": "cand-3-4",
+      "anchor": {
+        "userId": "anchor-3",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-3",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-3-4",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-3-4",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "high_school",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "casual"
+          ],
+          "wants_kids": "maybe",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "剧本杀",
+          "电竞",
+          "夜店"
+        ],
+        "confidence": {},
+        "answeredCount": 10,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-4",
+      "candidateId": "cand-4-0",
+      "anchor": {
+        "userId": "anchor-4",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-4",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-4-0",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-4-0",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗",
+          "徒步"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": true
+    },
+    {
+      "anchorId": "anchor-4",
+      "candidateId": "cand-4-1",
+      "anchor": {
+        "userId": "anchor-4",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-4",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-4-1",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-4-1",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "烘焙"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-4",
+      "candidateId": "cand-4-2",
+      "anchor": {
+        "userId": "anchor-4",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-4",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-4-2",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-4-2",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "bachelor",
+          "occupation": "销售",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-4",
+      "candidateId": "cand-4-3",
+      "anchor": {
+        "userId": "anchor-4",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-4",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-4-3",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-4-3",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "北京",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-4",
+      "candidateId": "cand-4-4",
+      "anchor": {
+        "userId": "anchor-4",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-4",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-4-4",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-4-4",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "high_school",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "casual"
+          ],
+          "wants_kids": "maybe",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "剧本杀",
+          "电竞",
+          "夜店"
+        ],
+        "confidence": {},
+        "answeredCount": 10,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-5",
+      "candidateId": "cand-5-0",
+      "anchor": {
+        "userId": "anchor-5",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-5",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-5-0",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-5-0",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗",
+          "徒步"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-5",
+      "candidateId": "cand-5-1",
+      "anchor": {
+        "userId": "anchor-5",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-5",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-5-1",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-5-1",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "烘焙"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-5",
+      "candidateId": "cand-5-2",
+      "anchor": {
+        "userId": "anchor-5",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-5",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-5-2",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-5-2",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "bachelor",
+          "occupation": "销售",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-5",
+      "candidateId": "cand-5-3",
+      "anchor": {
+        "userId": "anchor-5",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-5",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-5-3",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-5-3",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "北京",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-5",
+      "candidateId": "cand-5-4",
+      "anchor": {
+        "userId": "anchor-5",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-5",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-5-4",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-5-4",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "high_school",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "casual"
+          ],
+          "wants_kids": "maybe",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "剧本杀",
+          "电竞",
+          "夜店"
+        ],
+        "confidence": {},
+        "answeredCount": 10,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-6",
+      "candidateId": "cand-6-0",
+      "anchor": {
+        "userId": "anchor-6",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-6",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-6-0",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-6-0",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗",
+          "徒步"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-6",
+      "candidateId": "cand-6-1",
+      "anchor": {
+        "userId": "anchor-6",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-6",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-6-1",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-6-1",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "烘焙"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-6",
+      "candidateId": "cand-6-2",
+      "anchor": {
+        "userId": "anchor-6",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-6",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-6-2",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-6-2",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "bachelor",
+          "occupation": "销售",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-6",
+      "candidateId": "cand-6-3",
+      "anchor": {
+        "userId": "anchor-6",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-6",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-6-3",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-6-3",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "北京",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-6",
+      "candidateId": "cand-6-4",
+      "anchor": {
+        "userId": "anchor-6",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-6",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-6-4",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-6-4",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "high_school",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "casual"
+          ],
+          "wants_kids": "maybe",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "剧本杀",
+          "电竞",
+          "夜店"
+        ],
+        "confidence": {},
+        "answeredCount": 10,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-7",
+      "candidateId": "cand-7-0",
+      "anchor": {
+        "userId": "anchor-7",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-7",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-7-0",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-7-0",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗",
+          "徒步"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-7",
+      "candidateId": "cand-7-1",
+      "anchor": {
+        "userId": "anchor-7",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-7",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-7-1",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-7-1",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "烘焙"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-7",
+      "candidateId": "cand-7-2",
+      "anchor": {
+        "userId": "anchor-7",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-7",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-7-2",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-7-2",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "bachelor",
+          "occupation": "销售",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-7",
+      "candidateId": "cand-7-3",
+      "anchor": {
+        "userId": "anchor-7",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-7",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-7-3",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-7-3",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "北京",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-7",
+      "candidateId": "cand-7-4",
+      "anchor": {
+        "userId": "anchor-7",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-7",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-7-4",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-7-4",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "high_school",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "casual"
+          ],
+          "wants_kids": "maybe",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "剧本杀",
+          "电竞",
+          "夜店"
+        ],
+        "confidence": {},
+        "answeredCount": 10,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-8",
+      "candidateId": "cand-8-0",
+      "anchor": {
+        "userId": "anchor-8",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-8",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-8-0",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-8-0",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗",
+          "徒步"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-8",
+      "candidateId": "cand-8-1",
+      "anchor": {
+        "userId": "anchor-8",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-8",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-8-1",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-8-1",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "烘焙"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-8",
+      "candidateId": "cand-8-2",
+      "anchor": {
+        "userId": "anchor-8",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-8",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-8-2",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-8-2",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "bachelor",
+          "occupation": "销售",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-8",
+      "candidateId": "cand-8-3",
+      "anchor": {
+        "userId": "anchor-8",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-8",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-8-3",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-8-3",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "北京",
+          "height_cm": 180,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-8",
+      "candidateId": "cand-8-4",
+      "anchor": {
+        "userId": "anchor-8",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-8",
+          "gender": "female",
+          "birth_date": "1996-04-12",
+          "city": "上海",
+          "height_cm": 165,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-8-4",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-8-4",
+          "gender": "male",
+          "birth_date": "1992-02-18",
+          "city": "上海",
+          "height_cm": 180,
+          "education_level": "high_school",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "casual"
+          ],
+          "wants_kids": "maybe",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "剧本杀",
+          "电竞",
+          "夜店"
+        ],
+        "confidence": {},
+        "answeredCount": 10,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-9",
+      "candidateId": "cand-9-0",
+      "anchor": {
+        "userId": "anchor-9",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-9",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-9-0",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-9-0",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗",
+          "徒步"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-9",
+      "candidateId": "cand-9-1",
+      "anchor": {
+        "userId": "anchor-9",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-9",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-9-1",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-9-1",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "烘焙"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-9",
+      "candidateId": "cand-9-2",
+      "anchor": {
+        "userId": "anchor-9",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-9",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-9-2",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-9-2",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "bachelor",
+          "occupation": "销售",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山"
+        ],
+        "confidence": {},
+        "answeredCount": 12,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-9",
+      "candidateId": "cand-9-3",
+      "anchor": {
+        "userId": "anchor-9",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-9",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-9-3",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-9-3",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "北京",
+          "height_cm": 166,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 16,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    },
+    {
+      "anchorId": "anchor-9",
+      "candidateId": "cand-9-4",
+      "anchor": {
+        "userId": "anchor-9",
+        "status": "active",
+        "reviewStatus": "approved",
+        "admitted": true,
+        "fields": {
+          "display_name": "anchor-9",
+          "gender": "male",
+          "birth_date": "1993-09-03",
+          "city": "上海",
+          "height_cm": 178,
+          "education_level": "master",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "long_term",
+            "marriage"
+          ],
+          "wants_kids": "yes",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "female"
+          ]
+        },
+        "tags": [
+          "爬山",
+          "咖啡",
+          "读诗"
+        ],
+        "confidence": {},
+        "answeredCount": 18,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "candidate": {
+        "userId": "cand-9-4",
+        "status": "active",
+        "reviewStatus": "not_required",
+        "admitted": true,
+        "fields": {
+          "display_name": "cand-9-4",
+          "gender": "female",
+          "birth_date": "1995-06-20",
+          "city": "上海",
+          "height_cm": 166,
+          "education_level": "high_school",
+          "occupation": "产品经理",
+          "relationship_status": [
+            "casual"
+          ],
+          "wants_kids": "maybe",
+          "bio_text": "",
+          "expect_text": "",
+          "gender_preference": [
+            "male"
+          ]
+        },
+        "tags": [
+          "剧本杀",
+          "电竞",
+          "夜店"
+        ],
+        "confidence": {},
+        "answeredCount": 10,
+        "ageBand": "25-29",
+        "prefs": {}
+      },
+      "label": "no_meet",
+      "noisy": false
+    }
+  ]
+}

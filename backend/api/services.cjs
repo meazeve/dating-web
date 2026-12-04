@@ -1,0 +1,364 @@
+'use strict';
+
+/**
+ * 路由共用服务（Lane D）
+ * 业务授权集中在这里：参与者判定、投影、通知、审计、分页。
+ */
+
+const {
+  FIELD_KEYS,
+  MATCH_TERMINAL_STATUSES,
+  MATCH_STATUSES,
+  deriveAgeBand
+} = require('../core/constants.cjs');
+const { ApiError } = require('./errors.cjs');
+const { sanitizePeerProjection } = require('./projection.cjs');
+const { parseLimit, parseCursor, queryValue } = require('./validate.cjs');
+
+const PUBLISHED_STATUSES = Object.freeze([
+  MATCH_STATUSES.AWAITING_DECISION,
+  MATCH_STATUSES.MUTUAL_YES,
+  MATCH_STATUSES.DECLINED,
+  MATCH_STATUSES.EXPIRED,
+  MATCH_STATUSES.CANCELLED,
+  MATCH_STATUSES.COMPLETED
+]);
+
+function pick(obj, ...keys) {
+  for (const key of keys) {
+    if (obj && obj[key] !== undefined && obj[key] !== null) return obj[key];
+  }
+  return undefined;
+}
+
+function isParticipant(match, userId) {
+  return Boolean(match) && (pick(match, 'userA', 'user_a') === userId || pick(match, 'userB', 'user_b') === userId);
+}
+
+function peerIdOf(match, userId) {
+  return pick(match, 'userA', 'user_a') === userId
+    ? pick(match, 'userB', 'user_b')
+    : pick(match, 'userA', 'user_a');
+}
+
+function isPublished(match) {
+  return PUBLISHED_STATUSES.includes(pick(match, 'status'));
+}
+
+function isTerminal(match) {
+  return MATCH_TERMINAL_STATUSES.includes(pick(match, 'status'));
+}
+
+async function getMatchOr404(repos, matchId) {
+  const match = await repos.matching.getMatch(matchId);
+  if (!match) throw new ApiError('NOT_FOUND', '匹配不存在');
+  return match;
+}
+
+/** 非参与者一律 404（不暴露"存在但无权"）。 */
+function assertParticipant(match, userId) {
+  if (!isParticipant(match, userId)) throw new ApiError('NOT_FOUND', '匹配不存在');
+}
+
+async function peerProjection(repos, viewerId, targetUserId, stage) {
+  if (!targetUserId) return null;
+  let projection = null;
+  try {
+    projection = await repos.profiles.getProjection({ viewerId, targetUserId, stage });
+  } catch (error) {
+    // 仓储在「尚未表态 / 尚未互相接受 / 无可见匹配」时抛 NOT_FOUND/CONFLICT/FORBIDDEN；
+    // 对调用方统一等价于「暂无可见投影」，而不是 500（契约 §5.1 渐进揭示）。
+    if (error && (error.code === 'NOT_FOUND' || error.code === 'CONFLICT' || error.code === 'FORBIDDEN')) {
+      return null;
+    }
+    throw error;
+  }
+  if (!projection) return null;
+  return sanitizePeerProjection(projection, { revealed: stage === 'after_mutual' });
+}
+
+async function dialogueSummary(repos, matchId) {
+  if (!repos.dialogue || typeof repos.dialogue.getSession !== 'function') return null;
+  const session = await repos.dialogue.getSession(matchId);
+  if (!session) return null;
+  const verdict = session.verdict || null;
+  return {
+    status: pick(session, 'status') || 'pending',
+    rounds: pick(session, 'roundCount', 'round_count') || 0,
+    summary: verdict && typeof verdict.summary === 'string' ? verdict.summary : null
+  };
+}
+
+async function dateSummary(repos, matchId) {
+  const date = await repos.dates.getByMatch(matchId);
+  if (!date) return null;
+  return { id: pick(date, 'id'), status: pick(date, 'status') };
+}
+
+async function buildMatchSummary({ repos, match, viewerId }) {
+  const peerId = peerIdOf(match, viewerId);
+  const terminal = isTerminal(match);
+  const decisions = await repos.matching.getDecisions(match.id);
+  const mine = decisions.find(decision => pick(decision, 'userId', 'user_id') === viewerId);
+  const peerDecision = decisions.find(decision => pick(decision, 'userId', 'user_id') === peerId);
+  const myDecision = mine ? pick(mine, 'decision') : 'pending';
+  const peerVisible = terminal || myDecision !== 'pending';
+  const revealed = pick(match, 'status') !== MATCH_STATUSES.AWAITING_DECISION;
+  const peer = await peerProjection(repos, viewerId, peerId, revealed ? 'after_mutual' : 'match_card');
+  const dialogue = await dialogueSummary(repos, match.id);
+  const date = await dateSummary(repos, match.id);
+  return {
+    id: match.id,
+    status: pick(match, 'status'),
+    createdAt: pick(match, 'createdAt', 'created_at') || null,
+    publishedAt: pick(match, 'publishedAt', 'published_at') || null,
+    decisionDueAt: pick(match, 'decisionDueAt', 'decision_due_at') || null,
+    peer,
+    myDecision,
+    peerDecision: peerVisible ? (peerDecision ? pick(peerDecision, 'decision') : 'pending') : null,
+    score: pick(match, 'score') === undefined ? null : pick(match, 'score'),
+    reasons: Array.isArray(match.reasons) ? match.reasons : [],
+    dialogue,
+    date
+  };
+}
+
+async function buildDateView({ repos, date, viewerId, withPeer }) {
+  const view = {
+    id: pick(date, 'id'),
+    matchId: pick(date, 'matchId', 'match_id'),
+    status: pick(date, 'status'),
+    proposerId: pick(date, 'proposerId', 'proposer_id') || null,
+    proposals: Array.isArray(date.proposals)
+      ? date.proposals.map(proposal => ({
+        id: pick(proposal, 'id'),
+        startAt: pick(proposal, 'startAt', 'start_at'),
+        endAt: pick(proposal, 'endAt', 'end_at'),
+        timezone: pick(proposal, 'timezone') || 'Asia/Shanghai',
+        place: proposal.place || {
+          name: pick(proposal, 'placeName', 'place_name'),
+          area: pick(proposal, 'placeArea', 'place_area'),
+          note: pick(proposal, 'placeNote', 'place_note') || null
+        },
+        status: pick(proposal, 'status')
+      }))
+      : [],
+    selectedProposalId: pick(date, 'selectedProposalId', 'selected_proposal_id') || null,
+    note: pick(date, 'note') || null,
+    completionNote: pick(date, 'completionNote', 'completion_note') || null,
+    createdAt: pick(date, 'createdAt', 'created_at') || null,
+    confirmedAt: pick(date, 'confirmedAt', 'confirmed_at') || null,
+    completedAt: pick(date, 'completedAt', 'completed_at') || null,
+    cancelledAt: pick(date, 'cancelledAt', 'cancelled_at') || null,
+    cancelReason: pick(date, 'cancelReason', 'cancel_reason') || null
+  };
+  if (withPeer) {
+    const match = await getMatchOr404(repos, view.matchId);
+    view.peer = await peerProjection(repos, viewerId, peerIdOf(match, viewerId), 'match_card');
+  }
+  return view;
+}
+
+/** 开始时间（选中方案优先），用于 complete/checkin 的时间判定。 */
+function resolveDateStart(date) {
+  const proposals = Array.isArray(date.proposals) ? date.proposals : [];
+  const selectedId = pick(date, 'selectedProposalId', 'selected_proposal_id');
+  const selected = proposals.find(proposal => pick(proposal, 'id') === selectedId);
+  const startAt = pick(selected || date, 'startAt', 'start_at');
+  if (!startAt) return null;
+  const parsed = new Date(startAt);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+async function notify(repos, logger, payload) {
+  if (!repos.notifications || typeof repos.notifications.create !== 'function') return null;
+  try {
+    return await repos.notifications.create(payload);
+  } catch (error) {
+    logger.warn('通知写入失败', { type: payload && payload.type });
+    return null;
+  }
+}
+
+async function audit(repos, logger, payload) {
+  if (!repos.audit || typeof repos.audit.write !== 'function') return null;
+  try {
+    return await repos.audit.write(payload);
+  } catch (error) {
+    logger.warn('审计写入失败', { action: payload && payload.action });
+    return null;
+  }
+}
+
+/** 给 ops/admin 发通知（PENDING_CONTRACT: RepositorySet 无 listOps）。 */
+async function notifyModerators(repos, logger, payload) {
+  if (!repos.users || typeof repos.users.listOps !== 'function') return 0;
+  let ops = [];
+  try {
+    ops = await repos.users.listOps();
+  } catch {
+    return 0;
+  }
+  let count = 0;
+  for (const user of ops || []) {
+    const userId = pick(user, 'userId', 'user_id', 'id');
+    if (!userId) continue;
+    await notify(repos, logger, Object.assign({}, payload, { userId }));
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * 12 字段 key -> 仓储列名（camelCase）。
+ * PENDING_CONTRACT: RepositorySet 未规定 Profile 内部形状，Lane A memory 返回扁平列；
+ * 这里统一投影成契约 §9.1 的 Profile（fields/derived/admission）形状，两种仓储都能用。
+ */
+const PROFILE_FIELD_COLUMNS = Object.freeze({
+  display_name: 'displayName',
+  gender: 'gender',
+  birth_date: 'birthDate',
+  city: 'city',
+  height_cm: 'heightCm',
+  education_level: 'educationLevel',
+  occupation: 'occupation',
+  relationship_status: 'relationshipStatus',
+  wants_kids: 'wantsKids',
+  bio_text: 'bioText',
+  expect_text: 'expectText',
+  gender_preference: 'genderPreference'
+});
+
+/** 已是 fields 形状则原样补齐；扁平仓储行则按列名转换。 */
+function normalizeOwnProfile(raw, userId, now) {
+  const time = now instanceof Date ? now : new Date();
+  if (!raw) {
+    const fields = Object.create(null);
+    for (const key of FIELD_KEYS) fields[key] = { status: 'unknown' };
+    return {
+      userId,
+      version: 1,
+      onboardingCompleted: false,
+      fields,
+      derived: { ageBand: null },
+      tags: [],
+      photos: [],
+      admission: { eligible: false, reason: 'unknown', reviewStatus: 'not_required' },
+      updatedAt: null
+    };
+  }
+  const isStateShape = raw.fields && typeof raw.fields === 'object';
+  let fields;
+  if (isStateShape) {
+    fields = raw.fields;
+  } else {
+    fields = Object.create(null);
+    for (const key of FIELD_KEYS) {
+      const column = PROFILE_FIELD_COLUMNS[key];
+      const value = raw[column];
+      const empty = value === undefined || value === null || value === ''
+        || (Array.isArray(value) && value.length === 0);
+      fields[key] = empty ? { status: 'unknown' } : { status: 'answered', value };
+    }
+  }
+  const completed = Boolean(raw.onboardingCompleted);
+  const ageBand = (raw.derived && raw.derived.ageBand)
+    || raw.ageBand
+    || deriveAgeBand(raw.birthDate || (fields.birth_date && fields.birth_date.value), time);
+  return {
+    userId: raw.userId || userId,
+    version: raw.version || raw.profileVersion || 1,
+    onboardingCompleted: completed,
+    fields,
+    derived: { ageBand: ageBand || null },
+    tags: Array.isArray(raw.tags) ? raw.tags : [],
+    photos: Array.isArray(raw.photos) ? raw.photos : [],
+    admission: raw.admission || {
+      eligible: completed,
+      reason: completed ? 'pass' : 'unknown',
+      reviewStatus: 'not_required'
+    },
+    updatedAt: pick(raw, 'updatedAt', 'updated_at') || null
+  };
+}
+
+/**
+ * PUT /api/profile 的 fields（{status,value}）转成仓储写入值（answered -> value，其余 -> null）。
+ * 契约 §10.2 只写「fields」，Lane A 实现按原始值接收。
+ */
+function toRepoFieldValues(entries) {
+  const out = Object.create(null);
+  for (const [key, entry] of Object.entries(entries || {})) {
+    out[key] = entry && entry.status === 'answered' ? entry.value : null;
+  }
+  return out;
+}
+
+const DATE_SCOPE_STATUSES = Object.freeze({
+  completed: ['completed', 'no_show'],
+  cancelled: ['cancelled', 'expired']
+});
+
+/**
+ * GET /api/dates 的 scope 与仓储 scope 适配：
+ * 契约 scope=upcoming|completed|cancelled；Lane A 仓储用 upcoming|past。
+ */
+async function listDatesCompat(repos, { userId, scope, limit, cursor }) {
+  const repoScope = DATE_SCOPE_STATUSES[scope] ? 'past' : scope;
+  const result = await repos.dates.listDates({ userId, scope: repoScope, limit, cursor });
+  if (!DATE_SCOPE_STATUSES[scope]) return result;
+  const allowed = DATE_SCOPE_STATUSES[scope];
+  return {
+    items: (result.items || []).filter(date => allowed.includes(pick(date, 'status'))),
+    nextCursor: result.nextCursor || null
+  };
+}
+
+function pagination(query) {
+  return {
+    limit: parseLimit(queryValue(query, 'limit'), 20),
+    cursor: parseCursor(queryValue(query, 'cursor'))
+  };
+}
+
+function notImplemented(what) {
+  return new ApiError('NOT_IMPLEMENTED', what + '尚未实现');
+}
+
+async function requireConsents(ctx, types) {
+  if (ctx.safety && typeof ctx.safety.assertConsents === 'function') {
+    await ctx.safety.assertConsents({ userId: ctx.userId, types });
+    return;
+  }
+  for (const type of types) {
+    const rows = await ctx.repos.consents.list(ctx.userId);
+    const granted = (rows || []).some(row => row.type === type && row.granted !== false && !row.revokedAt);
+    if (!granted) throw new ApiError('CONSENT_REQUIRED', '缺少必要授权', { missing: [type] });
+  }
+}
+
+module.exports = {
+  PUBLISHED_STATUSES,
+  pick,
+  isParticipant,
+  peerIdOf,
+  isPublished,
+  isTerminal,
+  getMatchOr404,
+  assertParticipant,
+  peerProjection,
+  dialogueSummary,
+  dateSummary,
+  buildMatchSummary,
+  buildDateView,
+  resolveDateStart,
+  notify,
+  audit,
+  notifyModerators,
+  pagination,
+  notImplemented,
+  requireConsents,
+  normalizeOwnProfile,
+  toRepoFieldValues,
+  listDatesCompat
+};

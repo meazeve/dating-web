@@ -1,3 +1,5 @@
+// P1 试验 worker（已冻结）：只处理 matching_jobs 任务。
+// 生产匹配链路见 backend/engines/matching/。
 const { scoreMatch } = require('./score.cjs');
 
 async function processJob(repository, jobId) {

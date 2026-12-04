@@ -1,0 +1,6 @@
+{
+  "name": "dating-web-repositories",
+  "private": true,
+  "type": "commonjs",
+  "main": "index.js"
+}

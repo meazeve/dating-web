@@ -1,0 +1,54 @@
+{
+  "$comment": "prompt: onboarding.extract.schema@1.0.0 —— 抽取/追问的 LLM 输出结构。字段名与 12 字段登记表一致。",
+  "type": "object",
+  "required": ["reply", "extractedFields"],
+  "additionalProperties": false,
+  "properties": {
+    "reply": { "type": "string", "minLength": 1, "maxLength": 400 },
+    "extractedFields": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["status"],
+        "additionalProperties": false,
+        "properties": {
+          "status": { "enum": ["unknown", "skipped", "pending", "answered"] },
+          "value": {},
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "type": { "enum": ["fact", "value", "hard_gate", "soft_pref"] },
+          "source": { "enum": ["agent_extract", "user_edit", "p1_import"] },
+          "quote": { "type": "string", "maxLength": 2000 }
+        }
+      }
+    },
+    "nextQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fieldKey": { "type": "string" },
+        "question": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "openQuestions": {
+      "type": "array",
+      "maxItems": 5,
+      "items": { "type": "string", "maxLength": 500 }
+    },
+    "stateHint": {
+      "enum": ["S0_opening", "S1_self", "S2_expect", "S3_gaps", "S4_confirm"]
+    },
+    "kbGaps": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["question"],
+        "additionalProperties": false,
+        "properties": {
+          "question": { "type": "string", "maxLength": 500 },
+          "reason": { "type": "string", "maxLength": 100 }
+        }
+      }
+    }
+  }
+}

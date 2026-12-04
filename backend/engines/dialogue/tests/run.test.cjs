@@ -1,0 +1,204 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { createDialogueEngine, assertProjectionSafe } = require('../index.cjs');
+const { createFakeRepositories, makeProfile } = require('../../matching/testing/fake-repositories.cjs');
+const { createFakeLlm } = require('./fake-llm.cjs');
+const { CRITERION_RESULT } = require('../constants.cjs');
+
+const NOW = new Date('2026-12-07T10:00:00Z');
+const clock = { now: () => NOW };
+
+function seed(overrides = {}) {
+  const repos = createFakeRepositories({
+    profiles: [
+      makeProfile({ userId: 'u-a', displayName: '小 A', tags: ['爬山', '咖啡'] }),
+      makeProfile({
+        userId: 'u-b',
+        displayName: '小 B',
+        tags: ['爬山', '独立电影'],
+        fields: { gender: 'male', city: '上海', gender_preference: ['female'], occupation: '后端工程师' }
+      })
+    ],
+    clock
+  });
+  repos.state.matches.set('match-1', {
+    id: 'match-1',
+    run_id: 'run-1',
+    user_a: 'u-a',
+    user_b: 'u-b',
+    status: 'pending_dialogue',
+    score: 0.8,
+    reasons: [],
+    criteria: {},
+    created_at: NOW.toISOString(),
+    published_at: null,
+    decision_due_at: null
+  });
+  return Object.assign(repos, overrides);
+}
+
+function buildEngine({ mode, config = {}, repositories } = {}) {
+  const llm = createFakeLlm({ mode });
+  const repos = repositories || seed();
+  const engine = createDialogueEngine({
+    repos,
+    llm,
+    clock,
+    config: { 'dialogue.max_rounds': 3, ...config }
+  });
+  return { engine, llm, repos };
+}
+
+function matchStatus(repos) {
+  return repos.state.matches.get('match-1').status;
+}
+
+test('正常对话：3 轮、状态 done、理由卡 3~5 条且无假分数', async () => {
+  const { engine, llm, repos } = buildEngine({ mode: 'normal' });
+  const result = await engine.runPair({ matchId: 'match-1', requestId: 'req-1' });
+
+  assert.equal(result.status, 'done');
+  assert.equal(result.rounds, 3);
+  assert.equal(result.degraded, false);
+  assert.ok(result.verdict.score > 0 && result.verdict.score <= 1);
+  assert.ok(result.verdict.reasons.length >= 3 && result.verdict.reasons.length <= 5);
+  assert.equal(result.verdict.reasons.filter(item => item.kind === 'uncertainty').length, 1);
+  assert.ok(result.verdict.summary.length > 0);
+  assert.equal(matchStatus(repos), 'dialogue_running');
+  assert.equal(result.interventions.length, 0);
+
+  // 1 次判据规划 + 3 轮 × 2 分身 + 1 次理由卡
+  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.criteria_plan').length, 1);
+  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.agent_turn').length, 6);
+  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.reason_card').length, 1);
+  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.moderator').length, 0);
+
+  // 每轮两方各一条消息，说话人只认 a_agent / b_agent
+  const messages = await repos.dialogue.listMessages({ sessionId: (await repos.dialogue.getSession('match-1')).id });
+  assert.equal(messages.length, 6);
+  assert.deepEqual([...new Set(messages.map(item => item.speaker))].sort(), ['a_agent', 'b_agent']);
+});
+
+test('判据全部未谈清时不默认通过：unknown → insufficientInfo，且红娘介入信息缺口', async () => {
+  const { engine, repos } = buildEngine({
+    mode: 'info_gap',
+    config: { 'dialogue.plan_via_llm': false, 'dialogue.max_rounds': 3 }
+  });
+  const result = await engine.runPair({ matchId: 'match-1' });
+
+  assert.equal(result.status, 'done');
+  assert.ok(result.verdict.insufficientInfo);
+  assert.equal(result.verdict.score, 0);
+  assert.ok(result.verdict.criteria.length >= 3);
+  assert.ok(result.verdict.criteria.every(item => item.result === CRITERION_RESULT.UNKNOWN), JSON.stringify(result.verdict.criteria));
+  assert.equal(result.interventions.length, 1);
+  assert.equal(result.interventions[0].kind, 'info_gap');
+  assert.equal(result.interventions[0].scored, false);
+  const session = await repos.dialogue.getSession('match-1');
+  assert.equal(session.verdict.meta.interventions.length, 1);
+});
+
+test('红娘介入①无进展：连续两轮 no_info 触发，写 intervention_log 且不打分', async () => {
+  const { engine, llm } = buildEngine({ mode: 'stall' });
+  const result = await engine.runPair({ matchId: 'match-1' });
+
+  assert.equal(result.status, 'done');
+  assert.ok(result.interventions.length >= 1);
+  assert.equal(result.interventions[0].kind, 'no_progress');
+  assert.equal(result.interventions[0].round, 2);
+  assert.equal(result.interventions[0].scored, false);
+  assert.equal(result.interventions[0].spokeForUser, false);
+  assert.ok(!/%|匹配度|成功率/.test(result.interventions[0].message));
+  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.moderator').length, result.interventions.length);
+});
+
+test('红娘介入②互相回避与③意愿分歧：类型可区分，且每类只介入一次', async () => {
+  const avoid = await buildEngine({ mode: 'avoid' }).engine.runPair({ matchId: 'match-1' });
+  const avoidKinds = avoid.interventions.map(item => item.kind);
+  assert.ok(avoidKinds.includes('mutual_avoidance'), avoidKinds.join(','));
+  assert.equal(avoidKinds.filter(kind => kind === 'mutual_avoidance').length, 1);
+  for (const kind of ['no_progress', 'mutual_avoidance']) {
+    assert.ok(avoidKinds.filter(item => item === kind).length <= 1, `duplicate ${kind}`);
+  }
+
+  const gap = await buildEngine({ mode: 'willingness_gap' }).engine.runPair({ matchId: 'match-1' });
+  assert.equal(gap.interventions.length, 1);
+  assert.equal(gap.interventions[0].kind, 'willingness_gap');
+  assert.equal(gap.interventions[0].evidence.willingnessA, 1);
+  assert.equal(gap.interventions[0].evidence.willingnessB, 0);
+  assert.equal(gap.verdict.willingness.a, 1);
+  assert.equal(gap.verdict.willingness.b, 0);
+});
+
+test('单轮超时：立即返回 timeout，verdict 为 null（不伪造结论）', async () => {
+  const { engine } = buildEngine({ mode: 'hang', config: { 'dialogue.round_timeout_ms': 5 } });
+  const result = await engine.runPair({ matchId: 'match-1' });
+
+  assert.equal(result.status, 'timeout');
+  assert.equal(result.verdict, null);
+  assert.equal(result.reason, 'round_timeout');
+  assert.ok(result.tokens.tokens > 0);
+  const session = await (async () => engine.evaluate({ matchId: 'match-1' }))();
+  assert.equal(session, null);
+});
+
+test('token 预算：超过 20000 立即停止，最多 2 次调用', async () => {
+  const { engine, llm } = buildEngine({ mode: 'budget' });
+  const result = await engine.runPair({ matchId: 'match-1' });
+
+  assert.equal(result.status, 'budget_exceeded');
+  assert.equal(result.verdict, null);
+  assert.equal(result.reason, 'token_budget_exceeded');
+  assert.ok(result.tokens.tokens >= 20000, String(result.tokens.tokens));
+  assert.equal(llm.calls.length, 2);
+});
+
+test('LLM 异常：连续失败按 failed 处理，verdict 为 null', async () => {
+  const { engine } = buildEngine({ mode: 'throw' });
+  const result = await engine.runPair({ matchId: 'match-1' });
+
+  assert.equal(result.status, 'failed');
+  assert.equal(result.verdict, null);
+  assert.equal(result.reason, 'llm_failed');
+});
+
+test('幂等：同一 match 重复运行复用已有 verdict，不再调用模型', async () => {
+  const { engine, llm } = buildEngine({ mode: 'normal' });
+  const first = await engine.runPair({ matchId: 'match-1' });
+  const callsAfterFirst = llm.calls.length;
+  const second = await engine.runPair({ matchId: 'match-1' });
+
+  assert.equal(second.reused, true);
+  assert.equal(second.status, 'done');
+  assert.equal(second.rounds, first.rounds);
+  assert.equal(second.verdict.score, first.verdict.score);
+  assert.equal(llm.calls.length, callsAfterFirst);
+});
+
+test('转录权限：参与者可读，非参与者 403；evaluate 返回存档 verdict', async () => {
+  const { engine } = buildEngine({ mode: 'normal' });
+  const result = await engine.runPair({ matchId: 'match-1' });
+
+  const transcript = await engine.getTranscript({ userId: 'u-a', matchId: 'match-1' });
+  assert.equal(transcript.messages.length, 6);
+  assert.equal(transcript.status, 'done');
+  assert.equal(transcript.summary, result.verdict.summary);
+
+  await assert.rejects(() => engine.getTranscript({ userId: 'u-x', matchId: 'match-1' }), error => error.code === 'FORBIDDEN');
+  await assert.rejects(() => engine.runPair({ matchId: 'missing' }), error => error.code === 'NOT_FOUND');
+
+  const verdict = await engine.evaluate({ matchId: 'match-1' });
+  assert.ok(verdict && verdict.reasons.length >= 3);
+});
+
+test('投影安全：dialogue_plan 里的画像不含出生日期/性别', async () => {
+  const { engine, repos } = buildEngine({ mode: 'normal' });
+  await engine.runPair({ matchId: 'match-1' });
+  const session = await repos.dialogue.getSession('match-1');
+  const serialized = JSON.stringify({ a: session.plan.sides.a, b: session.plan.sides.b });
+  assertProjectionSafe({ a: session.plan.sides.a, b: session.plan.sides.b });
+  assert.ok(!/birth_date|birthDate|gender_preference|"gender"/.test(serialized));
+});
