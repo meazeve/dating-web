@@ -65,7 +65,7 @@ function mapPurpose(purpose) {
  * @returns {{provider:string, model:string|null, complete:Function, describe:Function}}
  */
 function createEngineLlm(env, options = {}) {
-  const config = loadConfig(env || {});
+  const config = loadConfig(env || {}, options.overrides || null, options.registry || []);
   const deps = Object.assign({}, options.deps || {});
   if (typeof options.fetchImpl === 'function') deps.fetchImpl = options.fetchImpl;
   const client = createClient(config, deps);

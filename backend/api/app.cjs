@@ -36,9 +36,11 @@ const matchesRoutes = require('./routes/matches.cjs');
 const datesRoutes = require('./routes/dates.cjs');
 const safetyRoutes = require('./routes/safety.cjs');
 const adminRoutes = require('./routes/admin.cjs');
+const { createProviderRegistry } = require('../providers/index.cjs');
 
 const ROUTES = Object.freeze([
   { method: 'GET', path: '/healthz', public: true, handler: coreRoutes.healthz },
+  { method: 'GET', path: '/api/capabilities', public: true, handler: coreRoutes.capabilities },
 
   { method: 'GET', path: '/api/config', handler: coreRoutes.getConfig },
   { method: 'GET', path: '/api/me', handler: coreRoutes.getMe },
@@ -146,6 +148,19 @@ const ROUTES = Object.freeze([
     roles: ['admin', 'ops'],
     write: true,
     handler: adminRoutes.resolveReport
+  },
+  {
+    method: 'GET',
+    path: '/api/admin/review-items',
+    roles: ['admin', 'ops'],
+    handler: adminRoutes.listReviewItems
+  },
+  {
+    method: 'POST',
+    path: '/api/admin/review-items/:id/resolve',
+    roles: ['admin', 'ops'],
+    write: true,
+    handler: adminRoutes.resolveReviewItem
   }
 ]);
 
@@ -208,6 +223,10 @@ function createApp(opts) {
   });
 
   const safety = options.safety || createSafetyEngine({ repos, config, clock, logger, moderation });
+  // 外部能力注册表：未注入时按 env 生成占位快照（mock / not_configured），绝不外泄密钥。
+  const providers = options.providers || createProviderRegistry({
+    env, llm: options.llm || null, moderation, auth
+  });
   const limiter = options.limiter || createRateLimiter({ clock });
   const rateRules = Object.assign({}, RATE_RULES, options.rateLimits || {});
   const idempotency = options.idempotency || createIdempotencyStore({ repos, clock });
@@ -352,6 +371,7 @@ function createApp(opts) {
       logger,
       safety,
       moderation,
+      providers,
       env,
       authConfigured: auth.configured,
       devAuthEnabled: auth.devAuthEnabled

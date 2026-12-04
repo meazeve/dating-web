@@ -11,7 +11,9 @@
  *
  * 也可用页面参数临时覆盖：
  *   http://127.0.0.1:8000/?supabase=http://127.0.0.1:54321&api=http://127.0.0.1:8787
- *   （?api= 是产品 API 基址；?datingApi= 同义且优先）
+ *   ?datingApi= 是本文件的显式覆盖（优先）；
+ *   ?api= 推荐留给 api-client.js 自行解析 —— 它会过滤掉等于 SUPABASE_CONFIG.url 的值，
+ *   避免把 Supabase 地址误当产品 API。若要固定业务 API，请用 ?datingApi=。
  */
 (function () {
   var params = new URLSearchParams(window.location.search);
@@ -23,5 +25,6 @@
   });
 
   // 产品业务 API（backend/api/server.cjs）。所有业务数据走这里，不直接查业务表。
-  window.DATING_API_BASE = params.get('datingApi') || params.get('api') || 'http://127.0.0.1:8787';
+  // 只认 ?datingApi=；?api= 由 api-client.js 解析并过滤 Supabase 地址，这里不派生，避免把 Supabase 当成业务 API。
+  window.DATING_API_BASE = params.get('datingApi') || 'http://127.0.0.1:8787';
 })();

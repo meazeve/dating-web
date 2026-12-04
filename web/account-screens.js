@@ -154,12 +154,14 @@
   });
 
   // Project-specific draft; operator identity and contact details remain explicit.
+  // 隐私政策页的“返回登录”只回真实登录入口（renderAuth，邮箱密码 + Supabase）；
+  // mock 的 login 屏（微信登录）仅作设计演示，不能作为真实入口。
   window.SCREENS.push({
     id: 'policy', group: 'support', title: '隐私政策', route: '/pages/policy/index?type=privacy', nav: '规则与隐私', back: true, tab: null,
     html: () => `
       <div class="stack">
         ${window.renderProjectPrivacyPolicy()}
-        ${D.button('返回登录', 'login', 'outline')}
+        <button class="btn btn-outline" type="button" data-auth-return>返回登录</button>
       </div>`
   });
 })();

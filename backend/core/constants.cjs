@@ -279,6 +279,22 @@ const REPORT_STATUSES = Object.freeze(['open', 'reviewing', 'actioned', 'dismiss
 
 const REPORT_ACTIONS = Object.freeze(['warn', 'suspend', 'ban', 'dismiss']);
 
+/**
+ * 复核队列（P0 占位）：人工复核项的来源 / 状态 / 决定。
+ * 权威 SQL：supabase/p4_mvp/005_review_item.sql（枚举值必须逐字一致）。
+ * 只做「收集 + 人审」，不自动封禁、不自动改匹配状态。
+ */
+const REVIEW_ITEM_SOURCES = Object.freeze(['decision_support', 'moderation', 'report']);
+const REVIEW_ITEM_STATUSES = Object.freeze(['pending', 'reviewed', 'dismissed', 'escalated']);
+const REVIEW_ITEM_DECISIONS = Object.freeze(['review', 'dismiss', 'escalate']);
+const REVIEW_ITEM_SEVERITIES = Object.freeze(['low', 'medium', 'high']);
+/** decision → status 的唯一映射，memory / supabase / API 共用。 */
+const REVIEW_ITEM_DECISION_STATUS = Object.freeze({
+  review: 'reviewed',
+  dismiss: 'dismissed',
+  escalate: 'escalated'
+});
+
 const BAN_SCOPES = Object.freeze(['login', 'matching', 'all']);
 const BAN_STATUSES = Object.freeze(['active', 'expired', 'lifted']);
 
@@ -544,6 +560,11 @@ module.exports = Object.freeze({
   REPORT_REASONS,
   REPORT_STATUSES,
   REPORT_ACTIONS,
+  REVIEW_ITEM_SOURCES,
+  REVIEW_ITEM_STATUSES,
+  REVIEW_ITEM_DECISIONS,
+  REVIEW_ITEM_SEVERITIES,
+  REVIEW_ITEM_DECISION_STATUS,
   BAN_SCOPES,
   BAN_STATUSES,
   CHECKIN_STATUSES,

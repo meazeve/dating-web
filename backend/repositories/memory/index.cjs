@@ -48,6 +48,8 @@ function createMemoryRepositories(deps) {
     reports: new Map(),
     blocks: new Map(), // `${blocker}:${blocked}`
     bans: new Map(),
+    reviewItems: new Map(), // id -> 复核项（人工队列，P0 占位）
+    reviewDedupe: new Map(), // dedupeKey -> id（幂等去重）
     notifications: new Map(),
     consents: [],
     config: new Map(),
@@ -1527,6 +1529,92 @@ function createMemoryRepositories(deps) {
     }
   };
 
+  // ---------------- reviews（复核队列，P0 占位） ----------------
+  /** 镜像 supabase/p4_mvp/005_review_item.sql：dedupe_key 唯一、只允许 pending 被处置。 */
+  const reviews = {
+    async createItem({ source, sourceId, subjectUserId, matchId, severity, summary, payload, dedupeKey } = {}) {
+      requireOneOf(source, constants.REVIEW_ITEM_SOURCES, 'source');
+      requireUuid(subjectUserId, 'subjectUserId');
+      const severityValue = severity === undefined || severity === null ? 'medium' : severity;
+      requireOneOf(severityValue, constants.REVIEW_ITEM_SEVERITIES, 'severity');
+      requireString(summary, 'summary', { min: 1, max: 500 });
+      requireString(dedupeKey, 'dedupeKey', { min: 1, max: 200 });
+
+      const existingId = db.reviewDedupe.get(dedupeKey);
+      if (existingId) {
+        const existing = db.reviewItems.get(existingId);
+        if (existing) return clone(existing);
+      }
+
+      const at = nowIso();
+      const row = {
+        id: uuid(),
+        source,
+        sourceId: optionalString(sourceId, 'sourceId', { max: 200 }),
+        subjectUserId,
+        matchId: optionalUuid(matchId, 'matchId'),
+        severity: severityValue,
+        summary,
+        payload: isPlainObject(payload) ? clone(payload) : {},
+        status: 'pending',
+        decision: null,
+        decisionReason: null,
+        decidedBy: null,
+        decidedAt: null,
+        dedupeKey,
+        createdAt: at,
+        updatedAt: at
+      };
+      db.reviewItems.set(row.id, row);
+      db.reviewDedupe.set(dedupeKey, row.id);
+      auditWrite(null, 'review_item.create', 'review_item', row.id, { source, severity: severityValue });
+      return clone(row);
+    },
+
+    async listItems({ status = 'pending', source, subjectUserId, limit, cursor } = {}) {
+      requireOneOf(status, constants.REVIEW_ITEM_STATUSES, 'status');
+      if (source !== undefined && source !== null && source !== '') {
+        requireOneOf(source, constants.REVIEW_ITEM_SOURCES, 'source');
+      }
+      if (subjectUserId !== undefined && subjectUserId !== null && subjectUserId !== '') {
+        requireUuid(subjectUserId, 'subjectUserId');
+      }
+      const offset = decodeCursor(cursor);
+      const items = [...db.reviewItems.values()]
+        .filter((row) => row.status === status)
+        .filter((row) => (source ? row.source === source : true))
+        .filter((row) => (subjectUserId ? row.subjectUserId === subjectUserId : true))
+        .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
+        .map(clone);
+      return makePage(items, offset, clampLimit(limit));
+    },
+
+    async getItem(id) {
+      requireUuid(id, 'id');
+      return clone(db.reviewItems.get(id) || null);
+    },
+
+    async resolveItem({ id, decision, reason, actorId } = {}) {
+      requireUuid(id, 'id');
+      requireUuid(actorId, 'actorId');
+      requireOneOf(decision, constants.REVIEW_ITEM_DECISIONS, 'decision');
+      const row = db.reviewItems.get(id);
+      if (!row) throw repoError('NOT_FOUND', '复核项不存在', { id });
+      if (row.status !== 'pending') {
+        throw repoError('STATE_INVALID', '复核项已处置', { status: row.status });
+      }
+      const at = nowIso();
+      row.status = constants.REVIEW_ITEM_DECISION_STATUS[decision];
+      row.decision = decision;
+      row.decisionReason = optionalString(reason, 'reason', { max: 500 });
+      row.decidedBy = actorId;
+      row.decidedAt = at;
+      row.updatedAt = at;
+      auditWrite(actorId, 'review_item.resolve', 'review_item', id, { decision });
+      return clone(row);
+    }
+  };
+
   // ---------------- notifications ----------------
   const notifications = {
     async create({ userId, type, title, body, payload } = {}) {
@@ -1679,6 +1767,14 @@ function createMemoryRepositories(deps) {
     }
   };
 
+  // ---------------- llm 配置（主运行时路由） ----------------
+  // 内存驱动无 DB，默认空；与 supabase 驱动保持同一接口形状。
+  const llmConfig = {
+    async getActive() {
+      return { modelConfig: [], providerRegistry: [] };
+    }
+  };
+
   // ---------------- audit ----------------
   const audit = {
     async write({ actorId, action, targetType, targetId, meta } = {}) {
@@ -1744,8 +1840,8 @@ function createMemoryRepositories(deps) {
   };
 
   return {
-    users, profiles, onboarding, matching, dialogue, dates, feedback, safety,
-    notifications, consents, config, audit, idempotency,
+    users, profiles, onboarding, matching, dialogue, dates, feedback, safety, reviews,
+    notifications, consents, config, llmConfig, audit, idempotency,
     // 仅供测试/调试：不参与契约
     __internal: { db, nowIso }
   };

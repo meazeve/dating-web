@@ -197,6 +197,24 @@ function createStore({ supabaseUrl, secretKey, anonKey, contract, fetchImpl = fe
       },
     },
 
+    providers: {
+      // 注册表读取（只含 name / base_url / proxy / is_active，无密钥）。
+      // accessToken 可省：provider registry 是全局只读配置，不需要按用户过滤。
+      async list(accessToken) {
+        const rows = await rpc(contract.rpc.getProviderRegistry, {}, accessToken);
+        return Array.isArray(rows) ? rows : [];
+      },
+      async set(accessToken, { name, baseUrl, proxy, isActive, reason }) {
+        return rpc(contract.rpc.setProviderRegistry, {
+          p_name: name,
+          p_base_url: baseUrl === undefined ? null : baseUrl,
+          p_proxy: proxy === undefined ? null : proxy,
+          p_is_active: isActive === undefined ? true : isActive,
+          p_reason: reason,
+        }, accessToken);
+      },
+    },
+
     usage: {
       async summary(accessToken, { from, to }) {
         return rpc(contract.rpc.usageSummary, { p_from: from, p_to: to }, accessToken);

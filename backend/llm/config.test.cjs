@@ -223,6 +223,60 @@ test('LLM_MODEL_DEFAULT does not leak a model onto a different provider', () => 
   );
 });
 
+test('qwen（千问 / 百炼）作为独立 provider 可整体切换，chat + embedding 自带默认路由', () => {
+  const env = { LLM_PROVIDER: 'qwen', DASHSCOPE_API_KEY: KEY };
+  const config = loadConfig(env);
+  assert.equal(config.provider, 'qwen');
+  assert.deepEqual(config.routes, {
+    extract: { provider: 'qwen', model: 'qwen3.8-flash' },
+    dialogue: { provider: 'qwen', model: 'qwen3.7-plus' },
+    reason_card: { provider: 'qwen', model: 'qwen3.7-plus' },
+    embedding: { provider: 'qwen', model: 'text-embedding-v4' },
+  });
+  for (const purpose of Object.keys(config.routes)) {
+    assert.equal(config.routeSources[purpose], 'builtin', purpose);
+  }
+  // 默认 base_url 含 /compatible-mode/v1，且必须是 HTTPS。
+  assert.match(config.providers.qwen.baseUrl, /^https:\/\/dashscope\.aliyuncs\.com\/compatible-mode\/v1$/);
+  assert.equal(config.providers.qwen.apiKeyEnv, 'DASHSCOPE_API_KEY');
+  assert.equal(config.providers.qwen.baseUrlEnv, 'DASHSCOPE_BASE_URL');
+
+  // 缺 key 时明确点名变量名，不静默降级。
+  assert.throws(
+    () => loadConfig({ LLM_PROVIDER: 'qwen' }),
+    /DASHSCOPE_API_KEY is required to use provider "qwen"/
+  );
+});
+
+test('qwen 可与其它 provider 混用：chat 走千问、embedding 仍可走智谱', () => {
+  const config = loadConfig(
+    {
+      LLM_PROVIDER: 'qwen',
+      DASHSCOPE_API_KEY: KEY,
+      ZHIPU_API_KEY: 'zhipu-key',
+      LLM_PROVIDER_EMBEDDING: 'zhipu',
+      LLM_MODEL_EMBEDDING: 'embedding-3',
+    },
+    { routes: { dialogue: { model: 'qwen4-max' } } }
+  );
+  assert.deepEqual(config.routes.dialogue, { provider: 'qwen', model: 'qwen4-max' });
+  assert.deepEqual(config.routes.embedding, { provider: 'zhipu', model: 'embedding-3' });
+  // 两个被引用的 provider 都拿到凭据
+  assert.deepEqual(Object.keys(config.providers).sort(), ['qwen', 'zhipu']);
+});
+
+test('千问模型按官方北京价计价（split：输入/输出分档）', () => {
+  const { estimateCostCny, estimateCostBreakdown } = require('./models.cjs');
+  // qwen3.8-flash：输入 ¥0.8/M、输出 ¥2.7/M
+  assert.equal(estimateCostCny('qwen3.8-flash', 1_000_000, 1_000_000), 3.5);
+  // text-embedding-v4：¥0.5/M 单一价
+  assert.equal(estimateCostCny('text-embedding-v4', 1_000_000, 0), 0.5);
+  const breakdown = estimateCostBreakdown('qwen3.7-plus', 1_000_000, 1_000_000);
+  assert.equal(breakdown.type, 'split');
+  assert.equal(breakdown.inputCny, 2);
+  assert.equal(breakdown.outputCny, 8);
+});
+
 test('credentials are only required for providers that are actually referenced', () => {
   // 只用智谱时，DEEPSEEK_API_KEY 缺失不报错
   const config = loadConfig({ ZHIPU_API_KEY: KEY });
@@ -585,4 +639,120 @@ test('toPublicView flags unpriced models and an uncapped budget', () => {
     })
   );
   assert.equal(local.providers.local.hasApiKey, false);
+});
+
+test('registry providers resolve base_url from registry and api key from env', () => {
+  const registry = [
+    { name: 'openrouter', base_url: 'https://openrouter.ai/api/v1', proxy: null, is_active: true },
+  ];
+  const config = loadConfig(
+    {
+      ZHIPU_API_KEY: KEY,
+      LLM_API_KEY_OPENROUTER: KEY2,
+      LLM_PROVIDER_DIALOGUE: 'openrouter',
+      LLM_MODEL_DIALOGUE: 'some-openrouter-model',
+      LLM_ALLOW_UNREGISTERED_MODELS: 'true',
+    },
+    null,
+    registry
+  );
+  assert.deepEqual(config.routes.dialogue, { provider: 'openrouter', model: 'some-openrouter-model' });
+  assert.equal(config.providers.openrouter.baseUrl, 'https://openrouter.ai/api/v1');
+  assert.equal(config.providers.openrouter.apiKey, KEY2);
+  assert.equal(config.providers.openrouter.apiKeyEnv, 'LLM_API_KEY_OPENROUTER');
+  assert.equal(config.providers.openrouter.baseUrlEnv, 'LLM_BASE_URL_OPENROUTER');
+});
+
+test('registry provider on loopback http needs no api key', () => {
+  const registry = [{ name: 'local2', base_url: 'http://127.0.0.1:9000/v1', is_active: true }];
+  const config = loadConfig(
+    {
+      ZHIPU_API_KEY: KEY,
+      LLM_PROVIDER_DIALOGUE: 'local2',
+      LLM_MODEL_DIALOGUE: 'qwen2.5:7b',
+      LLM_ALLOW_UNREGISTERED_MODELS: 'true',
+    },
+    null,
+    registry
+  );
+  assert.equal(config.providers.local2.apiKey, '');
+  assert.equal(config.providers.local2.baseUrl, 'http://127.0.0.1:9000/v1');
+});
+
+test('registry provider on https requires an api key from env', () => {
+  const registry = [{ name: 'openrouter', base_url: 'https://openrouter.ai/api/v1', is_active: true }];
+  assert.throws(
+    () =>
+      loadConfig(
+        {
+          ZHIPU_API_KEY: KEY,
+          LLM_PROVIDER_DIALOGUE: 'openrouter',
+          LLM_MODEL_DIALOGUE: 'x',
+          LLM_ALLOW_UNREGISTERED_MODELS: 'true',
+        },
+        null,
+        registry
+      ),
+    /LLM_API_KEY_OPENROUTER is required to use provider "openrouter"/
+  );
+});
+
+test('registry provider base_url falls back to LLM_BASE_URL_<NAME> env', () => {
+  const registry = [{ name: 'openrouter', base_url: null, is_active: true }];
+  const config = loadConfig(
+    {
+      ZHIPU_API_KEY: KEY,
+      LLM_API_KEY_OPENROUTER: KEY2,
+      LLM_BASE_URL_OPENROUTER: 'https://openrouter.ai/api/v1',
+      LLM_PROVIDER_DIALOGUE: 'openrouter',
+      LLM_MODEL_DIALOGUE: 'x',
+      LLM_ALLOW_UNREGISTERED_MODELS: 'true',
+    },
+    null,
+    registry
+  );
+  assert.equal(config.providers.openrouter.baseUrl, 'https://openrouter.ai/api/v1');
+});
+
+test('registry provider without base_url (registry or env) fails', () => {
+  const registry = [{ name: 'openrouter', base_url: null, is_active: true }];
+  assert.throws(
+    () =>
+      loadConfig(
+        {
+          ZHIPU_API_KEY: KEY,
+          LLM_PROVIDER_DIALOGUE: 'openrouter',
+          LLM_MODEL_DIALOGUE: 'x',
+          LLM_ALLOW_UNREGISTERED_MODELS: 'true',
+        },
+        null,
+        registry
+      ),
+    /LLM_BASE_URL_OPENROUTER is required to use provider "openrouter"/
+  );
+});
+
+test('toPublicView for registry provider exposes env var names, never values', () => {
+  const registry = [{ name: 'openrouter', base_url: 'https://openrouter.ai/api/v1', is_active: true }];
+  const config = loadConfig(
+    {
+      ZHIPU_API_KEY: KEY,
+      LLM_API_KEY_OPENROUTER: KEY2,
+      LLM_PROVIDER_DIALOGUE: 'openrouter',
+      LLM_MODEL_DIALOGUE: 'x',
+      LLM_ALLOW_UNREGISTERED_MODELS: 'true',
+    },
+    null,
+    registry
+  );
+  const view = toPublicView(config);
+  assert.deepEqual(view.providers.openrouter, {
+    hasApiKey: true,
+    baseUrlConfigured: true,
+    apiKeyEnv: 'LLM_API_KEY_OPENROUTER',
+    baseUrlEnv: 'LLM_BASE_URL_OPENROUTER',
+  });
+  const serialised = JSON.stringify(view);
+  assert.equal(serialised.includes(KEY2), false, 'api key value must never reach the view');
+  assert.equal(serialised.includes('openrouter.ai'), false, 'base url value must never reach the view');
 });

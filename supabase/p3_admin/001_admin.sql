@@ -1346,4 +1346,112 @@ comment on table public.admin_roles is 'P3 后台角色授予；软撤销，不�
 comment on table public.admin_audit_log is 'P3 后台审计；append-only，连 owner 与 service_role 也不可改删；service_role 只能经 p3_audit_event 追加枚举内的事件';
 comment on table public.llm_usage is 'LLM 用量与账单归因；append-only；仅 service_role 经 p3_record_llm_usage 写入；cost_cny 可空表示未计价/不可归因';
 
+-- ---------- 17. LLM 提供商注册表（中转站） ----------
+-- 谁读：仅 p3_get_provider_registry()（ops / super_admin）。
+-- 谁写：仅 p3_set_provider_registry()（ops / super_admin），同事务写 provider_registry_change 审计。
+-- 严禁在本表存放任何 provider 密钥：api_key 只走服务端环境变量 LLM_API_KEY_<NAME>。
+-- base_url 可留空回退 LLM_BASE_URL_<NAME>；proxy 只存在本表（无 env 约定）。
+create table if not exists public.llm_provider_registry (
+  name text primary key check (name ~ '^[a-z][a-z0-9_]{0,59}$'),
+  base_url text check (base_url is null or char_length(base_url) between 1 and 300),
+  proxy text check (proxy is null or char_length(proxy) between 1 and 300),
+  is_active boolean not null default true,
+  updated_by uuid,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create or replace function private.p3_provider_registry_guard() returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE' then
+    raise exception '提供商注册表不可删除，请把 is_active 置为 false' using errcode = '42501';
+  end if;
+  if new.name is distinct from old.name or new.created_at is distinct from old.created_at then
+    raise exception '提供商的 name / created_at 不可修改' using errcode = '42501';
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists p3_llm_provider_registry_guard on public.llm_provider_registry;
+create trigger p3_llm_provider_registry_guard
+  before update or delete on public.llm_provider_registry
+  for each row execute function private.p3_provider_registry_guard();
+
+create or replace function public.p3_get_provider_registry()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid;
+  v_out jsonb;
+begin
+  v_uid := private.p3_require_role(array['ops', 'super_admin']);
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'name', r.name, 'base_url', r.base_url, 'proxy', r.proxy,
+      'is_active', r.is_active, 'updated_by', r.updated_by, 'updated_at', r.updated_at)
+      order by r.name), '[]'::jsonb)
+    into v_out
+    from public.llm_provider_registry r;
+  return v_out;
+end;
+$$;
+
+create or replace function public.p3_set_provider_registry(
+  p_name text, p_base_url text, p_proxy text,
+  p_is_active boolean default true, p_reason text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid;
+  v_actor text;
+  v_old public.llm_provider_registry;
+  v_found boolean := false;
+  v_before jsonb;
+begin
+  v_uid := private.p3_require_role(array['ops', 'super_admin']);
+  v_actor := private.p3_actor_role(v_uid);
+  if p_reason is null or char_length(btrim(p_reason)) = 0 then
+    raise exception '必须填写变更原因' using errcode = '22023';
+  end if;
+  select * into v_old from public.llm_provider_registry where name = p_name;
+  v_found := found;
+  v_before := case when v_found then to_jsonb(v_old) else null end;
+  insert into public.llm_provider_registry (name, base_url, proxy, is_active, updated_by)
+  values (p_name, p_base_url, p_proxy, coalesce(p_is_active, true), v_uid)
+  on conflict (name) do update
+     set base_url = excluded.base_url,
+         proxy = excluded.proxy,
+         is_active = excluded.is_active,
+         updated_by = excluded.updated_by;
+  perform private.p3_audit(v_uid, v_actor, 'provider_registry_change', 'provider_registry',
+    p_name, v_before,
+    jsonb_build_object('base_url', p_base_url, 'proxy', p_proxy, 'is_active', coalesce(p_is_active, true)),
+    btrim(p_reason));
+  return jsonb_build_object('name', p_name, 'created', not v_found);
+end;
+$$;
+
+revoke all on public.llm_provider_registry from public, anon, authenticated;
+grant select on public.llm_provider_registry to service_role;
+alter table public.llm_provider_registry enable row level security;
+
+revoke all on function private.p3_provider_registry_guard() from public, anon, authenticated;
+revoke all on function public.p3_get_provider_registry() from public, anon;
+revoke all on function public.p3_set_provider_registry(text, text, text, boolean, text) from public, anon;
+grant execute on function public.p3_get_provider_registry() to authenticated, service_role;
+grant execute on function public.p3_set_provider_registry(text, text, text, boolean, text) to authenticated, service_role;
+
+comment on table public.llm_provider_registry is 'LLM 提供商注册表（中转站）；api_key 严禁入库，只走环境变量 LLM_API_KEY_<NAME>；不可物理删除，用 is_active 停用';
+
 commit;

@@ -85,30 +85,6 @@
       <p class="tiny muted" id="pf-hint" role="status" aria-live="polite"></p>
     </div>`;
 
-  /* 引导第一步：性别 + 标签（注册后立刻填，是「注册时可自定义标签」的落点） */
-  const onboardStep1 = (p) => `
-    <section class="onboard-page stack">
-      ${D.head('先认识一下', '这两项会用于匹配，之后可以随时修改')}
-      <div class="form-section">
-        <h2 class="section-title">我是</h2>
-        <div class="gender-options" id="ob-gender" role="group" aria-label="性别">
-          ${GENDERS.map(([v, t]) => `<button type="button" class="gender-option${p.gender === v ? ' selected' : ''}" data-gender="${v}" aria-pressed="${p.gender === v}">${D.icon(v === 'female' ? 'female' : v === 'male' ? 'male' : 'person', 54)}<span>${t}</span></button>`).join('')}
-        </div>
-        <input type="hidden" id="ob-gender-value" value="${esc(p.gender ?? '')}">
-      </div>
-      <div class="form-section">${tagEditor(p.tags || [])}</div>
-      <div class="save-bar">
-        <button class="btn btn-primary" id="ob-next">下一步：完善资料</button>
-        <button class="btn btn-ghost" id="ob-skip">稍后再填</button>
-      </div>
-    </section>`;
-
-  const onboardStep2 = (p) => `
-    <section class="stack" style="padding-top:13px">
-      ${D.head('完善资料', '填得越完整，越容易遇到合适的人')}
-      ${fullForm(p, '保存并进入首页')}
-    </section>`;
-
   /* 读取表单当前值 —— 所有字段都从真实 state 出发，不预填任何样例文案 */
   function readForm() {
     const val = id => document.getElementById(id)?.value ?? '';
@@ -203,8 +179,6 @@
       });
     },
     readForm,
-    onboardStep1,
-    onboardStep2,
     fullForm,
     /* 提交：真实写库。成功后由调用方决定跳转。 */
     async submit(extra = {}) {

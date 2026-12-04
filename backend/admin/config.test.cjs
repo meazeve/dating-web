@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadConfig } = require('./config.cjs');
+const { loadConfig, normalizeSupabaseUrl } = require('./config.cjs');
 const { loadContract } = require('./contract.cjs');
 
 const BASE_ENV = {
@@ -33,6 +33,30 @@ test('拒绝两个后台共用同一路径', () => {
 
 test('拒绝非本机的明文 HTTP Supabase 地址', () => {
   assert.throws(() => loadConfig({ ...BASE_ENV, SUPABASE_URL: 'http://example.com' }), /HTTPS/);
+});
+
+test('SUPABASE_URL 带不带 /rest/v1/ 结果一致（统一归一成项目根）', () => {
+  const bare = 'https://lmwtuduhxjsfqljlnabc.supabase.co';
+  for (const variant of [
+    bare,
+    `${bare}/`,
+    `${bare}/rest/v1`,
+    `${bare}/rest/v1/`,
+    `${bare}/rest/v1/rpc/p3_audit_event`,
+    `${bare}/auth/v1`,
+  ]) {
+    assert.equal(normalizeSupabaseUrl(variant), bare, variant);
+    assert.equal(loadConfig({ ...BASE_ENV, SUPABASE_URL: variant }).supabaseUrl, bare, variant);
+  }
+  // 本机栈同理。
+  assert.equal(normalizeSupabaseUrl('http://127.0.0.1:54321/rest/v1/'), 'http://127.0.0.1:54321');
+});
+
+test('填了非 rest/auth 的项目路径时明确报错，而不是静默变成 origin', () => {
+  assert.throws(
+    () => loadConfig({ ...BASE_ENV, SUPABASE_URL: 'https://lmwtuduhxjsfqljlnabc.supabase.co/dashboard/project/x' }),
+    /应只填项目根/
+  );
 });
 
 test('缺少 service_role 密钥时拒绝启动', () => {

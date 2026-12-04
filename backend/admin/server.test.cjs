@@ -410,6 +410,99 @@ test('模型配置写入前用 llm 层的同一套校验试跑，不通过就不
   assert.equal(ctx.store.state.audit.some(row => row.action === 'model_config_change'), false);
 });
 
+// ---------------------------------------------------------------- 提供商注册表
+
+test('提供商注册表：列表、创建、名称归一、审计、不回显密钥', async t => {
+  const ctx = await start();
+  t.after(ctx.close);
+  const ops = await login(ctx.ops, 'ops@example.com');
+
+  const empty = await call(`${ctx.ops}/api/providers`, { cookie: ops.cookie });
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.data.providers, []);
+
+  const created = await call(`${ctx.ops}/api/providers`, {
+    method: 'POST', cookie: ops.cookie, csrf: ops.csrf,
+    body: { name: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1', is_active: true, reason: '接入中转站' },
+  });
+  assert.equal(created.status, 200);
+  // name 被归一成小写
+  assert.equal(created.data.result.name, 'openrouter');
+  assert.equal(ctx.store.state.providers.length, 1);
+
+  const auditRow = ctx.store.state.audit.find(row => row.action === 'provider_registry_change');
+  assert.ok(auditRow);
+  assert.equal(auditRow.target_id, 'openrouter');
+  assert.equal(auditRow.reason, '接入中转站');
+
+  const list = await call(`${ctx.ops}/api/providers`, { cookie: ops.cookie });
+  assert.equal(list.data.providers.length, 1);
+  assert.equal(list.data.providers[0].name, 'openrouter');
+  assert.equal(list.data.providers[0].base_url, 'https://openrouter.ai/api/v1');
+  // api_key 红线：provider 条目本身绝不带 api_key 字段（note 里提到"api_key 不回显"不算）。
+  assert.equal('api_key' in list.data.providers[0], false);
+  assert.equal(JSON.stringify(ctx.store.state.providers).includes('api_key'), false);
+});
+
+test('提供商注册表：非法 name / 缺 reason 被拒', async t => {
+  const ctx = await start();
+  t.after(ctx.close);
+  const ops = await login(ctx.ops, 'ops@example.com');
+
+  const badName = await call(`${ctx.ops}/api/providers`, {
+    method: 'POST', cookie: ops.cookie, csrf: ops.csrf,
+    body: { name: 'Bad-Name!', base_url: 'https://x', reason: '试试' },
+  });
+  assert.equal(badName.status, 400);
+  assert.equal(badName.data.error, 'bad_request');
+
+  const noReason = await call(`${ctx.ops}/api/providers`, {
+    method: 'POST', cookie: ops.cookie, csrf: ops.csrf,
+    body: { name: 'openrouter', base_url: 'https://x' },
+  });
+  assert.equal(noReason.status, 400);
+  assert.equal(ctx.store.state.providers.length, 0);
+});
+
+test('提供商测试/探测：列出模型 + 测试消息，结果脱敏', async t => {
+  const probeCalls = [];
+  const ctx = await start({
+    llmOptions: {
+      probe: (name, opts) => {
+        probeCalls.push({ name, ...opts });
+        return opts.kind === 'models'
+          ? { ok: true, models: ['m1', 'm2'], latencyMs: 3 }
+          : { ok: true, reply: 'OK', latencyMs: 4 };
+      },
+    },
+  });
+  t.after(ctx.close);
+  const ops = await login(ctx.ops, 'ops@example.com');
+
+  const models = await call(`${ctx.ops}/api/providers/openrouter/models`, { cookie: ops.cookie });
+  assert.equal(models.status, 200);
+  assert.deepEqual(models.data.models, ['m1', 'm2']);
+
+  const testMsg = await call(`${ctx.ops}/api/providers/openrouter/test`, {
+    method: 'POST', cookie: ops.cookie, csrf: ops.csrf,
+    body: { model: 'some-model' },
+  });
+  assert.equal(testMsg.status, 200);
+  assert.equal(testMsg.data.reply, 'OK');
+
+  const noModel = await call(`${ctx.ops}/api/providers/openrouter/test`, {
+    method: 'POST', cookie: ops.cookie, csrf: ops.csrf,
+    body: {},
+  });
+  assert.equal(noModel.status, 400);
+
+  assert.equal(probeCalls.length, 2);
+  assert.equal(probeCalls[0].name, 'openrouter');
+  assert.equal(probeCalls[0].kind, 'models');
+  assert.equal(probeCalls[1].kind, 'chat');
+  assert.equal(probeCalls[1].model, 'some-model');
+});
+
 test('llm 层校验信息里的内部文件路径被抹掉', async t => {
   const ctx = await start({
     llm: {

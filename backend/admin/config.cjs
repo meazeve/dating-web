@@ -34,6 +34,30 @@ function requireSecret(env, name) {
   return value;
 }
 
+/**
+ * 把 SUPABASE_URL 归一成**项目根**（scheme://host）。
+ *
+ * 粘贴 Supabase 控制台地址时最常见的错是带上 `/rest/v1/`（或 `/auth/v1`）：
+ * 各调用点都是 `new URL('/rest/v1/...', base)` 这种**根相对**拼接，如果 base 里已经带了
+ * `/rest/v1`，路径部分会被整个丢弃 —— 结果恰好还能用。但 admin 的 `base.origin` 又只取 origin，
+ * 所以两种写法表现不一致、排错困难。这里统一砍掉多余的路径，让"带不带 /rest/v1"结果相同。
+ * 反过来，如果填的是别的项目路径（不是 rest/v1 或 auth/v1），说明粘错了东西，直接拒绝。
+ */
+function normalizeSupabaseUrl(rawUrl) {
+  const base = new URL(rawUrl);
+  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
+  if (base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) {
+    throw new Error('SUPABASE_URL 在非本机环境下必须使用 HTTPS');
+  }
+  const pathname = base.pathname.replace(/\/+$/, '');
+  if (pathname && !/^\/(?:rest|auth)\/v1(?:\/.*)?$/.test(pathname)) {
+    throw new Error(
+      `SUPABASE_URL 应只填项目根（https://<ref>.supabase.co），不要带 ${JSON.stringify(pathname)} 这类路径`
+    );
+  }
+  return base.origin;
+}
+
 function loadConfig(env = process.env) {
   const opsPath = requirePath(env, 'ADMIN_OPS_PATH');
   const supportPath = requirePath(env, 'ADMIN_SUPPORT_PATH');
@@ -43,18 +67,14 @@ function loadConfig(env = process.env) {
 
   const supabaseUrl = (env.SUPABASE_URL || '').trim();
   if (!supabaseUrl) throw new Error('SUPABASE_URL 未设置');
-  const base = new URL(supabaseUrl);
-  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
-  if (base.protocol !== 'https:' && !(base.protocol === 'http:' && localHost)) {
-    throw new Error('SUPABASE_URL 在非本机环境下必须使用 HTTPS');
-  }
+  const origin = normalizeSupabaseUrl(supabaseUrl);
 
   return {
     opsPath,
     supportPath,
     host: (env.ADMIN_HOST || '127.0.0.1').trim(),
     port: Number(env.ADMIN_PORT || 8890),
-    supabaseUrl: base.origin,
+    supabaseUrl: origin,
     // service_role：只留在服务端内存，永不出现在任何响应里。
     secretKey: requireSecret(env, 'SUPABASE_SECRET_KEY'),
     // anon/publishable key：RPC 调用时作为 apikey（决定 PostgREST 角色），本身是公开值。
@@ -74,4 +94,4 @@ function loadConfig(env = process.env) {
   };
 }
 
-module.exports = { loadConfig, PATH_PATTERN };
+module.exports = { loadConfig, PATH_PATTERN, normalizeSupabaseUrl };

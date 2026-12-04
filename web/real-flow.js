@@ -320,7 +320,6 @@
         <div class="action-pair" style="margin-top:6px">
           <button class="btn btn-outline" data-optin-pair>开始配对</button>
         </div>
-        <label class="optin-check"><input type="checkbox" data-optin-auto-pair checked><span>自动报名（点击配对即报名进入配对池）</span></label>
         ` : `<div class="action-pair"><button class="btn btn-primary" data-go="onboard-chat">完善资料</button></div>`}
       </section>`;
     }
@@ -379,11 +378,17 @@
         doOptIn(btn, auto ? Boolean(auto.checked) : false);
       };
     });
+    /* 「开始配对」不再有独立开关：与「报名」共用同一个 [data-optin-auto-enroll] 的值 */
     document.querySelectorAll('[data-optin-pair]').forEach(btn => {
       btn.onclick = async () => {
-        const auto = document.querySelector('[data-optin-auto-pair]');
-        const ok = await doOptIn(btn, auto ? Boolean(auto.checked) : true);
-        if (ok) openScreen('matching');
+        const auto = document.querySelector('[data-optin-auto-enroll]');
+        const ok = await doOptIn(btn, auto ? Boolean(auto.checked) : false);
+        if (ok) {
+          /* 用户主动进入匹配页：清掉上一轮的轮询用尽标记，重新看一次结果 */
+          watchMatch.exhausted = false;
+          watchMatch.attempts = 0;
+          openScreen('matching');
+        }
       };
     });
     document.querySelectorAll('[data-optin-auto-enroll]').forEach(cb => {
@@ -495,7 +500,18 @@
   window.ScreenHooks.matching = () => {
     bindRetries(() => 'currentMatch');
     document.getElementById('dev-run-match')?.addEventListener('click', runMatching);
-    if (!watchingMatch) { watchingMatch = true; watchMatch.attempts = 0; watchMatch(); }
+    /* 每次 render 都会重建节点，listener 只挂在新节点上，不会叠加触发 */
+    document.querySelectorAll('[data-retry="currentMatch"]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (watchingMatch) return;
+        watchMatch.exhausted = false;
+        watchMatch.attempts = 0;
+        watchingMatch = true;
+        watchMatch();
+      });
+    });
+    /* 3 次轮询用尽后（exhausted）不再自动重启，只能由用户点「再刷新一次」恢复 */
+    if (!watchingMatch && !watchMatch.exhausted) { watchingMatch = true; watchMatch.attempts = 0; watchMatch(); }
   };
 
   async function watchMatch() {
@@ -522,6 +538,7 @@
     if (watchMatch.attempts >= 3) {
       /* 不假跳转成功页：停在匹配页展示真实「暂无匹配」状态与刷新/触发入口 */
       watchingMatch = false;
+      watchMatch.exhausted = true;
       watchMatch.attempts = 0;
       render();
       return;
@@ -1319,14 +1336,15 @@
 
   /* ---------- 反馈 ---------- */
 
+  /* 字段按后端 /api/home 契约读：{dateId, matchId, status, peerDisplayName} */
   function feedbackTarget() {
     const pending = (RS.data.home && RS.data.home.dates && RS.data.home.dates.pendingFeedback) || [];
     if (RS.dateId) {
-      const hit = pending.find(d => d.id === RS.dateId);
-      return { id: RS.dateId, peer: hit && hit.peer };
+      const hit = pending.find(d => d.dateId === RS.dateId);
+      return { id: RS.dateId, peer: hit && hit.peerDisplayName };
     }
     const first = pending[0];
-    if (first) { RS.dateId = first.id; return { id: first.id, peer: first.peer }; }
+    if (first) { RS.dateId = first.dateId; return { id: first.dateId, peer: first.peerDisplayName }; }
     return null;
   }
 
@@ -1340,7 +1358,8 @@
         actions: '<button class="btn btn-outline" data-go="feedback-list">我的反馈</button>'
       });
     }
-    const peer = target.peer || {};
+    /* target.peer 是 peerDisplayName 字符串（后端契约），这里包成 peer 形状复用头像/文案 */
+    const peer = { displayName: target.peer || null };
     return `<div class="stack">
       ${D.head('这次见面，感觉如何？')}
       <div class="person-line soft-card">${peerAvatar(peer, 40)}<div class="stack-sm" style="gap:4px"><strong>与${esc(peer.displayName || '对方')}的见面</strong><span class="small muted">${esc(fmtDate(new Date().toISOString()))}</span></div></div>
@@ -1683,32 +1702,34 @@
       </div>`;
     }).join('');
     const missing = Object.keys(FIELD_LABELS).filter(key => !(fields[key] && fields[key].status === 'answered'));
-    return `<div class="stack">
-      ${D.head('资料收集', '像聊天一样回答，分身会整理成 12 个字段。')}
-      <div class="soft-card stack-sm">
+    return `<div class="onboard-messenger">
+      <details class="onboard-details">
+        <summary>资料进度 · ${progress.answered ?? answered}/${progress.total ?? 12}</summary>
+        <div class="soft-card stack-sm">
         <div class="row between"><span class="small">已填 ${progress.answered ?? answered}/${progress.total ?? 12}</span><span class="tiny muted">达到 ${progress.minAnswered ?? 9} 项可确认</span></div>
         <div class="completeness-bar"><i style="width:${Math.round(((progress.answered ?? answered) / (progress.total || 12)) * 100)}%"></i></div>
         <div class="field-chips">${Object.keys(FIELD_LABELS).map(key => fieldChip(key, fields[key])).join('')}</div>
         ${missing.length ? `<p class="tiny muted">还缺：${esc(missing.map(key => FIELD_LABELS[key]).join('、'))}</p>` : '<p class="tiny muted">12 项都齐了，可以确认。</p>'}
-      </div>
+        </div>
+        <div class="onboard-actions stack-sm">
+          <button class="btn ${canConfirm ? 'btn-primary' : 'btn-outline'}" id="onboard-confirm" ${canConfirm ? '' : 'disabled'}>确认资料并进入匹配池</button>
+          ${canConfirm ? '' : '<p class="tiny muted">还没达到确认门槛，继续聊聊吧。</p>'}
+          <label class="row" style="gap:8px;align-items:flex-start;text-align:left">
+            <input type="checkbox" id="onboard-consent" ${ob.consented ? 'checked' : ''} style="margin-top:3px">
+            <span class="tiny muted">我已阅读并同意 <a href="#policy" data-go="policy" class="text-link">用户协议与隐私政策</a>，并同意由 AI 分身代表我参与双分身对话。</span>
+          </label>
+          <button class="btn btn-ghost" id="onboard-restart">重新来过（旧草稿会作废）</button>
+        </div>
+      </details>
       ${ob.confirmResult ? `<div class="notice ${ob.confirmResult.admitted ? 'ok' : 'warn'}">${ob.confirmResult.admitted ? '已入池，可以去心动看看匹配。' : `还不能入池：${esc(ADMISSION_TEXT[ob.confirmResult.admissionReason] || ob.confirmResult.admissionReason || '资料不足')}`}</div>` : ''}
       <div class="onboard-chat" role="log" aria-label="资料收集对话">${chat || '<p class="small muted">开始聊聊你自己吧。</p>'}</div>
       ${ob.error ? `<div class="notice warn">${esc(errText(ob.error))}</div>` : ''}
       <div class="onboard-composer">
-        <textarea class="textarea" id="onboard-input" maxlength="2000" rows="3" placeholder="比如：我在上海做产品经理，平时喜欢看展和徒步。">${esc(ob.draft || '')}</textarea>
+        <textarea class="textarea" id="onboard-input" maxlength="2000" rows="1" aria-label="输入消息" placeholder="输入消息…">${esc(ob.draft || '')}</textarea>
         <div class="row" style="gap:10px">
           <button class="btn btn-primary" id="onboard-send" ${ob.sending ? 'disabled' : ''}>${ob.sending ? '正在整理…' : '发送'}</button>
           ${ob.lastClientMessageId ? '<button class="btn btn-outline" id="onboard-retry" ' + (ob.sending ? 'disabled' : '') + '>重试上一条</button>' : ''}
         </div>
-      </div>
-      <div class="stack-sm">
-        <button class="btn ${canConfirm ? 'btn-primary' : 'btn-outline'}" id="onboard-confirm" ${canConfirm ? '' : 'disabled'}>确认资料并进入匹配池</button>
-        ${canConfirm ? '' : '<p class="tiny muted" style="text-align:center">还没达到确认门槛，继续回答或先确认已填内容。</p>'}
-        <label class="row" style="gap:8px;align-items:flex-start;text-align:left">
-          <input type="checkbox" id="onboard-consent" ${ob.consented ? 'checked' : ''} style="margin-top:3px">
-          <span class="tiny muted">我已阅读并同意 <a href="#policy" data-go="policy" class="text-link">用户协议与隐私政策</a>，并同意由 AI 分身代表我参与双分身对话。</span>
-        </label>
-        <button class="btn btn-ghost" id="onboard-restart">重新来过（旧草稿会作废）</button>
       </div>
     </div>`;
   }
@@ -2017,8 +2038,7 @@
       RS.status.profile = err.network ? 'offline' : 'error';
     }
     RS.status.home = 'idle';
-    const completed = !!(me.onboarding && me.onboarding.completed);
-    return { entry: completed || state.profile?.gender ? 'home' : 'onboard-chat' };
+    return { entry: 'home' };
   }
 
   /* ---------- 注册页面与挂载 ---------- */

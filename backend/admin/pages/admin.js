@@ -177,6 +177,7 @@
 
   var SECTION_PERMISSION = {
     model: 'model.read',
+    providers: 'model.read',
     usage: 'usage.read',
     bans: 'ban.read',
     roles: 'role.read',
@@ -187,6 +188,7 @@
 
   var SECTION_LABEL = {
     model: '模型配置',
+    providers: '提供商注册表',
     usage: '用量与成本',
     bans: '用户封禁',
     roles: '角色管理',
@@ -197,6 +199,7 @@
 
   var LOADERS = {
     model: loadModel,
+    providers: loadProviders,
     usage: loadUsage,
     bans: loadBans,
     roles: loadRoles,
@@ -380,6 +383,100 @@
         // 写入被 llm 层校验拒绝时，kind 决定主文案，message 只作补充。
         notice('model-notice', llmErrorText(error), 'err');
       });
+    });
+  }
+
+  // ---- 提供商注册表（中转站） ----
+
+  function loadProviders() {
+    notice('provider-notice', '');
+    api('/api/providers').then(function (data) {
+      var html = '';
+      if (!data.providers || !data.providers.length) {
+        html = '<div class="empty">还没有登记任何中转站。</div>';
+      } else {
+        html = '<table><thead><tr><th>name</th><th>base_url</th><th>proxy</th><th>启用</th>'
+          + '<th>更新时间</th><th>测试</th></tr></thead><tbody>';
+        data.providers.forEach(function (row) {
+          html += '<tr>'
+            + '<td><code>' + esc(row.name) + '</code></td>'
+            + '<td>' + (row.base_url ? esc(row.base_url) : '（走 <code>LLM_BASE_URL_' + esc(row.name.toUpperCase()) + '</code>）') + '</td>'
+            + '<td>' + esc(row.proxy || '—') + '</td>'
+            + '<td>' + (row.is_active ? '是' : '否') + '</td>'
+            + '<td>' + esc(fmtTime(row.updated_at)) + '</td>'
+            + '<td><button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="models">列出模型</button>'
+            + ' <input class="test-model" placeholder="model id" maxlength="120">'
+            + ' <button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="test">测试消息</button></td>'
+            + '</tr>';
+        });
+        html += '</tbody></table>';
+        html += '<p class="hint">「列出模型」拉取该中转站的 /models；「测试消息」用上面填的 model id 发一条最小消息验证连通。'
+          + '结果只含模型名 / 回复与耗时，密钥与上游报错正文不回显。</p>';
+      }
+      $('provider-body').innerHTML = html;
+      $('provider-form').hidden = !data.writable;
+    }).catch(function (error) {
+      $('provider-body').innerHTML = '';
+      notice('provider-notice', notConnected(error, '提供商注册表未接入'), 'err');
+    });
+  }
+
+  var providerForm = $('provider-form');
+  if (providerForm) {
+    providerForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      api('/api/providers', {
+        method: 'POST',
+        body: {
+          name: $('provider-name').value,
+          base_url: $('provider-base-url').value,
+          proxy: $('provider-proxy').value,
+          is_active: $('provider-active').value === 'true',
+          reason: $('provider-reason').value
+        }
+      }).then(function (data) {
+        notice('provider-notice', data.note, 'ok');
+        $('provider-reason').value = '';
+        loadProviders();
+      }).catch(function (error) {
+        notice('provider-notice', notConnected(error, '写入失败'), 'err');
+      });
+    });
+  }
+
+  var providerBody = $('provider-body');
+  if (providerBody) {
+    providerBody.addEventListener('click', function (event) {
+      var target = event.target;
+      var button = target && target.closest ? target.closest('button[data-action]') : null;
+      if (!button) return;
+      var name = button.dataset.provider;
+      var action = button.dataset.action;
+      if (action === 'models') {
+        notice('provider-notice', '正在拉取 ' + name + ' 的模型列表…', 'info');
+        api('/api/providers/' + encodeURIComponent(name) + '/models').then(function (r) {
+          notice('provider-notice', r.ok
+            ? name + ' 模型列表（' + r.latencyMs + 'ms）：' + ((r.models || []).join('、') || '（空）')
+            : name + ' 测试失败：' + (r.message || '未知错误'), r.ok ? 'ok' : 'err');
+        }).catch(function (error) {
+          notice('provider-notice', notConnected(error, '测试失败'), 'err');
+        });
+      } else if (action === 'test') {
+        var td = button.closest('td');
+        var input = td ? td.querySelector('input.test-model') : null;
+        var model = input ? input.value.trim() : '';
+        if (!model) { notice('provider-notice', '请先填写 model id', 'warn'); return; }
+        notice('provider-notice', '正在测试 ' + name + ' / ' + model + ' …', 'info');
+        api('/api/providers/' + encodeURIComponent(name) + '/test', {
+          method: 'POST', body: { model: model }
+        }).then(function (r) {
+          notice('provider-notice', r.ok
+            ? name + ' 回复（' + r.latencyMs + 'ms）：' + (r.reply || '（空）')
+            : name + ' 测试失败：' + (r.message || '未知错误'), r.ok ? 'ok' : 'err');
+        }).catch(function (error) {
+          notice('provider-notice', notConnected(error, '测试失败'), 'err');
+        });
+      }
     });
   }
 

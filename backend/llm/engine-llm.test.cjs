@@ -56,6 +56,37 @@ test('缺密钥时启动即失败，且不发任何网络请求', () => {
   assert.equal(called, 0);
 });
 
+test('registry + overrides：把某个用途路由到动态 provider，默认 provider 不变', () => {
+  const llm = createEngineLlm(
+    {
+      LLM_PROVIDER: 'zhipu',
+      ZHIPU_API_KEY: 'test-key-0123456789',
+      LLM_API_KEY_OPENROUTER: 'ok-key-0123456789',
+      LLM_ALLOW_UNREGISTERED_MODELS: 'true'
+    },
+    {
+      registry: [{ name: 'openrouter', base_url: 'https://openrouter.ai/api/v1', is_active: true }],
+      overrides: { routes: { dialogue: { provider: 'openrouter', model: 'some/model' } } }
+    }
+  );
+  const described = llm.describe();
+  assert.equal(described.provider, 'zhipu');
+  assert.deepEqual(described.routes.dialogue, { provider: 'openrouter', model: 'some/model' });
+});
+
+test('registry：动态 provider 缺 base_url（registry 与 env 都没有）时报错', () => {
+  assert.throws(
+    () => createEngineLlm(
+      { LLM_PROVIDER: 'zhipu', ZHIPU_API_KEY: 'test-key-0123456789', LLM_API_KEY_OPENROUTER: 'ok-key-0123456789', LLM_ALLOW_UNREGISTERED_MODELS: 'true' },
+      {
+        registry: [{ name: 'openrouter', base_url: null, is_active: true }],
+        overrides: { routes: { dialogue: { provider: 'openrouter', model: 'some/model' } } }
+      }
+    ),
+    /LLM_BASE_URL_OPENROUTER is required/
+  );
+});
+
 test('complete：注入 fetchImpl，校验 URL/鉴权/请求体与返回契约', async () => {
   const requests = [];
   const llm = createEngineLlm(ENV, {

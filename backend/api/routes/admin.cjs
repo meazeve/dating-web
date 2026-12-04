@@ -6,7 +6,14 @@
  * 角色来自 mvp_app_user.role，路由表已做 admin/ops 二次校验。
  */
 
-const { BAN_SCOPES, REPORT_ACTIONS, REPORT_STATUSES } = require('../../core/constants.cjs');
+const {
+  BAN_SCOPES,
+  REPORT_ACTIONS,
+  REPORT_STATUSES,
+  REVIEW_ITEM_DECISIONS,
+  REVIEW_ITEM_SOURCES,
+  REVIEW_ITEM_STATUSES
+} = require('../../core/constants.cjs');
 const { ApiError } = require('../errors.cjs');
 const {
   assertEnum,
@@ -206,4 +213,75 @@ async function resolveReport(ctx) {
   };
 }
 
-module.exports = { listReviews, reviewDecision, listAdminReports, resolveReport };
+function reviewItemView(item) {
+  return {
+    id: pick(item, 'id'),
+    source: pick(item, 'source'),
+    sourceId: pick(item, 'sourceId', 'source_id') || null,
+    subjectUserId: pick(item, 'subjectUserId', 'subject_user_id'),
+    matchId: pick(item, 'matchId', 'match_id') || null,
+    severity: pick(item, 'severity'),
+    summary: pick(item, 'summary'),
+    payload: pick(item, 'payload') || {},
+    status: pick(item, 'status'),
+    decision: pick(item, 'decision') || null,
+    decisionReason: pick(item, 'decisionReason', 'decision_reason') || null,
+    decidedBy: pick(item, 'decidedBy', 'decided_by') || null,
+    decidedAt: pick(item, 'decidedAt', 'decided_at') || null,
+    createdAt: pick(item, 'createdAt', 'created_at') || null,
+    updatedAt: pick(item, 'updatedAt', 'updated_at') || null
+  };
+}
+
+async function listReviewItems(ctx) {
+  const status = queryValue(ctx.query, 'status') || 'pending';
+  assertEnum(status, REVIEW_ITEM_STATUSES, 'status');
+  const source = queryValue(ctx.query, 'source');
+  if (source) assertEnum(source, REVIEW_ITEM_SOURCES, 'source');
+  const subjectUserId = queryValue(ctx.query, 'subjectUserId');
+  if (subjectUserId) assertUuid(subjectUserId, 'subjectUserId');
+  const { limit, cursor } = pagination(ctx.query);
+  await audit(ctx.repos, ctx.logger, {
+    actorId: ctx.userId,
+    action: 'admin.review_items.read',
+    targetType: 'review_queue',
+    targetId: null,
+    meta: { role: ctx.role, status, source: source || null }
+  });
+  const result = await ctx.repos.reviews.listItems({
+    status, source: source || undefined, subjectUserId: subjectUserId || undefined, limit, cursor
+  });
+  return {
+    items: (result.items || []).map(reviewItemView),
+    nextCursor: result.nextCursor || null
+  };
+}
+
+async function resolveReviewItem(ctx) {
+  const id = assertUuid(ctx.params.id, 'id');
+  const body = ctx.body || {};
+  const decision = assertEnum(body.decision, REVIEW_ITEM_DECISIONS, 'decision');
+  const reason = body.reason === undefined || body.reason === null
+    ? null
+    : assertString(body.reason, 'reason', { min: 0, max: 500 });
+  const item = await ctx.repos.reviews.resolveItem({
+    id, decision, reason, actorId: ctx.userId
+  });
+  await audit(ctx.repos, ctx.logger, {
+    actorId: ctx.userId,
+    action: 'admin.review_items.resolve',
+    targetType: 'review_item',
+    targetId: id,
+    meta: { decision, role: ctx.role }
+  });
+  return reviewItemView(item);
+}
+
+module.exports = {
+  listReviews,
+  reviewDecision,
+  listAdminReports,
+  resolveReport,
+  listReviewItems,
+  resolveReviewItem
+};

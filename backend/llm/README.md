@@ -145,7 +145,24 @@ override 的 `routes[用途]` 同时接受两种形状：
 | provider | 口径 | 公式 |
 |---|---|---|
 | 智谱 | `flat` 单一价 | `(prompt + completion) / 1e6 × 单价` |
+| 千问（百炼） | `split` 输入/输出分档 | 同 DeepSeek；无时段价，恒定单价 |
 | DeepSeek | `split` 输入/输出分档 | `prompt / 1e6 × 输入价 + completion / 1e6 × 输出价` |
+
+**千问（阿里云百炼）北京地域原价**（新加坡 / 美东价格更高，取本地域价会低估）：
+
+| 模型 | 类型 | 输入 | 输出 | 输入（命中，仅记录） | 上下文 | 最大输出 |
+|---|---|---|---|---|---|---|
+| `qwen3.8-flash` | chat | ¥0.8 / M | ¥2.7 / M | ¥0.1 / M | 1M | 128K |
+| `qwen3.7-plus` | chat | ¥2 / M | ¥8 / M | ¥0.4 / M | 1M | 128K |
+| `qwen4-max` | chat | ¥10 / M | ¥30 / M | — | 1M | 128K（思考 262K） |
+| `text-embedding-v4` | embedding | ¥0.5 / M | — | — | 8K | — |
+| `qwen3.7-text-embedding` | embedding | ¥0.5 / M | — | — | 128K | — |
+
+- `qwen3.7-plus` 官方按「输入 ≤256K / 256K–1M」分两档（¥2/¥8 vs ¥6/¥24），
+  本层**按 ≤256K 档估算**。本项目单次 prompt 远低于 256K，所以估算准确；
+  真超过 256K 时估算会偏低（不保守，已在 `note` 里注明）。
+- 千问 **chat 和 embedding 都有**，不需要像 DeepSeek 那样把 embedding 单独指回去。
+- 百炼**各地域的域名和 API Key 不能混用**：北京 key 打不了新加坡域名。
 
 **DeepSeek 一律按高峰价 + 输入按缓存未命中计价**（保守方向，只会高估不会低估）：
 
@@ -203,6 +220,18 @@ LLM_ALLOW_UNREGISTERED_MODELS=true        # 仅为了让上面这行 embedding �
 DeepSeek 的模型**已登记价格**（`deepseek-flash` / `deepseek-v4-pro`），chat 用途不需要开未登记开关。
 但它**没有已登记的 embedding 模型**，且**没有内置默认路由** —— 4 个用途都必须显式指定。
 默认路由留空是故意的：切 provider 有成本后果，不该由一个默认值悄悄发生。
+
+### 千问（阿里云百炼）
+
+```bash
+LLM_PROVIDER=qwen
+DASHSCOPE_API_KEY=<key>     # 百炼控制台 → API Key（**按地域**，北京 key 只打北京域名）
+DASHSCOPE_BASE_URL=         # 可选，默认北京 https://dashscope.aliyuncs.com/compatible-mode/v1
+```
+
+千问**自带完整内置默认路由**（extract→`qwen3.8-flash`、dialogue/reason_card→`qwen3.7-plus`、
+embedding→`text-embedding-v4`），所以只设 `LLM_PROVIDER` + key 就能整体跑起来，不用逐个指定用途。
+想省钱/提升质量再用 `LLM_MODEL_<用途>` 或 `LLM_MODEL_DEFAULT` 覆盖。
 
 ### 本地模型（OpenAI 兼容端点）
 

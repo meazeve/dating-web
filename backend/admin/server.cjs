@@ -105,7 +105,7 @@ function createAdminServer(options = {}) {
   const pages = options.pages || loadPages();
   const log = options.log || (() => {});
   const now = options.now || (() => Date.now());
-  const llm = options.llm || createLlmBridge({ env, log });
+  const llm = options.llm || createLlmBridge({ env, log, fetchImpl: options.fetchImpl });
 
   const apps = {
     ops: { name: 'ops', base: `/${config.opsPath}` },
@@ -379,8 +379,33 @@ function createAdminServer(options = {}) {
   //   → loadConfig(env, overrides) → toPublicView() → 进程实际生效配置。
   // 写入前先用同一套 override 试跑校验，不通过就拒绝落库。
 
+  // provider 注册表（llm_provider_registry，中转站）：有 RPC 才读，读不到就退回「无注册表」。
+  // 读失败不能让整个页面 500 —— 页面要能如实显示「注册表未接入」。
+  async function refreshLlmRegistry(session) {
+    if (!llm || typeof llm.setRegistry !== 'function') return false;
+    const name = contract.rpc.providerRegistry;
+    if (!name || !store.providers || typeof store.providers.list !== 'function') {
+      llm.setRegistry([]);
+      return false;
+    }
+    try {
+      const rows = await store.providers.list(session ? session.accessToken : null);
+      llm.setRegistry(Array.isArray(rows) ? rows : []);
+      return true;
+    } catch (error) {
+      if (!(error instanceof NotAvailableError)) {
+        log('[admin] provider 注册表读取失败：', error && error.kind, error && error.code);
+      }
+      llm.setRegistry([]);
+      return false;
+    }
+  }
+
   async function handleModelConfigGet(ctx) {
     const { res, session } = ctx;
+    // 先刷新 provider 注册表（无密钥，只有 name / base_url / proxy / is_active），
+    // 否则 llm 层认不出动态 provider，页面会把它们当成「未接入」。
+    await refreshLlmRegistry(session);
     const rows = await store.modelConfig.get(session.accessToken);
     const configs = Array.isArray(rows) ? rows : [];
     const derived = deriveOverrides(configs);
@@ -389,6 +414,7 @@ function createAdminServer(options = {}) {
       configs,
       writable: config.modelConfigWritable,
       llm_modules: llm.modules,
+      provider_registry_size: typeof llm.registrySize === 'function' ? llm.registrySize() : 0,
       overrides: {
         applied: Boolean(derived.overrides) && snapshot.available === true,
         value: derived.overrides,
@@ -432,6 +458,7 @@ function createAdminServer(options = {}) {
 
     // 先在内存里把这次变更套到现有配置上，用 llm 层的同一套校验试跑。
     // 不通过就拒绝落库——避免数据库被写成 llm 层加载不了的状态。
+    await refreshLlmRegistry(session);
     const existing = await store.modelConfig.get(session.accessToken);
     const merged = (Array.isArray(existing) ? existing : []).map(row => ({ ...row }));
     const target = merged.find(row => row.purpose === purpose && row.provider === provider && row.model === model);
@@ -475,6 +502,79 @@ function createAdminServer(options = {}) {
           : `当前配置未能映射为 llm 层 override（${derived.reason || '未知原因'}），llm 层的实际路由不会改变。`)
         + ' budget_cny 仅记录，本轮不封顶。',
     });
+  }
+
+  // ---- 提供商注册表（llm_provider_registry，中转站） ----
+  //
+  // 与 relay 管理器同构：CRUD 一个中转站 = 登记一个 provider 的 name / base_url / proxy /
+  // is_active。api_key 红线：绝不入库、绝不回显，只走服务端环境变量 LLM_API_KEY_<NAME>。
+  // base_url 可留空回退 LLM_BASE_URL_<NAME>；proxy 只存在注册表（无 env 约定）。
+
+  async function handleProvidersGet(ctx) {
+    const { res, session } = ctx;
+    await refreshLlmRegistry(session);
+    const rows = await store.providers.list(session.accessToken);
+    return json(res, 200, {
+      providers: Array.isArray(rows) ? rows : [],
+      writable: config.modelConfigWritable,
+      note: 'providers 来自 llm_provider_registry（p3_get_provider_registry）。'
+        + 'api_key 绝不在此返回，只走环境变量 LLM_API_KEY_<NAME>；'
+        + 'base_url 可留空回退 LLM_BASE_URL_<NAME>；proxy 只存注册表。'
+        + '停用（is_active=false）后不参与路由，但不会被物理删除。',
+    });
+  }
+
+  async function handleProvidersPost(ctx) {
+    const { res, session, body } = ctx;
+    const name = typeof body.name === 'string' ? body.name.trim().toLowerCase() : '';
+    const baseUrl = typeof body.base_url === 'string' ? body.base_url.trim() : '';
+    const proxy = typeof body.proxy === 'string' ? body.proxy.trim() : '';
+    const reason = requireReason(body.reason);
+    if (!/^[a-z][a-z0-9_]{0,59}$/.test(name)) {
+      return json(res, 400, { error: 'bad_request', message: 'name 只允许小写字母/数字/下划线，1-60 位' });
+    }
+    if (baseUrl && baseUrl.length > 300) return json(res, 400, { error: 'bad_request', message: 'base_url 过长（≤300）' });
+    if (proxy && proxy.length > 300) return json(res, 400, { error: 'bad_request', message: 'proxy 过长（≤300）' });
+    if (!reason) return json(res, 400, { error: 'bad_request', message: '必须填写变更原因（1-500 字）' });
+    if (!config.modelConfigWritable) {
+      return json(res, 403, {
+        error: 'model_config_readonly',
+        message: '模型配置写回未开启（ADMIN_MODEL_CONFIG_WRITABLE != 1）',
+      });
+    }
+    const isActive = body.is_active === undefined ? true : Boolean(body.is_active);
+    const result = await store.providers.set(session.accessToken, {
+      name,
+      baseUrl: baseUrl || null,
+      proxy: proxy || null,
+      isActive,
+      reason,
+    });
+    return json(res, 200, {
+      ok: true,
+      result,
+      note: '已写入 llm_provider_registry 并由数据库写入 provider_registry_change 审计。'
+        + `api_key 走环境变量 LLM_API_KEY_${name.toUpperCase()}（后台不存密钥）。`
+        + `未填 base_url 时回退环境变量 LLM_BASE_URL_${name.toUpperCase()}。`,
+    });
+  }
+
+  // 测试/探测：列出模型 + 发一条最小消息。出站调用，结果脱敏（apiKey 绝不回显）。
+  // 返回 200 + ok 标志，前端统一按 ok 分支渲染，避免把「上游鉴权失败」误当成本服务 500。
+  async function handleProviderModels(ctx) {
+    const { res, session, params } = ctx;
+    await refreshLlmRegistry(session);
+    const result = await llm.probe(params.name, { kind: 'models' });
+    return json(res, 200, result);
+  }
+
+  async function handleProviderTest(ctx) {
+    const { res, session, params, body } = ctx;
+    const model = typeof body.model === 'string' ? body.model.trim() : '';
+    if (!model || model.length > 120) return json(res, 400, { error: 'bad_request', message: 'model 不合法' });
+    await refreshLlmRegistry(session);
+    const result = await llm.probe(params.name, { kind: 'chat', model });
+    return json(res, 200, result);
   }
 
   // ---- 用量与成本 ----
@@ -820,6 +920,11 @@ function createAdminServer(options = {}) {
 
   route('GET', '/api/model-config', 'model.read', handleModelConfigGet);
   route('POST', '/api/model-config', 'model.write', handleModelConfigPost);
+
+  route('GET', '/api/providers', 'model.read', handleProvidersGet);
+  route('POST', '/api/providers', 'model.write', handleProvidersPost);
+  route('GET', '/api/providers/:name/models', 'model.read', handleProviderModels);
+  route('POST', '/api/providers/:name/test', 'model.write', handleProviderTest);
 
   route('GET', '/api/usage', 'usage.read', handleUsageGet);
   route('GET', '/api/usage/export.csv', 'usage.export', handleUsageExport);

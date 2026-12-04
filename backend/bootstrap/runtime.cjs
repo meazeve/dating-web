@@ -31,6 +31,8 @@ const { createMatchingEngine } = require('../engines/matching/index.cjs');
 const { createDialogueEngine } = require('../engines/dialogue/index.cjs');
 const { createSafetyEngine } = require('../engines/safety/index.cjs');
 const { createModerationAdapter } = require('../engines/safety/moderation.cjs');
+const { createProviderRegistry } = require('../providers/index.cjs');
+const { deriveOverrides } = require('../llm/config.cjs');
 
 /** 引擎会读、但 PRODUCT_DEFAULTS 里没有的键（Lane B/C 局部默认值由它们自己兜底）。 */
 const EXTRA_CONFIG_KEYS = Object.freeze([
@@ -184,7 +186,11 @@ function createLlmFromEnv(env, options) {
   if (provider === 'mock') {
     return require('../llm/mock.cjs').createMockLlm({ logger: opts.logger });
   }
-  return require('../llm/engine-llm.cjs').createEngineLlm(env, { logger: opts.logger });
+  return require('../llm/engine-llm.cjs').createEngineLlm(env, {
+    logger: opts.logger,
+    overrides: opts.overrides,
+    registry: opts.registry,
+  });
 }
 
 function createRuntime(options) {
@@ -212,7 +218,9 @@ function createRuntime(options) {
   }
   adaptRepositories(repos, { logger });
 
-  const llm = opts.llm || createLlmFromEnv(env, { logger });
+  // 只有非注入（走 env/DB）的 llm 才可在 refreshConfig 里重建；注入的（如 mock）保持不变。
+  const llmFromEnv = !opts.llm;
+  let llm = opts.llm || createLlmFromEnv(env, { logger });
 
   const config = createConfigAccessor({ repos, env });
   const engineConfig = createEngineConfig({ env, snapshot: Object.create(null) });
@@ -262,6 +270,9 @@ function createRuntime(options) {
     clock
   });
 
+  // 外部能力注册表：llm/auth/moderation 已就绪后生成快照，供 /api/capabilities 与 /healthz。
+  const providers = opts.providers || createProviderRegistry({ env, llm, moderation, auth });
+
   const app = createApp({
     repos,
     engines,
@@ -271,8 +282,35 @@ function createRuntime(options) {
     clock,
     env,
     moderation,
-    safety
+    safety,
+    providers,
+    llm
   });
+
+  async function refreshLlmFromDb() {
+    let overrides = null;
+    let registry = [];
+    if (repos.llmConfig && typeof repos.llmConfig.getActive === 'function') {
+      try {
+        const cfg = await repos.llmConfig.getActive();
+        const derived = deriveOverrides(cfg && cfg.modelConfig);
+        overrides = derived.overrides;
+        registry = Array.isArray(cfg && cfg.providerRegistry)
+          ? cfg.providerRegistry.filter(row => row && row.is_active !== false)
+          : [];
+      } catch (error) {
+        logger.warn('runtime.llm_config_failed', { code: error && error.code });
+        return; // 读库失败 → 保持旧 llm，不让启动因 llm 配置读取而崩
+      }
+    }
+    try {
+      const next = createLlmFromEnv(env, { logger, overrides, registry });
+      if (next) llm = next;
+    } catch (error) {
+      // 配置非法（缺 key / base_url 不安全等）→ 保持旧 llm；日志留痕，不抛到启动链。
+      logger.warn('runtime.llm_rebuild_failed', { code: error && error.code });
+    }
+  }
 
   async function refreshConfig() {
     const keys = Array.from(new Set([
@@ -291,6 +329,9 @@ function createRuntime(options) {
       }
     }
     engineConfig.setSnapshot(snapshot);
+    if (llmFromEnv) {
+      await refreshLlmFromDb();
+    }
     buildEngines();
     return snapshot;
   }
@@ -305,6 +346,7 @@ function createRuntime(options) {
     safety,
     moderation,
     auth,
+    providers,
     llm,
     clock,
     logger,

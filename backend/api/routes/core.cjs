@@ -20,6 +20,7 @@ const {
   LOCAL_CONSENT_TYPES
 } = require('../validate.cjs');
 const { audit, normalizeOwnProfile, pagination, pick, toRepoFieldValues } = require('../services.cjs');
+const { createProviderRegistry, FEATURES } = require('../../providers/index.cjs');
 
 const API_VERSION = '0.1.0';
 
@@ -27,6 +28,11 @@ async function healthz(ctx) {
   const driver = (ctx.env && ctx.env.REPOSITORY_DRIVER) || 'memory';
   const authOk = Boolean(ctx.authConfigured);
   const status = driver === 'memory' || authOk ? 'ok' : 'degraded';
+  const snapshot = providerSnapshot(ctx);
+  const providers = {};
+  for (const [kind, entry] of Object.entries(snapshot.providers || {})) {
+    providers[kind] = { mode: entry.mode, status: entry.status, available: entry.available };
+  }
   return {
     status,
     version: API_VERSION,
@@ -36,7 +42,29 @@ async function healthz(ctx) {
       db: driver === 'memory' ? 'memory' : (authOk ? 'configured' : 'unknown'),
       auth: authOk ? 'configured' : 'not_configured',
       llm: (ctx.env && ctx.env.LLM_PROVIDER) || 'not_configured'
-    }
+    },
+    providers,
+    capabilities: { overallStatus: snapshot.overallStatus, version: snapshot.version }
+  };
+}
+
+function providerSnapshot(ctx) {
+  const registry = ctx.providers || createProviderRegistry({
+    env: ctx.env || {},
+    llm: null,
+    moderation: ctx.moderation || null,
+    auth: { configured: Boolean(ctx.authConfigured), devAuthEnabled: Boolean(ctx.devAuthEnabled) }
+  });
+  return registry.snapshot();
+}
+
+async function capabilities(ctx) {
+  const snapshot = providerSnapshot(ctx);
+  return {
+    version: snapshot.version,
+    generatedAt: snapshot.generatedAt,
+    providers: snapshot.providers,
+    features: FEATURES
   };
 }
 
@@ -219,6 +247,7 @@ async function markNotifications(ctx) {
 
 module.exports = {
   healthz,
+  capabilities,
   getConfig,
   getMe,
   deleteMe,

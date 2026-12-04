@@ -5,7 +5,7 @@
  * 契约：MVP_CONTRACT.md §9.7
  */
 
-const { MATCH_STATUSES, DATE_STATUSES, LIMITS, isoWeekKey } = require('../../core/constants.cjs');
+const { MATCH_STATUSES, MATCH_ACTIVE_STATUSES, MATCH_TERMINAL_STATUSES, DATE_STATUSES, LIMITS, isoWeekKey } = require('../../core/constants.cjs');
 const { ApiError } = require('../errors.cjs');
 const {
   assertBoolean,
@@ -159,7 +159,8 @@ async function listMatches(ctx) {
     throw new ApiError('VALIDATION_ERROR', 'status 必须是 all|active|closed', { field: 'status' });
   }
   const { limit, cursor } = pagination(ctx.query);
-  const result = await ctx.repos.matching.listMatches({ userId: ctx.userId, status, limit, cursor });
+  const statuses = status === 'all' ? undefined : status === 'active' ? MATCH_ACTIVE_STATUSES : MATCH_TERMINAL_STATUSES;
+  const result = await ctx.repos.matching.listMatches({ userId: ctx.userId, status: statuses, limit, cursor });
   const privileged = ['admin', 'ops'].includes(ctx.role);
   const items = [];
   for (const match of result.items || []) {

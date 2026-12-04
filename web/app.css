@@ -157,6 +157,18 @@ html,body{margin:0;height:100%;background:#eef3f9;font-family:-apple-system,Blin
 .onboard-chat .chat-message{margin-bottom:0}
 .onboard-composer{display:flex;flex-direction:column;gap:10px}
 .onboard-composer .textarea{min-height:84px}
+.onboard-messenger{max-width:760px;margin:0 auto;min-height:calc(100dvh - 160px);display:flex;flex-direction:column;background:#f5f7fb;border:1px solid #e5ebf3;border-radius:18px;overflow:hidden}
+.onboard-details{background:#fff;border-bottom:1px solid #e5ebf3;padding:12px 16px}
+.onboard-details summary{cursor:pointer;color:#536982;font-size:13px;font-weight:600}
+.onboard-details .soft-card,.onboard-actions{margin-top:12px}
+.onboard-chat{flex:1;min-height:300px;max-height:calc(100dvh - 280px);padding:24px 18px;overflow-y:auto}
+.onboard-chat .chat-message{max-width:min(80%,480px)}
+.onboard-chat .chat-bubble{background:#fff;box-shadow:0 1px 3px #2035520d;overflow-wrap:anywhere;white-space:pre-wrap}
+.onboard-chat .chat-message.right .chat-bubble{background:#dcecff}
+.onboard-composer{display:flex;flex-direction:row;align-items:flex-end;gap:10px;padding:12px;background:#fff;border-top:1px solid #e5ebf3}
+.onboard-composer .textarea{flex:1;min-width:0;min-height:46px;max-height:140px;margin:0;resize:vertical}
+.onboard-composer .btn{min-height:46px;white-space:nowrap}
+@media(max-width:600px){.onboard-messenger{min-height:calc(100dvh - 135px);border-radius:12px}.onboard-chat{min-height:260px;padding:18px 12px}.onboard-composer{padding:10px}}
 
 .real-state .waiting-dots i{background:#72adf5}
 .empty-panel .btn{margin-top:26px}

@@ -413,37 +413,6 @@ function mountProfileEdit() {
   });
   document.getElementById('pf-cancel')?.addEventListener('click', () => openScreen('me', false));
 }
-function mountOnboard() {
-  ProfileForm.initTags(state.profile?.tags || []);
-  ProfileForm.bind();
-  document.getElementById('ob-next')?.addEventListener('click', async () => {
-    const gender = document.getElementById('ob-gender-value')?.value || null;
-    const tags = KB.normalizeTags(ProfileForm.readTags());
-    if (!gender) return toast('请先选择性别');
-    try {
-      state.profile = await (window.ProfileSaver
-        ? window.ProfileSaver.save({ gender, tags })
-        : KB.saveProfile({ gender, tags }));
-      openScreen('onboard-profile', false);
-    } catch (e) { toast('保存失败：' + (e.message || '未知错误')); }
-  });
-  document.getElementById('ob-skip')?.addEventListener('click', () => openScreen('home', false));
-}
-function mountOnboardProfile() {
-  ProfileForm.initTags(state.profile?.tags || []);
-  ProfileForm.bind();
-  document.getElementById('pf-save')?.addEventListener('click', async () => {
-    const btn = document.getElementById('pf-save');
-    btn.disabled = true;
-    try {
-      state.profile = await ProfileForm.submit({ onboarding_completed: true });
-      toast('资料已保存，开始匹配吧');
-      openScreen('home', false);
-    } catch (e) { toast('保存失败：' + (e.message || '未知错误')); }
-    finally { btn.disabled = false; }
-  });
-  document.getElementById('pf-cancel')?.addEventListener('click', () => openScreen('onboard', false));
-}
 
 /* ---------- 分身知识边界 demo ---------- */
 
@@ -498,7 +467,7 @@ function mountDemo() {
  * 其余页面都是设计稿复刻的演示界面（写死的样例人物/对话/约会），
  * 打开时会在标题栏挂「演示数据」角标，避免被误当成真实功能。
  * real-flow.js 会在启动时把已接通产品 API 的页面加进这个集合。 */
-const REAL_SCREENS = window.REAL_SCREENS = new Set(['login', 'me', 'profile-edit', 'onboard', 'onboard-profile', 'policy']);
+const REAL_SCREENS = window.REAL_SCREENS = new Set(['login', 'me', 'profile-edit', 'policy']);
 function isMockScreen(id) { return !REAL_SCREENS.has(id); }
 
 function findScreen(id) { return window.SCREENS.find(s => s.id === id); }
@@ -506,8 +475,6 @@ function findScreen(id) { return window.SCREENS.find(s => s.id === id); }
 const builtinMounts = {
   me: () => mountProfile(),
   'profile-edit': () => mountProfileEdit(),
-  onboard: () => mountOnboard(),
-  'onboard-profile': () => mountOnboardProfile(),
   demo: () => mountDemo()
 };
 function mountScreen(id) {
@@ -547,6 +514,14 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-login]')) {
     if (document.querySelector('.consent input')?.checked) openScreen('gender');
     else toast('请先同意用户协议和隐私政策');
+    return;
+  }
+  /* 真实登录入口只有 renderAuth()；mock 的 login 屏仅用于离线演示。 */
+  if (e.target.closest('[data-auth-return]')) {
+    e.preventDefault();
+    if (window.DEMO_MODE) { openScreen('login'); return; }
+    if (typeof window.renderAuth === 'function') window.renderAuth();
+    else openScreen('login');
     return;
   }
   const choice = e.target.closest('[data-choice]');
@@ -629,7 +604,7 @@ async function boot() {
   } else {
     try { await loadData(); }
     catch (_) { renderAuth('资料加载失败，请检查配置和网络。'); return; }
-    entry = state.profile?.gender ? 'home' : 'onboard';
+    entry = 'home';
   }
   openScreen(entry, false);
   /* 照片库仍走 Supabase Storage：登录态存在时后台补一次，不阻塞首屏 */
@@ -677,8 +652,6 @@ async function refreshFiles() {
   const me = findScreen('me');
   if (me) { me.html = profileContent; me.title = '我的资料'; me.nav = '我的资料'; }
   window.SCREENS.push({ id: 'profile-edit', group: 'account', title: '编辑资料', route: 'profile-edit', nav: '编辑资料', back: true, tab: 'me', html: editContent });
-  window.SCREENS.push({ id: 'onboard', group: 'onboarding', title: '认识你', route: 'onboard', nav: '认识你', back: false, tab: null, html: () => ProfileForm.onboardStep1(state.profile || {}) });
-  window.SCREENS.push({ id: 'onboard-profile', group: 'onboarding', title: '完善资料', route: 'onboard-profile', nav: '完善资料', back: true, tab: null, html: () => ProfileForm.onboardStep2(state.profile || {}) });
   window.SCREENS.push({ id: 'demo', group: 'support', title: '分身 · 知识边界', route: 'demo', nav: '分身演示', back: true, tab: null, html: demoContent });
 })();
 

@@ -53,6 +53,12 @@ test('deepseek models are registered with peak, cache-miss split pricing', () =>
     'glm-4-flash-250414',
     'glm-4-flashx-250414',
     'glm-4-plus',
+    // 千问（百炼）
+    'qwen3.7-plus',
+    'qwen3.7-text-embedding',
+    'qwen3.8-flash',
+    'qwen4-max',
+    'text-embedding-v4',
   ]);
 
   const flash = MODELS['deepseek-flash'];

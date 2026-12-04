@@ -128,6 +128,15 @@
       ? String(opts.locationSearch || '')
       : (typeof location !== 'undefined' && location ? String(location.search || '') : '');
 
+    /* 判定某个地址是否就是 Supabase 地址（与 SUPABASE_CONFIG.url 相同）：
+       产品业务请求绝不能发往 Supabase，任何来源的候选基址都用它过滤。 */
+    function isSupabaseUrl(url) {
+      if (!url) return false;
+      var w = getWindow();
+      var supabaseUrl = w && w.SUPABASE_CONFIG && w.SUPABASE_CONFIG.url;
+      return !!(supabaseUrl && trimSlash(supabaseUrl) === trimSlash(url));
+    }
+
     /* 页面参数覆盖：?datingApi= 优先；?api= 也接受，但若它指向 Supabase（与
        SUPABASE_CONFIG.url 相同）就忽略，避免把 Supabase 地址误当产品 API。 */
     function queryOverride() {
@@ -138,18 +147,24 @@
       if (dating) return trimSlash(dating);
       var api = params.get('api');
       if (!api) return null;
-      var w = getWindow();
-      var supabaseUrl = w && w.SUPABASE_CONFIG && w.SUPABASE_CONFIG.url;
-      if (supabaseUrl && trimSlash(supabaseUrl) === trimSlash(api)) return null;
+      if (isSupabaseUrl(api)) return null;
       return trimSlash(api);
     }
 
+    /* 基址解析顺序：opts.base（显式传入，不过滤） → ?datingApi=/?api= →
+       window.API_BASE → window.DATING_API_BASE → 默认 127.0.0.1:8787。
+       除 opts.base 外，等于 SUPABASE_CONFIG.url 的候选一律跳过。 */
     function currentBase() {
       if (fixedBase) return fixedBase;
       var overlay = queryOverride();
       if (overlay) return overlay;
       var w = getWindow();
-      if (w) return trimSlash(w.API_BASE || w.DATING_API_BASE || DEFAULT_API_BASE);
+      if (w) {
+        var candidates = [w.API_BASE, w.DATING_API_BASE];
+        for (var i = 0; i < candidates.length; i += 1) {
+          if (candidates[i] && !isSupabaseUrl(candidates[i])) return trimSlash(candidates[i]);
+        }
+      }
       return DEFAULT_API_BASE;
     }
 

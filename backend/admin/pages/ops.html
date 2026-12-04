@@ -49,6 +49,23 @@
       </form>
     </section>
 
+    <section class="panel" data-section="providers" hidden>
+      <h2>提供商注册表（中转站）</h2>
+      <p class="hint">数据来自 <code>llm_provider_registry</code> 表（<code>p3_get/set_provider_registry</code>）。
+        密钥绝不入库、绝不回显，只走环境变量 <code>LLM_API_KEY_&lt;NAME&gt;</code>；
+        base_url 可留空回退 <code>LLM_BASE_URL_&lt;NAME&gt;</code>；proxy 只存注册表。</p>
+      <form class="row" id="provider-form">
+        <label>name（小写/数字/下划线）<input id="provider-name" required maxlength="60" placeholder="openrouter"></label>
+        <label>base_url（可留空）<input id="provider-base-url" maxlength="300" placeholder="api.example.com/v1"></label>
+        <label>proxy（可留空）<input id="provider-proxy" maxlength="300"></label>
+        <label>启用<select id="provider-active"><option value="true">是</option><option value="false">否</option></select></label>
+        <label>变更原因（必填）<input id="provider-reason" required maxlength="500"></label>
+        <button type="submit">写入</button>
+      </form>
+      <div id="provider-notice" class="notice warn"></div>
+      <div id="provider-body"></div>
+    </section>
+
     <section class="panel" data-section="usage" hidden>
       <h2>LLM 用量与成本</h2>
       <p class="hint">预算未封顶，这里只统计已花费金额。数据来自 <code>p3_llm_usage_summary</code>。</p>

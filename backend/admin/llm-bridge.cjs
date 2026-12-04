@@ -66,6 +66,7 @@ function safeRequire(relative) {
 // 因此**不要再对它的输出做正则二次处理** —— 只会误伤。`legacySanitize()` 只在
 // llm 层没提供 toPublicError 时使用。
 const publicErrorModule = safeRequire('../llm/public-error.cjs');
+const llmConfigModule = safeRequire('../llm/config.cjs');
 const hasPublicError = Boolean(
   publicErrorModule && typeof publicErrorModule.toPublicError === 'function'
 );
@@ -135,14 +136,27 @@ function pickPublic(view) {
 function createLlmBridge(options = {}) {
   const env = options.env || process.env;
   const log = options.log || (() => {});
+  const fetchImpl = options.fetchImpl || fetch;
   const configModule = safeRequire('../llm/config.cjs');
   const usageModule = safeRequire('../llm/usage.cjs');
   const clientModule = safeRequire('../llm/client.cjs');
   const canLoad = Boolean(configModule && typeof configModule.loadConfig === 'function');
   const canPublic = Boolean(configModule && typeof configModule.toPublicView === 'function');
 
+  // provider 注册表（中转站）行。**同步**快照，由 server.cjs 每次取快照/校验前刷新。
+  // 为什么需要：llm 层 loadConfig(env, overrides, registry) 的动态 provider（如 openrouter）
+  // 只有在 registry 里登记过 base_url 才算「已知 provider」。不传它，后台页面永远看不到
+  // 这些 provider，也校验不了指向它们的路由。只存 base_url / proxy / is_active，**无密钥**。
+  let registryRows = [];
+
+  function setRegistry(rows) {
+    registryRows = Array.isArray(rows) ? rows.filter(row => row && typeof row === 'object') : [];
+  }
+
   function load(overrides) {
-    return configModule.toPublicView(configModule.loadConfig(env, overrides || null));
+    // 停用（is_active=false）的 provider 不参与路由。
+    const active = registryRows.filter(entry => entry.is_active !== false);
+    return configModule.toPublicView(configModule.loadConfig(env, overrides || null, active));
   }
 
   return {
@@ -150,6 +164,10 @@ function createLlmBridge(options = {}) {
       config: canLoad,
       usage: Boolean(usageModule),
       client: Boolean(clientModule),
+    },
+    setRegistry,
+    registrySize() {
+      return registryRows.length;
     },
     // 只读、脱敏快照。overrides 形状：{ provider?, routes?: { <用途>: <model id> } }。
     snapshot(overrides = null) {
@@ -190,6 +208,71 @@ function createLlmBridge(options = {}) {
         return { ok: false, ...toPublic(error) };
       }
     },
+    // 测试连接（列出模型 / 发一条最小消息）。出站调用，结果脱敏后返回。
+    // apiKey 只在服务端内存中用于出站，绝不出现在返回值里；provider 报错正文也不透出。
+    async probe(name, { kind = 'models', model = null } = {}) {
+      if (!configModule || typeof configModule.resolveProviderCredentials !== 'function') {
+        return { ok: false, kind: 'config', message: 'llm 层不可用，无法测试连接' };
+      }
+      let creds;
+      try {
+        creds = configModule.resolveProviderCredentials(env, name, registryRows);
+      } catch (error) {
+        return { ok: false, ...toPublic(error) };
+      }
+      const baseUrl = String(creds.baseUrl || '').replace(/\/+$/, '');
+      const headers = { Accept: 'application/json' };
+      if (creds.apiKey) headers.Authorization = `Bearer ${creds.apiKey}`;
+
+      const startedAt = Date.now();
+      let response;
+      try {
+        if (kind === 'models') {
+          response = await fetchImpl(`${baseUrl}/models`, { headers });
+        } else {
+          if (!model) return { ok: false, kind: 'config', message: '缺少 model' };
+          response = await fetchImpl(`${baseUrl}/chat/completions`, {
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model,
+              messages: [{ role: 'user', content: 'This is a connectivity test. Reply with just: OK' }],
+              max_tokens: 8,
+            }),
+          });
+        }
+      } catch {
+        return { ok: false, kind: 'network', message: '网络错误，无法连接上游' };
+      }
+      const latencyMs = Date.now() - startedAt;
+      const json = await response.json().catch(() => null);
+
+      if (!response.ok) {
+        const kindOfStatus =
+          response.status >= 500 ? 'server_error'
+            : response.status === 401 || response.status === 403 ? 'client_error'
+              : 'client_error';
+        return {
+          ok: false,
+          kind: kindOfStatus,
+          status: response.status,
+          message: `上游返回 HTTP ${response.status}`,
+          latencyMs,
+        };
+      }
+
+      if (kind === 'models') {
+        const models = (Array.isArray(json && json.data) ? json.data : [])
+          .map(m => (m && typeof m.id === 'string' ? m.id : null))
+          .filter(Boolean)
+          .slice(0, 200)
+          .map(id => id.slice(0, 300));
+        return { ok: true, models, latencyMs };
+      }
+      const choice = json && json.choices && json.choices[0];
+      const content = choice && choice.message ? choice.message.content : '';
+      return { ok: true, reply: typeof content === 'string' ? content.slice(0, 200) : '', latencyMs };
+    },
     // 供 server.cjs 做纵深防御：把任意 llm 层错误转成可回浏览器的形状。
     toPublicError: toPublic,
     hasPublicError,
@@ -201,55 +284,11 @@ function createLlmBridge(options = {}) {
   };
 }
 
-// 把 llm_model_config 的行映射成 llm 层的 override 形状：
-//   { routes: { <用途>: { provider, model } } }
-//
-// llm 层当前（2026-12-04）的 override 允许 `provider` 与 `routes` 两个顶层键，
-// `routes[purpose]` 允许 `provider` 与 `model`。所以**每个用途可以有自己的 provider**，
-// 这正好对应 llm_model_config 的 (purpose, provider, model)。
-// 本函数**不设置顶层 `provider`**：没被 override 的用途继续走环境变量的默认 provider，
-// 不因为后台改了一行就把全局默认也改了。
-//
-// 规则（宁可不用 override，也不猜）：
-//   - 只看 is_active = true 的行；
-//   - 一行都没有 → 不 override；
-//   - 同一用途有多个不同的 (provider, model) → 歧义，不 override；
-//   - 用途不在已知档位 → 跳过；全部被跳过则不 override。
-// 返回 { overrides, reason }，reason 用于在响应里如实说明为什么没生效。
-function deriveOverrides(rows) {
-  const active = (Array.isArray(rows) ? rows : []).filter(row => row && row.is_active === true);
-  if (!active.length) return { overrides: null, reason: 'llm_model_config 里没有启用中的配置' };
-
-  const byPurpose = new Map();
-  const skipped = [];
-  for (const row of active) {
-    const purpose = row.purpose;
-    if (!PURPOSES.includes(purpose)) { skipped.push(String(purpose)); continue; }
-    if (typeof row.provider !== 'string' || !row.provider) { skipped.push(String(purpose)); continue; }
-    if (typeof row.model !== 'string' || !row.model) { skipped.push(String(purpose)); continue; }
-    const key = `${row.provider}/${row.model}`;
-    const entry = byPurpose.get(purpose);
-    if (entry && entry.key !== key) {
-      return {
-        overrides: null,
-        reason: `用途 ${purpose} 有多个启用中的配置（${entry.key} / ${key}），无法映射`,
-      };
-    }
-    byPurpose.set(purpose, { key, provider: row.provider, model: row.model });
-  }
-
-  if (!byPurpose.size) {
-    return {
-      overrides: null,
-      reason: `启用中的配置没有落在已知用途档位上（${PURPOSES.join(' / ')}）`,
-    };
-  }
-
-  const routes = {};
-  for (const [purpose, entry] of byPurpose) {
-    routes[purpose] = { provider: entry.provider, model: entry.model };
-  }
-  return { overrides: { routes }, reason: null };
-}
-
-module.exports = { createLlmBridge, deriveOverrides, legacySanitize, PURPOSES };
+// deriveOverrides 已上移到 backend/llm/config.cjs（主运行时也要用）。这里保持导出名不变，
+// 从 llm 层转发，避免 admin/server.cjs 与 llm-bridge.test.cjs 改 import 路径。
+module.exports = {
+  createLlmBridge,
+  deriveOverrides: llmConfigModule ? llmConfigModule.deriveOverrides : null,
+  legacySanitize,
+  PURPOSES,
+};

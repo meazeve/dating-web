@@ -27,6 +27,11 @@ const {
 
 const DEFAULT_ZHIPU_BASE_URL = 'https://open.bigmodel.cn/api/paas/v4';
 const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
+// 阿里云百炼（DashScope）OpenAI 兼容模式。base_url 已含 /compatible-mode/v1，
+// 客户端用 `new URL('chat/completions', base + '/')` 拼接，所以这里**可以**带路径。
+// 北京地域；新加坡用 https://dashscope-intl.aliyuncs.com/compatible-mode/v1，
+// 各地域 API Key 不能混用，需要时用 DASHSCOPE_BASE_URL 覆盖。
+const DEFAULT_QWEN_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
 const DEFAULT_TIMEOUT_MS = 8000; // 单次 HTTP 尝试超时
 const DEFAULT_TOTAL_TIMEOUT_MS = 8000; // 首次尝试 + 全部重试的总墙钟上限（项目文档：单轮 8s）
 const DEFAULT_MAX_RETRIES = 2;
@@ -58,6 +63,20 @@ const PROVIDERS = Object.freeze({
     defaultBaseUrl: DEFAULT_DEEPSEEK_BASE_URL,
     apiKeyRequired: true,
     defaultRoutes: Object.freeze({}),
+  }),
+  // 千问：chat 与 embedding 都有，所以 defaultRoutes 给了完整一套。
+  // 变量名沿用阿里云官方约定（DASHSCOPE_API_KEY），避免运维再记一套名字。
+  qwen: Object.freeze({
+    baseUrlEnv: 'DASHSCOPE_BASE_URL',
+    apiKeyEnv: 'DASHSCOPE_API_KEY',
+    defaultBaseUrl: DEFAULT_QWEN_BASE_URL,
+    apiKeyRequired: true,
+    defaultRoutes: Object.freeze({
+      extract: 'qwen3.8-flash',
+      dialogue: 'qwen3.7-plus',
+      reason_card: 'qwen3.7-plus',
+      embedding: 'text-embedding-v4',
+    }),
   }),
   local: Object.freeze({
     baseUrlEnv: 'LOCAL_LLM_BASE_URL',
@@ -115,6 +134,34 @@ function assertSafeBaseUrl(rawUrl, envName) {
     fail(`${envName} must use HTTPS outside loopback, got ${JSON.stringify(rawUrl)}`);
   }
   return rawUrl.replace(/\/+$/, '');
+}
+
+/** base_url 是否落在 loopback 上的 HTTP（本地推理服务，允许免 key）。 */
+function isLoopbackUrl(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    return url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 由注册表条目构造动态 provider 定义。**绝不包含密钥** —— api_key 只从
+ * `LLM_API_KEY_<NAME大写>` 读（红线）；base_url 可回退 `LLM_BASE_URL_<NAME大写>`。
+ * apiKeyRequired 置 null：动态 provider 是否免 key 由 base_url 是否 loopback 决定。
+ */
+function buildDynamicSpec(entry) {
+  const name = entry.name;
+  return Object.freeze({
+    baseUrlEnv: `LLM_BASE_URL_${name.toUpperCase()}`,
+    apiKeyEnv: `LLM_API_KEY_${name.toUpperCase()}`,
+    defaultBaseUrl: typeof entry.base_url === 'string' ? entry.base_url.trim() || null : null,
+    apiKeyRequired: null,
+    defaultRoutes: Object.freeze({}),
+    dynamic: true,
+    proxy: typeof entry.proxy === 'string' ? entry.proxy.trim() || null : null,
+  });
 }
 
 function parseTimeoutMs(env) {
@@ -200,10 +247,10 @@ function parseBudgetMaxUnpricedCalls(env) {
   return value;
 }
 
-function assertKnownProvider(providerName, envName) {
-  if (!KNOWN_PROVIDERS.includes(providerName)) {
+function assertKnownProvider(providerName, envName, known) {
+  if (!known.has(providerName)) {
     fail(
-      `${envName} must be one of ${KNOWN_PROVIDERS.join(', ')}, got ${JSON.stringify(providerName)}`
+      `${envName} must be one of ${Array.from(known).sort().join(', ')}, got ${JSON.stringify(providerName)}`
     );
   }
 }
@@ -297,6 +344,8 @@ function resolveRoute({
   defaultProvider,
   overrideRoute,
   allowUnregistered,
+  known,
+  specFor,
 }) {
   const kind = PURPOSE_KIND[purpose];
   const providerEnvName = `LLM_PROVIDER_${purpose.toUpperCase()}`;
@@ -314,9 +363,9 @@ function resolveRoute({
     providerName = defaultProvider;
     providerSource = 'LLM_PROVIDER';
   }
-  assertKnownProvider(providerName, providerSource);
+  assertKnownProvider(providerName, providerSource, known);
 
-  const spec = PROVIDERS[providerName];
+  const spec = specFor(providerName);
   let modelId = (overrideRoute && overrideRoute.model) || '';
   let source = 'override';
 
@@ -397,21 +446,94 @@ function resolveRoute({
   return { provider: providerName, model: modelId, source };
 }
 
-/** 解析某个 provider 的 baseUrl + apiKey。 */
-function resolveCredentials(env, providerName) {
-  const spec = PROVIDERS[providerName];
+/** 解析某个 provider 的 baseUrl + apiKey。动态 provider 的 apiKeyRequired 由 base_url 是否 loopback 决定。 */
+function resolveCredentials(env, providerName, spec) {
   const baseUrlRaw = readString(env, spec.baseUrlEnv) || spec.defaultBaseUrl;
   if (!baseUrlRaw) {
     fail(`${spec.baseUrlEnv} is required to use provider "${providerName}"`);
   }
   const baseUrl = assertSafeBaseUrl(baseUrlRaw, spec.baseUrlEnv);
 
+  const apiKeyRequired =
+    spec.apiKeyRequired === null ? !isLoopbackUrl(baseUrlRaw) : spec.apiKeyRequired;
+
   const apiKey = readString(env, spec.apiKeyEnv);
-  if (spec.apiKeyRequired && !apiKey) {
+  if (apiKeyRequired && !apiKey) {
     fail(`${spec.apiKeyEnv} is required to use provider "${providerName}"`);
   }
 
-  return { name: providerName, baseUrl, apiKey };
+  return {
+    name: providerName,
+    baseUrl,
+    apiKey,
+    apiKeyEnv: spec.apiKeyEnv,
+    baseUrlEnv: spec.baseUrlEnv,
+  };
+}
+
+/**
+ * 解析单个 provider 的凭据，供后台「测试连接 / 列模型」出站调用。
+ * 与 loadConfig 共用同一套规则：硬编码 provider 走固定 env；动态 provider 走
+ * LLM_API_KEY_<NAME> / LLM_BASE_URL_<NAME> + 注册表回退。
+ * ⚠️ 返回含 apiKey 明文，仅供服务端出站，绝不可进任何响应。
+ */
+function resolveProviderCredentials(env, name, registry = []) {
+  let spec = PROVIDERS[name];
+  if (!spec) {
+    const entry = (Array.isArray(registry) ? registry : []).find(
+      e => e && typeof e === 'object' && e.name === name
+    );
+    if (!entry) fail(`Unknown provider ${JSON.stringify(name)}`);
+    spec = buildDynamicSpec(entry);
+  }
+  return resolveCredentials(env, name, spec);
+}
+
+/**
+ * 把 llm_model_config 的启用行映射成 loadConfig 的 override 形状：
+ *   { routes: { <用途>: { provider, model } } }
+ *
+ * 规则（宁可不用 override，也不猜）：
+ *   - 只看 is_active = true 的行；一行都没有 → 不 override；
+ *   - 同一用途有多个不同的 (provider, model) → 歧义，不 override；
+ *   - 用途不在已知档位 → 跳过；全部被跳过则不 override；
+ *   - 不设置顶层 provider：没被 override 的用途继续走环境变量的默认 provider。
+ * 返回 { overrides, reason }，reason 用于如实说明为什么没生效。
+ */
+function deriveOverrides(rows) {
+  const active = (Array.isArray(rows) ? rows : []).filter(row => row && row.is_active === true);
+  if (!active.length) return { overrides: null, reason: 'llm_model_config 里没有启用中的配置' };
+
+  const byPurpose = new Map();
+  const skipped = [];
+  for (const row of active) {
+    const purpose = row.purpose;
+    if (!PURPOSES.includes(purpose)) { skipped.push(String(purpose)); continue; }
+    if (typeof row.provider !== 'string' || !row.provider) { skipped.push(String(purpose)); continue; }
+    if (typeof row.model !== 'string' || !row.model) { skipped.push(String(purpose)); continue; }
+    const key = `${row.provider}/${row.model}`;
+    const entry = byPurpose.get(purpose);
+    if (entry && entry.key !== key) {
+      return {
+        overrides: null,
+        reason: `用途 ${purpose} 有多个启用中的配置（${entry.key} / ${key}），无法映射`,
+      };
+    }
+    byPurpose.set(purpose, { key, provider: row.provider, model: row.model });
+  }
+
+  if (!byPurpose.size) {
+    return {
+      overrides: null,
+      reason: `启用中的配置没有落在已知用途档位上（${PURPOSES.join(' / ')}）`,
+    };
+  }
+
+  const routes = {};
+  for (const [purpose, entry] of byPurpose) {
+    routes[purpose] = { provider: entry.provider, model: entry.model };
+  }
+  return { overrides: { routes }, reason: null };
 }
 
 /**
@@ -423,12 +545,29 @@ function resolveCredentials(env, providerName) {
  *        只允许 provider 与 routes；密钥 / baseUrl / 预算 / 安全开关一律 env-only。
  *        传入的 override 仍会走与 env 完全相同的校验，不合法就抛错。
  */
-function loadConfig(env = process.env, overrides = null) {
+function loadConfig(env = process.env, overrides = null, registry = []) {
   if (!env || typeof env !== 'object') fail('env must be an object');
   const normalized = normalizeOverrides(overrides);
 
+  // 注册表（中转站）：name -> 条目。动态 provider 的 base_url/proxy 来自这里，
+  // api_key 仍只走 env（红线）。硬编码 provider 与注册表 provider 合并成「已知 provider」。
+  const registryByName = new Map();
+  for (const entry of Array.isArray(registry) ? registry : []) {
+    if (entry && typeof entry === 'object' && typeof entry.name === 'string' && entry.name) {
+      registryByName.set(entry.name, entry);
+    }
+  }
+
+  function specFor(providerName) {
+    if (PROVIDERS[providerName]) return PROVIDERS[providerName];
+    const entry = registryByName.get(providerName);
+    return entry ? buildDynamicSpec(entry) : null;
+  }
+
+  const known = new Set([...KNOWN_PROVIDERS, ...registryByName.keys()]);
+
   const defaultProvider = normalized.provider || readString(env, 'LLM_PROVIDER') || 'zhipu';
-  assertKnownProvider(defaultProvider, normalized.provider ? 'overrides.provider' : 'LLM_PROVIDER');
+  assertKnownProvider(defaultProvider, normalized.provider ? 'overrides.provider' : 'LLM_PROVIDER', known);
 
   const allowUnregisteredModels = parseBoolean(
     env.LLM_ALLOW_UNREGISTERED_MODELS,
@@ -441,7 +580,7 @@ function loadConfig(env = process.env, overrides = null) {
 
   // 默认 provider 的凭据先校验：缺 key / base url 不安全 是最基础的配置错误，
   // 不该被「某个用途没配模型」这种次生错误掩盖。
-  const providers = { [defaultProvider]: resolveCredentials(env, defaultProvider) };
+  const providers = { [defaultProvider]: resolveCredentials(env, defaultProvider, specFor(defaultProvider)) };
   referenced.add(defaultProvider);
 
   for (const purpose of PURPOSES) {
@@ -451,6 +590,8 @@ function loadConfig(env = process.env, overrides = null) {
       defaultProvider,
       overrideRoute: normalized.routes[purpose],
       allowUnregistered: allowUnregisteredModels,
+      known,
+      specFor,
     });
     routes[purpose] = { provider: route.provider, model: route.model };
     routeSources[purpose] = route.source;
@@ -460,7 +601,10 @@ function loadConfig(env = process.env, overrides = null) {
   // 其余被引用的 provider 也要有凭据
   for (const providerName of referenced) {
     if (!providers[providerName]) {
-      providers[providerName] = resolveCredentials(env, providerName);
+      const spec = specFor(providerName);
+      // assertKnownProvider 已拦截未知 provider，这里只是防御 specFor 为空。
+      if (!spec) fail(`Unknown provider "${providerName}"`);
+      providers[providerName] = resolveCredentials(env, providerName, spec);
     }
   }
 
@@ -494,8 +638,9 @@ function toPublicView(config) {
           hasApiKey: Boolean(credentials.apiKey),
           baseUrlConfigured: Boolean(credentials.baseUrl),
           // 只暴露环境变量**名**，不暴露值 —— 后台要提示「缺哪个 key」就必须知道名字。
-          apiKeyEnv: PROVIDERS[name].apiKeyEnv,
-          baseUrlEnv: PROVIDERS[name].baseUrlEnv,
+          // 硬编码与动态（注册表）provider 的环境变量名都从 credentials 里拿。
+          apiKeyEnv: credentials.apiKeyEnv,
+          baseUrlEnv: credentials.baseUrlEnv,
         },
       ])
     ),
@@ -529,12 +674,15 @@ function toPublicView(config) {
 module.exports = {
   loadConfig,
   toPublicView,
+  resolveProviderCredentials,
+  deriveOverrides,
   ALLOWED_OVERRIDE_KEYS,
   ALLOWED_ROUTE_KEYS,
   PROVIDERS,
   ENDPOINTS,
   DEFAULT_ZHIPU_BASE_URL,
   DEFAULT_DEEPSEEK_BASE_URL,
+  DEFAULT_QWEN_BASE_URL,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_TOTAL_TIMEOUT_MS,
   DEFAULT_MAX_RETRIES,

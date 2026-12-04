@@ -77,6 +77,7 @@ function createFakeStore(options = {}) {
         updated_at: '2026-12-01T00:00:00.000Z',
       },
     ],
+    providers: [],
     usage: [
       {
         request_id: 'r1', user_id: END_USER_ID, purpose: 'extract', provider: 'zhipu', model: 'glm-4-flash',
@@ -264,6 +265,36 @@ function createFakeStore(options = {}) {
         return { created: !existing };
       },
     },
+    providers: {
+      async list(accessToken) {
+        guard('providers');
+        requireRole(accessToken, ['ops', 'super_admin']);
+        return state.providers.map(row => ({ ...row }));
+      },
+      async set(accessToken, { name, baseUrl, proxy, isActive, reason }) {
+        guard('providers');
+        const actor = requireRole(accessToken, ['ops', 'super_admin']);
+        const existing = state.providers.find(row => row.name === name);
+        const before = existing ? { ...existing } : null;
+        if (existing) {
+          existing.base_url = baseUrl;
+          existing.proxy = proxy;
+          existing.is_active = isActive;
+          existing.updated_by = actor.userId;
+          existing.updated_at = new Date().toISOString();
+        } else {
+          state.providers.push({
+            name, base_url: baseUrl, proxy, is_active: isActive,
+            updated_by: actor.userId,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          });
+        }
+        audit(actor, 'provider_registry_change', 'provider_registry', name,
+          before, { base_url: baseUrl, proxy, is_active: isActive }, reason);
+        return { name, created: !existing };
+      },
+    },
     usage: {
       async summary(accessToken, { from, to }) {
         guard('usage');
@@ -387,8 +418,21 @@ const ACCOUNTS = {
 // llm 层的替身：形状照 backend/llm/config.cjs#toPublicView 的白名单字段。
 // 默认 validate 通过；传 reject 可模拟 llm 层拒绝某个 override。
 function createFakeLlm(options = {}) {
+  let registryRows = [];
   return {
     modules: { config: true, usage: true, client: true },
+    setRegistry(rows) {
+      registryRows = Array.isArray(rows) ? rows : [];
+    },
+    registrySize() {
+      return registryRows.length;
+    },
+    async probe(name, { kind = 'models', model = null } = {}) {
+      if (typeof options.probe === 'function') return options.probe(name, { kind, model });
+      return kind === 'models'
+        ? { ok: true, models: ['fake-model-a', 'fake-model-b'], latencyMs: 1 }
+        : { ok: true, reply: 'OK', latencyMs: 1 };
+    },
     snapshot(overrides) {
       if (options.unavailable) {
         return { available: false, reason: '读取模型配置失败（详见服务端日志）' };

@@ -72,6 +72,8 @@ function createMemoryRepositories(opts) {
   const reports = new Map();
   const blocks = new Map();
   const bans = new Map();
+  const reviewItems = new Map(); // id -> 复核项（人工队列，P0 占位）
+  const reviewDedupe = new Map(); // dedupeKey -> id
   const notifications = new Map();
   const consents = new Map();
   const config = new Map();
@@ -623,7 +625,8 @@ function createMemoryRepositories(opts) {
     },
     async listMatches({ userId, status, limit, cursor }) {
       let list = [...matches.values()].filter(match => isParticipant(match, userId));
-      if (status === 'active') list = list.filter(match => !TERMINAL_MATCH.has(match.status));
+      if (Array.isArray(status)) list = list.filter(match => status.includes(match.status));
+      else if (status === 'active') list = list.filter(match => !TERMINAL_MATCH.has(match.status));
       else if (status === 'closed') list = list.filter(match => TERMINAL_MATCH.has(match.status));
       list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
       return paginate(clone(list), limit, cursor);
@@ -1062,6 +1065,104 @@ function createMemoryRepositories(opts) {
     }
   };
 
+  // ---------------- reviews（复核队列，P0 占位） ----------------
+
+  const REVIEW_SOURCES = ['decision_support', 'moderation', 'report'];
+  const REVIEW_STATUSES = ['pending', 'reviewed', 'dismissed', 'escalated'];
+  const REVIEW_SEVERITIES = ['low', 'medium', 'high'];
+  const REVIEW_DECISION_STATUS = { review: 'reviewed', dismiss: 'dismissed', escalate: 'escalated' };
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  const reviewsApi = {
+    async createItem(input) {
+      const data = input || {};
+      if (!REVIEW_SOURCES.includes(data.source)) {
+        throw new RepositoryError('VALIDATION_ERROR', '复核项source非法', { field: 'source' });
+      }
+      if (!UUID_RE.test(String(data.subjectUserId || ''))) {
+        throw new RepositoryError('VALIDATION_ERROR', '复核项subjectUserId非法', { field: 'subjectUserId' });
+      }
+      if (!data.dedupeKey || typeof data.dedupeKey !== 'string' || data.dedupeKey.length > 200) {
+        throw new RepositoryError('VALIDATION_ERROR', '复核项dedupeKey非法', { field: 'dedupeKey' });
+      }
+      if (!data.summary || typeof data.summary !== 'string' || data.summary.length > 500) {
+        throw new RepositoryError('VALIDATION_ERROR', '复核项summary非法', { field: 'summary' });
+      }
+      const severity = data.severity === undefined || data.severity === null ? 'medium' : data.severity;
+      if (!REVIEW_SEVERITIES.includes(severity)) {
+        throw new RepositoryError('VALIDATION_ERROR', '复核项severity非法', { field: 'severity' });
+      }
+      const existingId = reviewDedupe.get(data.dedupeKey);
+      if (existingId) {
+        const existing = reviewItems.get(existingId);
+        if (existing) return clone(existing);
+      }
+      const at = iso();
+      const row = {
+        id: crypto.randomUUID(),
+        source: data.source,
+        sourceId: data.sourceId || null,
+        subjectUserId: data.subjectUserId,
+        matchId: data.matchId || null,
+        severity,
+        summary: data.summary,
+        payload: data.payload && typeof data.payload === 'object' ? clone(data.payload) : {},
+        status: 'pending',
+        decision: null,
+        decisionReason: null,
+        decidedBy: null,
+        decidedAt: null,
+        dedupeKey: data.dedupeKey,
+        createdAt: at,
+        updatedAt: at
+      };
+      reviewItems.set(row.id, row);
+      reviewDedupe.set(row.dedupeKey, row.id);
+      return clone(row);
+    },
+    async listItems({ status = 'pending', source, subjectUserId, limit, cursor } = {}) {
+      if (!REVIEW_STATUSES.includes(status)) {
+        throw new RepositoryError('VALIDATION_ERROR', '复核项status非法', { field: 'status' });
+      }
+      if (source && !REVIEW_SOURCES.includes(source)) {
+        throw new RepositoryError('VALIDATION_ERROR', '复核项source非法', { field: 'source' });
+      }
+      if (subjectUserId && !UUID_RE.test(String(subjectUserId))) {
+        throw new RepositoryError('VALIDATION_ERROR', '复核项subjectUserId非法', { field: 'subjectUserId' });
+      }
+      const rows = [...reviewItems.values()]
+        .filter(item => item.status === status)
+        .filter(item => (source ? item.source === source : true))
+        .filter(item => (subjectUserId ? item.subjectUserId === subjectUserId : true))
+        .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+      return paginate(clone(rows), limit, cursor);
+    },
+    async getItem(id) {
+      return clone(reviewItems.get(id) || null);
+    },
+    async resolveItem({ id, decision, reason, actorId } = {}) {
+      if (!REVIEW_DECISION_STATUS[decision]) {
+        throw new RepositoryError('VALIDATION_ERROR', '复核决定非法', { field: 'decision' });
+      }
+      if (reason !== undefined && reason !== null && String(reason).length > 500) {
+        throw new RepositoryError('VALIDATION_ERROR', '复核理由过长', { field: 'reason' });
+      }
+      const row = reviewItems.get(id);
+      if (!row) throw new RepositoryError('NOT_FOUND', '复核项不存在', { id });
+      if (row.status !== 'pending') {
+        throw new RepositoryError('STATE_INVALID', '复核项已处置', { status: row.status });
+      }
+      const at = iso();
+      row.status = REVIEW_DECISION_STATUS[decision];
+      row.decision = decision;
+      row.decisionReason = reason === undefined || reason === null || reason === '' ? null : String(reason);
+      row.decidedBy = actorId || null;
+      row.decidedAt = at;
+      row.updatedAt = at;
+      return clone(row);
+    }
+  };
+
   // ---------------- notifications ----------------
 
   const notificationsApi = {
@@ -1253,6 +1354,7 @@ function createMemoryRepositories(opts) {
     dates: datesApi,
     feedback: feedbackApi,
     safety: safetyApi,
+    reviews: reviewsApi,
     notifications: notificationsApi,
     consents: consentsApi,
     config: configApi,

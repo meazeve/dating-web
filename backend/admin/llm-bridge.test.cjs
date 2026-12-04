@@ -234,3 +234,104 @@ test('deriveOverrides：结果只含 llm 层允许的键', () => {
     assert.deepEqual(Object.keys(entry).sort(), ['model', 'provider']);
   }
 });
+
+test('provider 注册表：未登记的动态 provider 会被认出来，且快照里没有密钥', () => {
+  const bridge = createLlmBridge({
+    env: {
+      LLM_PROVIDER: 'openrouter',
+      LLM_API_KEY_OPENROUTER: FAKE_KEY,
+      // 动态 provider 没有内置默认模型（也不会登记进 models.cjs），必须显式指定 +
+      // 打开未登记模型开关，否则 loadConfig 本来就该报错 —— 这是既有红线，不在这里放宽。
+      LLM_MODEL_EXTRACT: 'or-flash-1',
+      LLM_MODEL_DIALOGUE: 'or-flash-1',
+      LLM_MODEL_REASON_CARD: 'or-flash-1',
+      LLM_MODEL_EMBEDDING: 'or-embed-1',
+      LLM_ALLOW_UNREGISTERED_MODELS: 'true',
+    },
+    log: () => {},
+  });
+  // 没有注册表行 → openrouter 是「未知 provider」，快照不可用。
+  assert.equal(bridge.snapshot().available, false);
+  assert.equal(bridge.registrySize(), 0);
+
+  bridge.setRegistry([
+    { name: 'openrouter', base_url: 'https://openrouter.ai/api/v1', proxy: null, is_active: true, updated_by: 'u', updated_at: 't' },
+  ]);
+  assert.equal(bridge.registrySize(), 1);
+  const snapshot = bridge.snapshot();
+  assert.equal(snapshot.available, true);
+  assert.equal(snapshot.providers.openrouter.hasApiKey, true);
+  assert.equal(snapshot.providers.openrouter.apiKeyEnv, 'LLM_API_KEY_OPENROUTER');
+  // 注册表行里的 base_url 是配置（不是密钥），但 apiKey 的值绝不能进快照。
+  assert.equal(JSON.stringify(snapshot).includes(FAKE_KEY), false);
+});
+
+test('provider 注册表：非数组 / 含空行时安全归一', () => {
+  const bridge = createLlmBridge({ env: { ZHIPU_API_KEY: FAKE_KEY }, log: () => {} });
+  bridge.setRegistry(null);
+  assert.equal(bridge.registrySize(), 0);
+  bridge.setRegistry([null, 'x', { name: 'a' }]);
+  assert.equal(bridge.registrySize(), 1);
+  assert.equal(bridge.snapshot().available, true);
+});
+
+test('probe：列出模型 / 测试消息走注入的 fetch，结果与请求都不泄漏 apiKey', async () => {
+  const calls = [];
+  const bridge = createLlmBridge({
+    env: { LLM_PROVIDER: 'openrouter', LLM_API_KEY_OPENROUTER: FAKE_KEY },
+    fetchImpl: (url, options = {}) => {
+      calls.push({ url, options });
+      if (String(url).endsWith('/models')) {
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ data: [{ id: 'm1' }, { id: 'm2' }] }) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ choices: [{ message: { content: 'OK' } }] }) });
+    },
+    log: () => {},
+  });
+  bridge.setRegistry([{ name: 'openrouter', base_url: 'https://openrouter.ai/api/v1', is_active: true }]);
+
+  const models = await bridge.probe('openrouter', { kind: 'models' });
+  assert.equal(models.ok, true);
+  assert.deepEqual(models.models, ['m1', 'm2']);
+  assert.equal(JSON.stringify(models).includes(FAKE_KEY), false);
+
+  const chat = await bridge.probe('openrouter', { kind: 'chat', model: 'm1' });
+  assert.equal(chat.ok, true);
+  assert.equal(chat.reply, 'OK');
+  assert.equal(JSON.stringify(chat).includes(FAKE_KEY), false);
+
+  // 请求确实带了 Bearer key（只用于出站），但绝不进返回结果。
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, 'https://openrouter.ai/api/v1/models');
+  assert.equal(calls[0].options.headers.Authorization, `Bearer ${FAKE_KEY}`);
+  assert.equal(calls[1].options.headers.Authorization, `Bearer ${FAKE_KEY}`);
+});
+
+test('probe：上游 401 / 网络错误返回脱敏错误，不透出 provider 报错正文', async () => {
+  const authFail = createLlmBridge({
+    env: { LLM_PROVIDER: 'openrouter', LLM_API_KEY_OPENROUTER: FAKE_KEY },
+    fetchImpl: () => Promise.resolve({
+      ok: false,
+      status: 401,
+      json: () => Promise.resolve({ error: { message: 'secret internal detail' } }),
+    }),
+    log: () => {},
+  });
+  authFail.setRegistry([{ name: 'openrouter', base_url: 'https://openrouter.ai/api/v1', is_active: true }]);
+  const res = await authFail.probe('openrouter', { kind: 'models' });
+  assert.equal(res.ok, false);
+  assert.equal(res.kind, 'client_error');
+  assert.equal(res.status, 401);
+  assert.equal(JSON.stringify(res).includes('secret internal detail'), false);
+
+  const network = createLlmBridge({
+    env: { LLM_PROVIDER: 'openrouter', LLM_API_KEY_OPENROUTER: FAKE_KEY },
+    fetchImpl: () => { throw new Error('ECONNREFUSED 127.0.0.1'); },
+    log: () => {},
+  });
+  network.setRegistry([{ name: 'openrouter', base_url: 'https://openrouter.ai/api/v1', is_active: true }]);
+  const nres = await network.probe('openrouter', { kind: 'chat', model: 'm1' });
+  assert.equal(nres.ok, false);
+  assert.equal(nres.kind, 'network');
+  assert.equal(JSON.stringify(nres).includes('ECONNREFUSED'), false);
+});

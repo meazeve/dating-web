@@ -8,6 +8,7 @@
  *    核对来源：
  *      - 智谱：bigmodel.cn 定价页
  *      - DeepSeek：https://api-docs.deepseek.com/zh-cn/quick_start/pricing
+ *      - 千问（百炼）：help.aliyun.com/zh/model-studio/model-pricing（取北京地域）
  *
  * ── 两种计价口径 ──────────────────────────────────────────────────────────
  * 1. `flat`（智谱）：每百万 token 单一价，不区分输入/输出。
@@ -44,9 +45,10 @@ const PRICE_NOTE = '价格随官方调整，需定期核对';
  * @property {number} inputCnyPerMillionTokens         输入（缓存未命中）价 —— 计价用这个
  * @property {number} outputCnyPerMillionTokens        输出价
  * @property {number} cachedInputCnyPerMillionTokens   输入（缓存命中）价 —— 仅记录，计价不用
- * @property {'peak'} basis                            固定按高峰价
- * @property {{cachedInput:number,input:number,output:number}} offPeakReference
+ * @property {'peak'} basis                            固定按高峰价（或恒定单价）
+ * @property {{cachedInput:number,input:number,output:number}|null} offPeakReference
  *           空闲时段参考价（高峰的一半）。**仅供人工对比，禁止用于 cost 计算。**
+ *           无时段价的 provider（千问）为 null。
  *
  * @typedef {Object} ModelSpec
  * @property {string} id                调用时 `model` 字段的取值
@@ -152,6 +154,105 @@ const MODELS = Object.freeze({
     priceVerifiedAt: '2026-12-04',
   }),
 
+  // ── 千问（阿里云百炼 DashScope，OpenAI 兼容模式）：split 输入/输出分档 ─────
+  // 价格取**华北2（北京）**地域的按量原价，未含限时折扣与 Batch 价。
+  // 新加坡 / 美东 / 法兰克福有独立域名与更贵的价格，跨地域 API Key 不能混用。
+  // qwen3.7-plus 按「输入 ≤256K → 输入 ≤1M」分两档，本层按**保守方向取 ≤256K 档**：
+  // 只要单次 prompt 不超过 256K（本项目的调用远低于此），估算值就是准的；超过时只会低估。
+  'qwen3.8-flash': Object.freeze({
+    id: 'qwen3.8-flash',
+    provider: 'qwen',
+    kind: 'chat',
+    pricing: Object.freeze({
+      type: 'split',
+      inputCnyPerMillionTokens: 0.8,
+      outputCnyPerMillionTokens: 2.7,
+      cachedInputCnyPerMillionTokens: 0.1, // 仅记录，不参与计价
+      basis: 'peak', // 无时段价，与 DeepSeek 同口径（恒定单价）
+      offPeakReference: null,
+    }),
+    priceCnyPerMillionTokens: null,
+    contextTokens: 1_000_000,
+    maxOutputTokens: 128 * 1024,
+    dimensions: null,
+    concurrencyLimit: null,
+    tier: 'flash',
+    note: 'Qwen3.8-Flash。北京：输入 ¥0.8 / 输出 ¥2.7 / 输入(命中) ¥0.1（每百万 token）',
+    priceVerifiedAt: '2026-12-04',
+  }),
+  'qwen3.7-plus': Object.freeze({
+    id: 'qwen3.7-plus',
+    provider: 'qwen',
+    kind: 'chat',
+    pricing: Object.freeze({
+      type: 'split',
+      inputCnyPerMillionTokens: 2, // 输入 ≤256K 档（保守）
+      outputCnyPerMillionTokens: 8,
+      cachedInputCnyPerMillionTokens: 0.4, // 仅记录，不参与计价
+      basis: 'peak',
+      offPeakReference: null,
+    }),
+    priceCnyPerMillionTokens: null,
+    contextTokens: 1_000_000,
+    maxOutputTokens: 128 * 1024,
+    dimensions: null,
+    concurrencyLimit: null,
+    tier: 'balanced',
+    note:
+      'Qwen3.7-Plus。北京：输入 ¥2 / 输出 ¥8 / 输入(命中) ¥0.4（≤256K 输入档）；' +
+      '256K–1M 档为 ¥6 / ¥24，超过 256K 时本层估算会偏低',
+    priceVerifiedAt: '2026-12-04',
+  }),
+  'qwen4-max': Object.freeze({
+    id: 'qwen4-max',
+    provider: 'qwen',
+    kind: 'chat',
+    pricing: Object.freeze({
+      type: 'split',
+      inputCnyPerMillionTokens: 10,
+      outputCnyPerMillionTokens: 30,
+      cachedInputCnyPerMillionTokens: null, // 缓存价另页说明，不在此估算
+      basis: 'peak',
+      offPeakReference: null,
+    }),
+    priceCnyPerMillionTokens: null,
+    contextTokens: 1_000_000,
+    maxOutputTokens: 128 * 1024, // 思考模式下可达 262,144
+    dimensions: null,
+    concurrencyLimit: null,
+    tier: 'flagship',
+    note: 'Qwen4-Max。北京：输入 ¥10 / 输出 ¥30（每百万 token，输出含思维链）',
+    priceVerifiedAt: '2026-12-04',
+  }),
+  'text-embedding-v4': Object.freeze({
+    id: 'text-embedding-v4',
+    provider: 'qwen',
+    kind: 'embedding',
+    pricing: Object.freeze({ type: 'flat', cnyPerMillionTokens: 0.5 }),
+    priceCnyPerMillionTokens: 0.5,
+    contextTokens: 8192,
+    maxOutputTokens: null,
+    dimensions: 2048,
+    concurrencyLimit: null,
+    tier: 'embedding',
+    note: '北京 ¥0.5 / 百万 token；默认 1024 维，可选 2048/1536/1024/768/512/256/128/64',
+    priceVerifiedAt: '2026-12-04',
+  }),
+  'qwen3.7-text-embedding': Object.freeze({
+    id: 'qwen3.7-text-embedding',
+    provider: 'qwen',
+    kind: 'embedding',
+    pricing: Object.freeze({ type: 'flat', cnyPerMillionTokens: 0.5 }),
+    priceCnyPerMillionTokens: 0.5,
+    contextTokens: 128 * 1024,
+    maxOutputTokens: null,
+    dimensions: 2560,
+    concurrencyLimit: null,
+    tier: 'embedding',
+    note: '北京 ¥0.5 / 百万 token；默认 1024 维，可选 2560/2048/1536/768/512/256',
+    priceVerifiedAt: '2026-12-04',
+  }),
+
   // ── DeepSeek：split 输入/输出分档 ────────────────────────────────────────
   // 计价一律按高峰价 + 缓存未命中（保守方向，见文件头说明）。
   'deepseek-flash': Object.freeze({
@@ -214,7 +315,7 @@ const DEPRECATED_MODEL_IDS = Object.freeze({
 });
 
 /** 已知 provider 名单（与 config.cjs 的 PROVIDERS 保持一致）。 */
-const KNOWN_PROVIDERS = Object.freeze(['zhipu', 'deepseek', 'local']);
+const KNOWN_PROVIDERS = Object.freeze(['zhipu', 'deepseek', 'local', 'qwen']);
 
 /**
  * 错误分类的权威取值表。

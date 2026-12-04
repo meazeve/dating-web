@@ -418,8 +418,52 @@ function deepFreeze(value) {
   return Object.freeze(value);
 }
 
+/**
+ * 从决策辅助结果中挑出需要人工复核的推断，转成复核队列条目（纯函数）。
+ * 只有 sensitivity==='high' 或 decisionUse==='human_review_only' 的推断才入队；
+ * subject 'a' → userA，'b' → userB；用户缺失则跳过。
+ * @param {{matchId:string,userA:string,userB:string,decisionSupport:object}} input
+ * @returns {Array<object>}
+ */
+function decisionSupportReviewItems({ matchId, userA, userB, decisionSupport } = {}) {
+  if (!matchId || !decisionSupport || !Array.isArray(decisionSupport.inferences)) return [];
+  const owner = { a: userA, b: userB };
+  const items = [];
+  for (const inference of decisionSupport.inferences) {
+    if (!inference || typeof inference !== 'object') continue;
+    const subjectSide = inference.subject === 'b' ? 'b' : inference.subject === 'a' ? 'a' : null;
+    if (!subjectSide || !inference.id) continue;
+    if (inference.sensitivity !== 'high' && inference.decisionUse !== 'human_review_only') continue;
+    const subjectUserId = owner[subjectSide];
+    if (!subjectUserId) continue;
+    const summary = `${inference.label || '敏感推断'}：${inference.hypothesis || ''}`.trim().slice(0, 500);
+    if (!summary) continue;
+    items.push({
+      source: 'decision_support',
+      sourceId: inference.id,
+      subjectUserId,
+      matchId,
+      severity: inference.sensitivity === 'high' ? 'high' : 'medium',
+      summary,
+      dedupeKey: `decision_support:${matchId}:${inference.id}`,
+      payload: {
+        label: inference.label || null,
+        hypothesis: inference.hypothesis || null,
+        confidence: inference.confidence || null,
+        sensitivity: inference.sensitivity || null,
+        decisionUse: inference.decisionUse || null,
+        evidence: Array.isArray(inference.evidence) ? inference.evidence : [],
+        subjectSide,
+        matchId
+      }
+    });
+  }
+  return items;
+}
+
 module.exports = Object.freeze({
   DISCLAIMER,
   buildHeuristicDecisionSupport,
+  decisionSupportReviewItems,
   validateDecisionSupport
 });

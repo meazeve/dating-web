@@ -23,7 +23,7 @@ const {
 } = require('./constants.cjs');
 const { detectDeadlock, guardModeratorReply, fallbackIntervention, interventionLogEntry } = require('./moderator.cjs');
 const { buildVerdict, buildReasonCard, sanitizeText } = require('./verdict.cjs');
-const { buildHeuristicDecisionSupport, validateDecisionSupport } = require('./decision-support.cjs');
+const { buildHeuristicDecisionSupport, decisionSupportReviewItems, validateDecisionSupport } = require('./decision-support.cjs');
 const prompts = require('../../prompts/dialogue/index.cjs');
 
 const DEFAULT_LOGGER = Object.freeze({ info() {}, warn() {}, error() {}, debug() {} });
@@ -630,6 +630,18 @@ function createDialogueEngine(options = {}) {
       rounds: roundsPlayed,
       verdict: enrichedVerdict
     });
+
+    // P0 复核队列占位：只登记高风险/仅人工使用的推断；失败不影响对话主链路。
+    try {
+      if (repos.reviews && typeof repos.reviews.createItem === 'function') {
+        const items = decisionSupportReviewItems({ matchId, userA, userB, decisionSupport });
+        for (const item of items) await repos.reviews.createItem(item);
+      }
+    } catch (error) {
+      logger.warn('dialogue.review_item_enqueue_failed', {
+        matchId, code: (error && error.code) || 'unknown'
+      });
+    }
 
     return {
       status: RUN_STATUS.DONE,

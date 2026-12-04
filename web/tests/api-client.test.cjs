@@ -220,6 +220,26 @@ test('?datingApi= 优先于 ?api=', async () => {
   assert.equal(fetchFn.calls[0].url, 'http://127.0.0.1:9999/healthz');
 });
 
+/* 回归：?api= 与 window.API_BASE / DATING_API_BASE 若等于 SUPABASE_CONFIG.url，
+   必须被过滤并回退默认 127.0.0.1:8787，业务请求绝不能打到 Supabase。 */
+test('指向 Supabase 的 ?api= / window 基址都被过滤，回退默认 8787', async () => {
+  const fetchFn = recorder(() => jsonResponse(200, envelope({})));
+  global.window = {
+    SUPABASE_CONFIG: { url: 'http://supabase.local' },
+    API_BASE: 'http://supabase.local',
+    DATING_API_BASE: 'http://supabase.local/'
+  };
+  try {
+    const api = createApiClient({ fetch: fetchFn, token: null, locationSearch: '?api=http://supabase.local' });
+    await api.get('/api/home');
+    assert.equal(fetchFn.calls.length, 1);
+    assert.equal(new URL(fetchFn.calls[0].url).origin, 'http://127.0.0.1:8787');
+    assert.equal(api.base(), 'http://127.0.0.1:8787');
+  } finally {
+    delete global.window;
+  }
+});
+
 /* ---------- 空响应 / 其它错误码 / 请求头细节 ---------- */
 
 test('204 空响应返回 null，但仍记录 status/requestId', async () => {

@@ -452,6 +452,27 @@ function createSupabaseRepositories(deps) {
         createdAt: row.created_at,
         expiresAt: row.expires_at
       };
+    },
+    reviewItem(row) {
+      if (!row) return null;
+      return {
+        id: row.id,
+        source: row.source,
+        sourceId: row.source_id,
+        subjectUserId: row.subject_user_id,
+        matchId: row.match_id,
+        severity: row.severity,
+        summary: row.summary,
+        payload: row.payload,
+        status: row.status,
+        decision: row.decision,
+        decisionReason: row.decision_reason,
+        decidedBy: row.decided_by,
+        decidedAt: row.decided_at,
+        dedupeKey: row.dedupe_key,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at
+      };
     }
   };
 
@@ -1898,6 +1919,95 @@ function createSupabaseRepositories(deps) {
     }
   };
 
+  // ---------------- reviews（复核队列，P0 占位） ----------------
+  /** 迁移见 supabase/p4_mvp/005_review_item.sql（需人工 apply，本仓库不自动执行）。 */
+  const reviews = {
+    async createItem({ source, sourceId, subjectUserId, matchId, severity, summary, payload, dedupeKey } = {}) {
+      requireOneOf(source, constants.REVIEW_ITEM_SOURCES, 'source');
+      requireUuid(subjectUserId, 'subjectUserId');
+      const severityValue = severity === undefined || severity === null ? 'medium' : severity;
+      requireOneOf(severityValue, constants.REVIEW_ITEM_SEVERITIES, 'severity');
+      requireString(summary, 'summary', { min: 1, max: 500 });
+      requireString(dedupeKey, 'dedupeKey', { min: 1, max: 200 });
+
+      const existing = await selectOne('mvp_review_item', {
+        dedupe_key: `eq.${dedupeKey}`, select: '*'
+      });
+      if (existing) return map.reviewItem(existing);
+
+      try {
+        const row = await insertOne('mvp_review_item', {
+          source,
+          source_id: optionalString(sourceId, 'sourceId', { max: 200 }),
+          subject_user_id: subjectUserId,
+          match_id: optionalUuid(matchId, 'matchId'),
+          severity: severityValue,
+          summary,
+          payload: isPlainObject(payload) ? sanitizePayload(payload) : {},
+          status: 'pending',
+          dedupe_key: dedupeKey
+        });
+        return map.reviewItem(row);
+      } catch (err) {
+        // 并发下唯一键冲突：回读已有行，保持幂等语义。
+        if (err && err.code === 'CONFLICT') {
+          const raced = await selectOne('mvp_review_item', {
+            dedupe_key: `eq.${dedupeKey}`, select: '*'
+          });
+          if (raced) return map.reviewItem(raced);
+        }
+        throw err;
+      }
+    },
+
+    async listItems({ status = 'pending', source, subjectUserId, limit, cursor } = {}) {
+      requireOneOf(status, constants.REVIEW_ITEM_STATUSES, 'status');
+      if (source !== undefined && source !== null && source !== '') {
+        requireOneOf(source, constants.REVIEW_ITEM_SOURCES, 'source');
+      }
+      if (subjectUserId !== undefined && subjectUserId !== null && subjectUserId !== '') {
+        requireUuid(subjectUserId, 'subjectUserId');
+      }
+      const offset = decodeCursor(cursor);
+      const size = clampLimit(limit);
+      const rows = await rest('GET', '/mvp_review_item', {
+        query: {
+          status: `eq.${status}`,
+          ...(source ? { source: `eq.${source}` } : {}),
+          ...(subjectUserId ? { subject_user_id: `eq.${subjectUserId}` } : {}),
+          select: '*', order: 'created_at.asc', limit: size, offset
+        }
+      });
+      return pageFromRows((rows || []).map(map.reviewItem), offset, size);
+    },
+
+    async getItem(id) {
+      requireUuid(id, 'id');
+      return map.reviewItem(await selectOne('mvp_review_item', { id: `eq.${id}`, select: '*' }));
+    },
+
+    async resolveItem({ id, decision, reason, actorId } = {}) {
+      requireUuid(id, 'id');
+      requireUuid(actorId, 'actorId');
+      requireOneOf(decision, constants.REVIEW_ITEM_DECISIONS, 'decision');
+      const current = await selectOne('mvp_review_item', { id: `eq.${id}`, select: '*' });
+      if (!current) throw repoError('NOT_FOUND', '复核项不存在', { id });
+      if (current.status !== 'pending') {
+        throw repoError('STATE_INVALID', '复核项已处置', { status: current.status });
+      }
+      // 条件更新：并发处置时只有一个能命中 pending，避免后写覆盖先写。
+      const row = await patchOne('mvp_review_item', { id: `eq.${id}`, status: 'eq.pending' }, {
+        status: constants.REVIEW_ITEM_DECISION_STATUS[decision],
+        decision,
+        decision_reason: optionalString(reason, 'reason', { max: 500 }),
+        decided_by: actorId,
+        decided_at: nowIso()
+      });
+      if (!row) throw repoError('STATE_INVALID', '复核项已处置');
+      return map.reviewItem(row);
+    }
+  };
+
   // ---------------- notifications ----------------
   const notifications = {
     async create({ userId, type, title, body, payload } = {}) {
@@ -2049,6 +2159,24 @@ function createSupabaseRepositories(deps) {
     }
   };
 
+  // ---------------- llm 配置（主运行时路由） ----------------
+  // 读 llm_model_config / llm_provider_registry 的启用行，供主运行时 refreshConfig 时
+  // deriveOverrides + 动态 provider registry。只读；service_role 绕过 RLS。
+  const llmConfig = {
+    async getActive() {
+      const modelConfig = await rest('GET', '/llm_model_config', {
+        query: { is_active: 'eq.true', select: 'purpose,provider,model,params,is_active,budget_cny' }
+      });
+      const providerRegistry = await rest('GET', '/llm_provider_registry', {
+        query: { is_active: 'eq.true', select: 'name,base_url,proxy,is_active' }
+      });
+      return {
+        modelConfig: Array.isArray(modelConfig) ? modelConfig : [],
+        providerRegistry: Array.isArray(providerRegistry) ? providerRegistry : []
+      };
+    }
+  };
+
   // ---------------- audit ----------------
   const audit = {
     async write({ actorId, action, targetType, targetId, meta } = {}) {
@@ -2132,8 +2260,8 @@ function createSupabaseRepositories(deps) {
   };
 
   return {
-    users, profiles, onboarding, matching, dialogue, dates, feedback, safety,
-    notifications, consents, config, audit, idempotency
+    users, profiles, onboarding, matching, dialogue, dates, feedback, safety, reviews,
+    notifications, consents, config, llmConfig, audit, idempotency
   };
 }
 

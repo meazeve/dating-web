@@ -52,6 +52,37 @@ node backend/admin/run.cjs
 `ADMIN_OPS_PATH` / `ADMIN_SUPPORT_PATH` **必填**。缺失、过短（<16）、过于可猜（`admin`/`ops`/`support` 等）
 或两者相同时，进程直接拒绝启动——**绝不回退到默认路径**。
 
+### SUPABASE_URL 只填项目根
+
+```bash
+SUPABASE_URL=https://<project-ref>.supabase.co          # ✅
+SUPABASE_URL=https://<project-ref>.supabase.co/rest/v1/ # ⚠️ 会被归一成上面那行
+```
+
+所有调用点都是 `new URL('/rest/v1/...', base)` 这种**根相对**拼接，带不带 `/rest/v1/` 实际都能跑通，
+但两种写法行为不一致、排错时极容易误判（postgrest 报 `Invalid API key` 时根本看不出是 URL 的问题）。
+`normalizeSupabaseUrl()` 统一砍掉 `/rest/v1`、`/auth/v1` 及其子路径，结果一律是 `scheme://host`。
+**填了别的路径**（比如粘了 `/dashboard/project/x`）会直接报错，而不是静默变成 origin 后出现莫名其妙的 404。
+
+云端项目还需要两套命名都配齐（两者含义等价，只是不同入口读不同的名字）：
+
+| 入口 | secret / service_role | anon / publishable |
+| --- | --- | --- |
+| 后台 `run.cjs` | `SUPABASE_SECRET_KEY` | `SUPABASE_ANON_KEY` 或 `SUPABASE_PUBLISHABLE_KEY` |
+| 产品 API `server.cjs` | `SUPABASE_SERVICE_ROLE_KEY`（缺时仓储回退读 `SUPABASE_SECRET_KEY`） | `SUPABASE_ANON_KEY` |
+
+### 配置来源（优先级从高到低）
+
+1. **进程环境变量**；
+2. **仓库根 `.env`**（`gitee/.env`，已 gitignore）——不设任何变量时自动读取，适合本地开发；
+   它**不会覆盖**已存在的环境变量，所以命令行上的 `export` 仍然赢；
+3. **`ADMIN_ENV_FILE=<path>`** ——显式指定只读这一个文件（方便区分 dev / staging）。
+   指定的文件读不到或是空文件时**直接报错退出**，不会悄悄回退到仓库根 `.env`。
+
+`.env` 与 `backend/api/server.cjs` 共用同一个零依赖解析器（`backend/llm/env-file.cjs`），
+启动时会在 stderr 打印实际读到的文件路径（只打印路径，不打印任何值）。
+线上部署仍以平台注入的环境变量 / secrets 为准，不要把 `.env` 打进镜像或提交进仓库。
+
 | 后台 | 地址 | 允许的角色 |
 | --- | --- | --- |
 | 运维 | `http://127.0.0.1:8890/$ADMIN_OPS_PATH/` | `ops`、`super_admin` |
@@ -142,6 +173,11 @@ llm_model_config 里 is_active 的行
 
 ### llm 层的硬约束（照做）
 
+- **动态 provider（中转站）依赖 `llm_provider_registry`**：页面取快照 / 试跑校验前会用管理员 token 调
+  `p3_get_provider_registry`，把行喂给 `llm.loadConfig(env, overrides, registry)`。读不到（表未接入 / 无权限）
+  就退回空注册表，页面仍可用，只是不显示动态 provider —— 不会 500。注册表行只有
+  `name / base_url / proxy / is_active`，**没有也不允许有 key**。
+
 - override 顶层只允许 `provider` 与 `routes`；`routes[purpose]` 只允许 `provider` 与 `model`。
   传 `apiKey` / `baseUrl` / `budgetCny` / `timeoutMs` / `allowUnregisteredModels` 会被 llm 层直接抛错。
   密钥、预算、安全开关只能来自部署环境。
@@ -176,6 +212,52 @@ llm_model_config 里 is_active 的行
 （`缺失 → 需配 DEEPSEEK_API_KEY`），并逐用途标出"该用途实际用的 provider 是否已配凭据"。
 缺凭据时页面顶部出红色提示（点名"用途 → provider" + 需补齐的环境变量名），
 因为**切了模型但没配 key 的话调用会直接失败**，不能让操作者以为"切了就行"。
+
+### agent 模型与密钥（发布必读）
+
+密钥**只从环境变量读**，且只在进程内存里存在：
+
+| provider | 密钥变量 | base_url 变量（可选） | 是否需要 key |
+| --- | --- | --- | --- |
+| `zhipu` | `ZHIPU_API_KEY` | `ZHIPU_BASE_URL` | 需要 |
+| `deepseek` | `DEEPSEEK_API_KEY` | `DEEPSEEK_BASE_URL` | 需要 |
+| `qwen`（千问 / 阿里云百炼） | `DASHSCOPE_API_KEY` | `DASHSCOPE_BASE_URL`（默认北京 `/compatible-mode/v1`） | 需要，且**不跨地域** |
+| `local` | `LOCAL_LLM_API_KEY` | `LOCAL_LLM_BASE_URL` | loopback 上可免 |
+| 注册表里的动态 provider（中转站） | `LLM_API_KEY_<NAME大写>` | `LLM_BASE_URL_<NAME大写>`（缺时用注册表里的 `base_url`） | 非 loopback 需要 |
+
+红线：
+
+- **后台不显示、不接受、不写库任何明文 key**。页面只显示 `hasApiKey`（布尔）+ `apiKeyEnv`（变量名），
+  缺的时候点名"该配哪个变量"。`llm_model_config` / `llm_provider_registry` 里也**禁止**存 key
+  （数据库层注释同样写明；后台也没有给写入通道留位置）。
+- 后台进程（`run.cjs`）必须能加载 llm 配置才能显示"实际生效的模型路由"，否则 `process_snapshot`
+  会是 `available:false`。也就是说**后台服务也要拿到同一份 provider key**（只读加载，不发起业务调用）。
+- **`LLM_PROVIDER` 必须显式设置**，且必须能加载配置快照（和引擎用的是同一套 `loadConfig`）。
+  - 不设：引擎降级（onboarding 报 `NOT_IMPLEMENTED`，匹配跳过对话），但后台仍然要能加载快照看用量。
+  - 设成 `mock`：**只给测试/E2E 用**。`mock` 不是 llm 层的已知 provider，`loadConfig` 会抛
+    `LLM_PROVIDER must be one of ...`，后台的 `process_snapshot` 会变成不可用。生产**禁止** `mock`。
+- `allowUnregisteredModels` / `budgetCny` / 超时都是 env-only：后台改模型 id 时，若它没登记进
+  `backend/llm/models.cjs`，llm 层会拒绝（`cost_cny` 无法归因）。切到未核价模型要同时改 env + 重启。
+- DeepSeek **没有 embedding 模型**：chat 走 DeepSeek、embedding 仍要 `LLM_PROVIDER_EMBEDDING=zhipu`。
+
+发布前跑一次预检（只读、不联网、不打印密钥值）：
+
+```bash
+node backend/scripts/llm-preflight.cjs          # 读仓库根 .env（env 优先），打印路由 + key 状态
+node backend/scripts/llm-preflight.cjs --json   # 机器可读，退出码非 0 表示配置不可用
+```
+
+输出示例：
+
+```
+[llm-preflight] 默认 provider：deepseek
+[llm-preflight] 路由：
+  - dialogue     deepseek/deepseek-flash  来源=LLM_MODEL_DEFAULT  已核价  key=已配置 sk-t…（24 位）
+  - embedding    zhipu/embedding-3        来源=builtin            已核价  key=已配置 zp-t…（20 位）
+```
+
+`key=` 只显示**前 4 位 + 长度**，够判断"是不是同一个 key / 有没有配错"，不足以还原。
+`LLM_ENV_FILE=<path>` 可指定别的 env 文件（与 `ADMIN_ENV_FILE` 同一个解析器）。
 
 ### 用量字段对齐
 

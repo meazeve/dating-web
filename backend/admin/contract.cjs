@@ -48,6 +48,10 @@ function loadContract(env = process.env) {
       listBans: `${prefix}list_bans`,
       getModelConfig: `${prefix}get_model_config`,
       setModelConfig: `${prefix}set_model_config`,
+      getProviderRegistry: `${prefix}get_provider_registry`,
+      setProviderRegistry: `${prefix}set_provider_registry`,
+      // server.cjs 内部别名：探测表/函数是否已接入（读不到就当作「无注册表」）。
+      providerRegistry: `${prefix}get_provider_registry`,
       usageSummary: `${prefix}llm_usage_summary`,
       exportUsage: `${prefix}export_llm_usage`,
       auditQuery: `${prefix}audit_query`,
