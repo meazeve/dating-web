@@ -8,7 +8,15 @@ function validApiUrl(value) {
   } catch (_) { return false; }
 }
 const configured = validApiUrl(config.url || '') && !!config.publishableKey && !config.publishableKey.includes('YOUR_');
-const SDK_URL = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js';
+const SDK_URL = (() => {
+  const host = (typeof window !== 'undefined' && window.location?.hostname) || '';
+  /* 生产环境优先本地 vendor（服务器已预装，绕过本机代理拦 CDN）
+     开发环境（localhost/127.0.0.1）直接走 CDN */
+  if (['localhost', '127.0.0.1', '[::1]'].includes(host)) {
+    return 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js';
+  }
+  return '/vendor/supabase.js';
+})();
 
 let client = null;
 let sdkPromise = null;
