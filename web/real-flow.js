@@ -33,7 +33,8 @@
     relationship_status: '期待的恋爱状态', wants_kids: '是否要孩子',
     bio_text: '关于我', expect_text: '我想认识的人', gender_preference: '想认识的人的性别'
   };
-  const MOCK_ONLY = ['gender', 'profile-input', 'photos', 'demo'];
+  /* 注册引导三步（性别/关于我/我想认识的人/头像）已接真实 API，只剩纯原型演示页 */
+  const MOCK_ONLY = ['demo'];
 
   /* 状态 → 文案的映射放在 flow-logic.js（纯函数，可单测），这里只取别名 */
   const FL = window.FlowLogic;
@@ -2106,6 +2107,316 @@
     if (chat) chat.scrollTop = chat.scrollHeight;
   };
 
+  /* ---------- 注册引导：性别 → 关于我/我想认识的人 → 头像 ----------
+   * 产品决策：注册后的基础步骤由用户手动完成（不交给 AI 分身），也不强制 12 项资料：
+   * 三步都能跳过，资料随时可以在「我的资料」继续补。
+   * 写资料优先 PUT /api/profile（乐观锁）；产品 API 不可达时退回 Supabase 直写
+   * p1_profiles（与「我的资料」同一张表）；头像复用「我的照片库」的 KB 上传链路。 */
+
+  const OB = {
+    genderDraft: null,      // null = 没选过；'male' / 'female'
+    bioDraft: undefined,
+    expectDraft: undefined,
+    saving: false,
+    photos: [],
+    photosLoaded: false,
+    photosLoading: false,
+    photoUploading: false
+  };
+  function resetOnboardingState() {
+    OB.genderDraft = null;
+    OB.bioDraft = undefined;
+    OB.expectDraft = undefined;
+    OB.saving = false;
+    OB.photos = [];
+    OB.photosLoaded = false;
+    OB.photosLoading = false;
+    OB.photoUploading = false;
+  }
+
+  function currentGender() {
+    const legacy = state.profile || {};
+    if (legacy.gender) return legacy.gender;
+    const fields = RS.data.profile && RS.data.profile.fields;
+    const field = fields && fields.gender;
+    return field && field.status === 'answered' ? field.value : null;
+  }
+  function hasAnsweredGender() { return !!currentGender(); }
+  /* 性别确认后不可改是后端规则，这里把具体原因告诉用户，而不是「没有权限」 */
+  function onboardErrText(err) {
+    if (!err) return '请重试';
+    if (err.code === 'FORBIDDEN' || err.code === 'VALIDATION_ERROR') return err.message || errText(err);
+    return errText(err);
+  }
+
+  /* 写 onboarding 字段：产品 API 优先，网络不可用（或没有版本号）时退回 Supabase 直写 */
+  async function persistOnboardingProfile(patch) {
+    const fields = legacyToFields(patch);
+    if (!Object.keys(fields).length) return state.profile;
+    let lastError = null;
+    if (typeof API.putProfile === 'function' && !KB.guestMode) {
+      try {
+        if (!state.profile || state.profile._version === undefined || state.profile._version === null) {
+          applyProfile(await API.getProfile());
+        }
+        const version = state.profile && state.profile._version;
+        if (version !== null && version !== undefined) {
+          try {
+            applyProfile(await API.putProfile(version, fields, null));
+            return state.profile;
+          } catch (err) {
+            if (err && err.code === 'CONFLICT') {
+              applyProfile(await API.getProfile());
+              applyProfile(await API.putProfile(state.profile._version, fields, null));
+              return state.profile;
+            }
+            throw err;
+          }
+        }
+      } catch (err) {
+        lastError = err;
+        if (!err || !err.network) throw err;
+      }
+    }
+    if (KB.session && typeof KB.saveProfile === 'function') {
+      const cloudPatch = {};
+      if (patch.gender !== undefined) cloudPatch.gender = patch.gender;
+      if (patch.bio_text !== undefined) cloudPatch.intro = patch.bio_text;
+      if (patch.expect_text !== undefined) cloudPatch.expect = patch.expect_text;
+      await KB.saveProfile(cloudPatch);
+      const next = Object.assign({}, state.profile || {});
+      if (patch.gender !== undefined) next.gender = patch.gender;
+      if (patch.bio_text !== undefined) next.intro = patch.bio_text;
+      if (patch.expect_text !== undefined) next.expect = patch.expect_text;
+      state.profile = next;
+      return next;
+    }
+    throw lastError || Object.assign(new Error('资料服务暂时不可用'), { network: true });
+  }
+
+  /* ---------- 性别 ---------- */
+
+  function genderHtml() {
+    const picked = OB.genderDraft === null ? (currentGender() || '') : OB.genderDraft;
+    const option = (value, label) => `<button class="gender-option ${picked === value ? 'selected' : ''}" data-choice="gender" data-ob-gender="${value}" aria-pressed="${picked === value ? 'true' : 'false'}">${D.icon(value, 54)}<span>${label}</span></button>`;
+    return `<section class="onboard-page">
+      ${D.head('我是', '确认后无法修改，也可以先跳过')}
+      <div class="gender-options" data-choice-group>${option('male', '男生')}${option('female', '女生')}</div>
+      <div style="margin-top:50px" class="stack-sm">
+        <button class="btn btn-primary" id="ob-gender-continue" ${OB.saving ? 'disabled' : ''}>${OB.saving ? '正在保存…' : '确认并继续'}</button>
+        <button class="text-link" id="ob-gender-skip" style="width:100%">先跳过</button>
+      </div>
+    </section>`;
+  }
+
+  async function saveGenderAndContinue(btn) {
+    if (OB.saving) return;
+    /* 没点过选项时沿用回显的已存性别，避免「看到已选中却提示请选择」 */
+    const chosen = OB.genderDraft === null ? (currentGender() || '') : OB.genderDraft;
+    if (!chosen) return toast('请先选择性别，或点「先跳过」稍后再填');
+    if (chosen === currentGender()) { openScreen('profile-input'); return; }
+    OB.saving = true;
+    if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
+    try {
+      await persistOnboardingProfile({ gender: chosen });
+      toast('已保存性别');
+      openScreen('profile-input');
+    } catch (err) {
+      toast('保存失败：' + onboardErrText(err));
+      if (err && err.network) {
+        toast('网络不可用，性别先记在本机，稍后可在「我的资料」补充');
+        openScreen('profile-input');
+      }
+    } finally {
+      OB.saving = false;
+      if (btn) { btn.disabled = false; btn.textContent = '确认并继续'; }
+    }
+  }
+
+  window.ScreenHooks.gender = () => {
+    document.querySelectorAll('[data-ob-gender]').forEach(btn => {
+      btn.addEventListener('click', () => { OB.genderDraft = btn.dataset.obGender; });
+    });
+    const cont = document.getElementById('ob-gender-continue');
+    if (cont) cont.addEventListener('click', () => saveGenderAndContinue(cont));
+    document.getElementById('ob-gender-skip')?.addEventListener('click', () => openScreen('profile-input'));
+  };
+
+  /* ---------- 关于我 / 我想认识的人（都可留空） ---------- */
+
+  function profileInputHtml() {
+    const profile = state.profile || {};
+    const bio = OB.bioDraft === undefined ? (profile.intro || '') : OB.bioDraft;
+    const expect = OB.expectDraft === undefined ? (profile.expect || '') : OB.expectDraft;
+    return `<section style="padding-top:13px">
+      <div class="form-section">
+        <h1 class="section-title">我想认识的人</h1>
+        <textarea class="textarea profile-text" id="ob-expect" maxlength="2000" aria-label="我想认识的人" placeholder="比如：希望遇到愿意沟通、认真对待感情的人（可留空）">${esc(expect)}</textarea>
+        <p class="field-count">${expect.length}/2000</p>
+      </div>
+      <div class="form-section">
+        <h2 class="section-title">关于我</h2>
+        <textarea class="textarea profile-text" id="ob-bio" maxlength="2000" aria-label="关于我" placeholder="简单介绍一下自己（可留空）">${esc(bio)}</textarea>
+        <p class="field-count">${bio.length}/2000</p>
+      </div>
+      <p class="tiny muted">两项都可以留空，之后在「我的资料」随时补充；匹配不要求填满 12 项资料。</p>
+      <div class="profile-footer stack-sm">
+        <button class="btn btn-primary" id="ob-profile-continue" ${OB.saving ? 'disabled' : ''}>${OB.saving ? '正在保存…' : '下一步'}</button>
+        <button class="text-link" id="ob-profile-skip" style="width:100%">先跳过</button>
+      </div>
+    </section>`;
+  }
+
+  async function saveProfileInputAndContinue(btn) {
+    if (OB.saving) return;
+    const bioEl = document.getElementById('ob-bio');
+    const expectEl = document.getElementById('ob-expect');
+    const bio = bioEl ? bioEl.value.trim() : (OB.bioDraft === undefined ? ((state.profile || {}).intro || '') : OB.bioDraft);
+    const expect = expectEl ? expectEl.value.trim() : (OB.expectDraft === undefined ? ((state.profile || {}).expect || '') : OB.expectDraft);
+    const profile = state.profile || {};
+    const patch = {};
+    if (bio !== (profile.intro || '')) patch.bio_text = bio;
+    if (expect !== (profile.expect || '')) patch.expect_text = expect;
+    if (!Object.keys(patch).length) { openScreen('photos'); return; }
+    OB.saving = true;
+    if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
+    try {
+      await persistOnboardingProfile(patch);
+      OB.bioDraft = bio;
+      OB.expectDraft = expect;
+      toast('已保存');
+      openScreen('photos');
+    } catch (err) {
+      toast('保存失败：' + onboardErrText(err));
+      if (err && err.network) {
+        toast('网络不可用，内容先保留在输入框，之后在「我的资料」补充');
+        openScreen('photos');
+      }
+    } finally {
+      OB.saving = false;
+      if (btn) { btn.disabled = false; btn.textContent = '下一步'; }
+    }
+  }
+
+  window.ScreenHooks['profile-input'] = () => {
+    const bioEl = document.getElementById('ob-bio');
+    const expectEl = document.getElementById('ob-expect');
+    if (bioEl) bioEl.oninput = () => { OB.bioDraft = bioEl.value; };
+    if (expectEl) expectEl.oninput = () => { OB.expectDraft = expectEl.value; };
+    const cont = document.getElementById('ob-profile-continue');
+    if (cont) cont.addEventListener('click', () => saveProfileInputAndContinue(cont));
+    document.getElementById('ob-profile-skip')?.addEventListener('click', () => openScreen('photos'));
+  };
+
+  /* ---------- 头像（复用「我的照片库」的 KB 上传链路） ---------- */
+
+  async function loadOnboardPhotos(force) {
+    if (!KB.session || typeof KB.listFiles !== 'function') { OB.photosLoaded = true; return; }
+    if (OB.photosLoading || (OB.photosLoaded && !force)) return;
+    OB.photosLoading = true;
+    try {
+      const rows = await KB.listFiles();
+      const files = Array.isArray(rows) ? rows : [];
+      for (const file of files) {
+        try { file._url = await KB.signedUrl(file); } catch (_) { file._url = null; }
+      }
+      OB.photos = files;
+    } catch (err) {
+      console.warn('[onboarding photos]', err.message || err);
+    } finally {
+      OB.photosLoading = false;
+      OB.photosLoaded = true;
+      if (state.active === 'photos') render();
+    }
+  }
+
+  function photosHtml() {
+    const photos = (OB.photos || []).slice(0, 3);
+    const tiles = photos.map((file, index) => `<div class="photo-tile">
+        ${file._url ? `<img src="${esc(file._url)}" alt="${esc(file.display_name || '我的照片')}">` : '<span class="tiny muted">已上传</span>'}
+        <button class="photo-close" aria-label="删除照片" data-ob-remove-photo="${esc(file.id)}">${D.icon('close', 13)}</button>
+        ${index === 0 ? '<span class="photo-caption">首图</span>' : ''}
+      </div>`).join('');
+    const addTile = `<button class="photo-tile" data-ob-add-photo aria-label="添加照片">${D.icon('plus', 24)}</button>`;
+    const placeholders = Array.from({ length: Math.max(0, 3 - photos.length) }, () => addTile).join('');
+    const noSession = !KB.session;
+    return `${D.head('让相遇更真实', '上传 1–3 张清晰的本人照片（可跳过）')}
+      <div class="photo-strip">${tiles}${placeholders}</div>
+      <input type="file" id="ob-photo-file" accept="image/jpeg,image/png,image/webp,image/gif" multiple hidden>
+      <p class="muted tiny">匹配后，对方可查看你的照片；照片只存在你的云端空间。</p>
+      ${noSession ? '<p class="muted tiny">当前登录状态不可用，暂时不能上传，可以稍后在「我的 → 我的照片库」补充。</p>' : ''}
+      <div class="photo-ready">${D.icon('check', 16)}${photos.length ? `已上传 ${photos.length} 张照片` : '照片可以稍后补充'}</div>
+      <div style="margin-top:35px" class="stack-sm">
+        <button class="btn btn-primary" id="ob-photos-continue" ${OB.photoUploading ? 'disabled' : ''}>${OB.photoUploading ? '正在上传…' : (photos.length ? '保存并返回心动' : '先跳过，去心动看看')}</button>
+        <button class="text-link" id="ob-photos-skip" style="width:100%">跳过，稍后再传</button>
+      </div>`;
+  }
+
+  async function uploadOnboardPhotos(event) {
+    const input = event && event.target;
+    const files = input && input.files ? Array.from(input.files) : [];
+    if (input) input.value = '';
+    if (!files.length) return;
+    if (!KB.session) return toast('请先登录后再上传照片');
+    const room = Math.max(0, 3 - (OB.photos || []).length);
+    if (!room) return toast('已经有 3 张了，更多照片请在「我的照片库」管理');
+    OB.photoUploading = true;
+    render();
+    try {
+      const results = await KB.uploadFiles(files.slice(0, room));
+      const uploaded = results.filter(result => result.ok).length;
+      const failed = results.find(result => result.error);
+      OB.photosLoaded = false;
+      await loadOnboardPhotos(true);
+      if (uploaded) toast(`已上传 ${uploaded} 张`);
+      if (failed) toast(failed.name + '：' + failed.error);
+    } catch (err) {
+      toast('上传失败：' + (err.message || '请重试'));
+    } finally {
+      OB.photoUploading = false;
+      if (state.active === 'photos') render();
+    }
+  }
+
+  async function removeOnboardPhoto(id) {
+    const target = (OB.photos || []).find(file => String(file.id) === String(id));
+    if (!target) return;
+    if (typeof confirm === 'function' && !confirm('确定删除这张照片？')) return;
+    try {
+      await KB.deleteFile(target);
+      OB.photos = (OB.photos || []).filter(file => String(file.id) !== String(id));
+      OB.photosLoaded = false;
+      await loadOnboardPhotos(true);
+      toast('已删除');
+    } catch (err) {
+      toast('删除失败：' + (err.message || '请重试'));
+    }
+  }
+
+  function finishOnboarding() {
+    RS.status.home = 'idle';
+    RS.error.home = null;
+    openScreen('home');
+  }
+
+  window.ScreenHooks.photos = () => {
+    if (!OB.photosLoaded) loadOnboardPhotos(false).catch(err => console.warn('[onboarding photos]', err.message || err));
+    const input = document.getElementById('ob-photo-file');
+    if (input) input.addEventListener('change', uploadOnboardPhotos);
+    document.querySelectorAll('[data-ob-add-photo]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!KB.session) return toast('请先登录后再上传照片');
+        const picker = document.getElementById('ob-photo-file');
+        if (picker) picker.click();
+      });
+    });
+    document.querySelectorAll('[data-ob-remove-photo]').forEach(btn => {
+      btn.addEventListener('click', () => removeOnboardPhoto(btn.dataset.obRemovePhoto));
+    });
+    document.getElementById('ob-photos-continue')?.addEventListener('click', finishOnboarding);
+    document.getElementById('ob-photos-skip')?.addEventListener('click', finishOnboarding);
+  };
+
   /* ---------- 我的：真实资料 + 账号操作 ---------- */
 
   function toLegacyProfile(profile) {
@@ -2237,6 +2548,8 @@
   /* ---------- 启动 ---------- */
 
   async function bootstrap() {
+    /* 每次登录/启动都清掉上一位用户留下的引导草稿与照片缓存 */
+    resetOnboardingState();
     let me;
     try {
       me = await API.me();
@@ -2268,7 +2581,9 @@
       RS.status.profile = err.network ? 'offline' : 'error';
     }
     RS.status.home = 'idle';
-    return { entry: 'home' };
+    /* 登录/注册后的落点：资料里还没有性别（=没走过注册引导）先进「我是」，
+       已经填过的直接回心动。引导不强制 12 项资料，gender 是唯一的分流依据。 */
+    return { entry: hasAnsweredGender() ? 'home' : 'gender' };
   }
 
   /* ---------- 注册页面与挂载 ---------- */
@@ -2303,7 +2618,10 @@
     'feedback-list': feedbackListHtml,
     notifications: notificationsHtml,
     safety: safetyHtml,
-    'onboard-chat': onboardHtml
+    'onboard-chat': onboardHtml,
+    gender: genderHtml,
+    'profile-input': profileInputHtml,
+    photos: photosHtml
   };
 
   Object.keys(SCREEN_HTML).forEach(id => {
