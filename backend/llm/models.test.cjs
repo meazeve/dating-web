@@ -45,10 +45,6 @@ test('zhipu registry prices still match the verified single-price table (regress
 
 test('deepseek models are registered with peak, cache-miss split pricing', () => {
   assert.deepEqual(Object.keys(MODELS).sort(), [
-    'hy-role',
-    'hy3',
-    'hunyuan-role-latest',
-    'minimax-m2.7',
     'Qwen3.8-Flash-Next',
     'deepseek-flash',
     'deepseek-v4-pro',
@@ -58,6 +54,11 @@ test('deepseek models are registered with peak, cache-miss split pricing', () =>
     'glm-4-flash-250414',
     'glm-4-flashx-250414',
     'glm-4-plus',
+    // 腾讯 TokenHub
+    'hy-role',
+    'hy3',
+    'hunyuan-role-latest',
+    'minimax-m2.7',
     // 千问（百炼）
     'qwen3.7-plus',
     'qwen3.7-text-embedding',
