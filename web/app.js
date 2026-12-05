@@ -141,11 +141,18 @@ function renderAuth(initialStatus) {
       <div class="auth-brand">Match</div><h2 class="auth-title" id="auth-heading">登录后使用你的分身</h2>
       <p class="auth-sub">使用邮箱和密码登录</p>
       <div id="auth-notice" class="auth-notice" role="status" aria-live="polite"></div>
-      <div class="auth-switch"><button class="auth-tab active" id="auth-mode-login" type="button">登录</button><button class="auth-tab" id="auth-mode-register" type="button">注册</button></div>
+      <div class="auth-switch" id="auth-switch"><button class="auth-tab active" id="auth-mode-login" type="button">登录</button><button class="auth-tab" id="auth-mode-register" type="button">注册</button></div>
       <form id="auth-form" class="stack">
         <div><label class="field-label" for="auth-account">邮箱</label><input class="field" id="auth-account" type="email" autocomplete="email" required></div>
         <div><label class="field-label" for="auth-pass">密码</label><input class="field" id="auth-pass" type="password" autocomplete="current-password" minlength="6" required></div>
         <button class="btn btn-primary" id="auth-submit" type="submit">登录</button>
+      </form>
+      <p class="auth-forgot-row" id="auth-forgot-row"><button class="text-link" id="auth-forgot" type="button">忘记密码？</button></p>
+      <form id="auth-forgot-form" class="stack" hidden>
+        <div><label class="field-label" for="auth-forgot-email">注册邮箱</label><input class="field" id="auth-forgot-email" type="email" autocomplete="email" required></div>
+        <button class="btn btn-primary" id="auth-forgot-submit" type="submit">发送重置邮件</button>
+        <p class="auth-forgot-status" id="auth-forgot-status" role="status" aria-live="polite"></p>
+        <button class="text-link" id="auth-forgot-back" type="button">返回登录</button>
       </form>
       <p class="auth-note" id="auth-status" role="status" aria-live="polite"></p>
       <p class="auth-note" style="margin-top:14px"><button class="text-link" id="auth-demo" type="button">浏览演示页面（user@example.com / 123456）</button></p>
@@ -294,6 +301,59 @@ function renderAuth(initialStatus) {
     } catch (err) { status.textContent = err.message || '请求失败，请检查网络并重试。'; }
     finally { window.__authSubmitting = false; submit.disabled = false; }
   };
+  /* 忘记密码：切到邮箱输入 → 调 Supabase 发重置链接。
+     没配 SMTP 时 Supabase 依然返回成功（只是不投递），所以前端不报失败，
+     统一提示「如果这个邮箱注册过…」，也不暴露邮箱是否真的存在。 */
+  const authForm = document.getElementById('auth-form');
+  const authSwitchEl = document.getElementById('auth-switch');
+  const forgotForm = document.getElementById('auth-forgot-form');
+  const forgotRow = document.getElementById('auth-forgot-row');
+  const forgotStatus = document.getElementById('auth-forgot-status');
+  const authHeading = document.getElementById('auth-heading');
+  function toggleForgot(open) {
+    if (authForm) authForm.hidden = open;
+    if (authSwitchEl) authSwitchEl.hidden = open;
+    if (forgotForm) forgotForm.hidden = !open;
+    if (forgotRow) forgotRow.hidden = open;
+    if (authHeading) authHeading.textContent = open ? '找回密码' : (mode === 'login' ? '登录后使用你的分身' : '创建账号');
+    if (forgotStatus) forgotStatus.textContent = '';
+    status.textContent = '';
+  }
+  document.getElementById('auth-forgot')?.addEventListener('click', () => {
+    const email = document.getElementById('auth-forgot-email');
+    const account = document.getElementById('auth-account');
+    if (email && account && account.value.trim()) email.value = account.value.trim();
+    toggleForgot(true);
+  });
+  document.getElementById('auth-forgot-back')?.addEventListener('click', () => toggleForgot(false));
+  forgotForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const email = String(document.getElementById('auth-forgot-email')?.value || '').trim();
+    const emailOk = typeof KB.isEmailAccount === 'function' ? KB.isEmailAccount(email) : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    if (!emailOk) {
+      if (forgotStatus) forgotStatus.textContent = '请输入有效的邮箱地址。';
+      return;
+    }
+    const btn = document.getElementById('auth-forgot-submit');
+    if (btn) { btn.disabled = true; btn.textContent = '正在发送…'; }
+    if (forgotStatus) forgotStatus.textContent = '正在发送…';
+    try {
+      if (typeof KB.resetPassword !== 'function') {
+        if (forgotStatus) forgotStatus.textContent = '登录服务未就绪，请刷新页面后重试。';
+        return;
+      }
+      const result = await withTimeout(KB.resetPassword(email), 15000, '发送超时，请检查网络后重试');
+      if (result && result.error) {
+        if (forgotStatus) forgotStatus.textContent = result.error.message || '发送失败，请稍后重试。';
+        return;
+      }
+      if (forgotStatus) forgotStatus.textContent = '如果这个邮箱注册过，重置链接已发送，请查收邮件。';
+    } catch (err) {
+      if (forgotStatus) forgotStatus.textContent = err.message || '发送失败，请稍后重试。';
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '发送重置邮件'; }
+    }
+  });
   authNotice();
   document.getElementById('auth-demo')?.addEventListener('click', () => enterDemoMode('login-page-link'));
   if (initialStatus) status.textContent = initialStatus;
@@ -393,6 +453,20 @@ function profileContent() {
           <button class="menu-row" data-go="feedback-list"><span>我的反馈</span>${ICON('chevron-right', 16)}</button>
           <button class="menu-row" data-go="policy"><span>规则与隐私</span>${ICON('chevron-right', 16)}</button>
         </div>
+        <div class="divider"></div>
+        <div class="acct-security">
+          <div class="section-title" style="margin:0 0 8px">账号与安全</div>
+          <p class="tiny muted" style="margin:0 0 10px">通过邮件重置需要管理员先配置发信服务；已登录可直接在下方修改密码。</p>
+          <button class="menu-row" id="me-change-pw" type="button"><span>修改密码</span>${ICON('chevron-right', 16)}</button>
+          <form id="me-pw-form" class="stack-sm" hidden>
+            <div><label class="field-label" for="me-pw-new">新密码</label><input class="input" id="me-pw-new" type="password" autocomplete="new-password" minlength="8" placeholder="至少 8 位"></div>
+            <div><label class="field-label" for="me-pw-confirm">确认新密码</label><input class="input" id="me-pw-confirm" type="password" autocomplete="new-password" minlength="8" placeholder="再输入一次"></div>
+            <div class="row" style="gap:10px">
+              <button class="btn btn-primary btn-sm" id="me-pw-submit" type="submit">保存新密码</button>
+              <button class="btn btn-ghost btn-sm" id="me-pw-cancel" type="button">取消</button>
+            </div>
+          </form>
+        </div>
         <button class="btn btn-outline" id="me-logout" style="margin-top:24px">退出登录</button>
       </aside>
     </div>
@@ -468,6 +542,40 @@ function mountProfile() {
     state.search = e.target.value;
     const grid = document.querySelector('.kb-grid');
     if (grid) { grid.innerHTML = kbGridHtml(filteredFiles()); bindKbItems(); }
+  });
+  /* 账号与安全：改密不依赖邮件。校验不通过只 toast，不发请求。 */
+  const pwForm = document.getElementById('me-pw-form');
+  const pwToggle = document.getElementById('me-change-pw');
+  const clearPwInputs = () => ['me-pw-new', 'me-pw-confirm'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const togglePwForm = open => {
+    if (pwForm) pwForm.hidden = !open;
+    if (pwToggle) pwToggle.hidden = open;
+  };
+  pwToggle?.addEventListener('click', () => togglePwForm(true));
+  document.getElementById('me-pw-cancel')?.addEventListener('click', () => { clearPwInputs(); togglePwForm(false); });
+  pwForm?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const password = String(document.getElementById('me-pw-new')?.value || '');
+    const confirm = String(document.getElementById('me-pw-confirm')?.value || '');
+    if (password.length < 8) return toast('新密码至少 8 位');
+    if (password !== confirm) return toast('两次输入的新密码不一致');
+    const btn = document.getElementById('me-pw-submit');
+    if (btn) btn.disabled = true;
+    try {
+      if (typeof KB.updatePassword !== 'function') return toast('登录服务未就绪，请刷新页面后重试');
+      const result = await KB.updatePassword(password);
+      if (result && result.error) return toast(result.error.message || '修改失败，请稍后重试');
+      clearPwInputs();
+      togglePwForm(false);
+      toast('密码已更新');
+    } catch (err) {
+      toast('修改失败：' + (err.message || '请稍后重试'));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   });
   document.getElementById('me-logout')?.addEventListener('click', async () => {
     if (devOnly) {

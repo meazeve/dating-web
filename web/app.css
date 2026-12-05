@@ -186,4 +186,11 @@ html,body{margin:0;height:100%;background:#eef3f9;font-family:-apple-system,Blin
 .auth-notice-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .auth-notice-actions .btn{width:auto}
 
+/* 账号与安全（改密）/ 忘记密码：折叠用 hidden，但这些容器是 flex，会盖掉 [hidden] 的 display:none */
+#me-pw-form[hidden],#me-change-pw[hidden],#auth-form[hidden],#auth-forgot-form[hidden],#auth-switch[hidden],#auth-forgot-row[hidden]{display:none}
+/* 登录页「忘记密码？」入口与发送结果文案 */
+.auth-forgot-row{margin:14px 0 0;text-align:center}
+.auth-forgot-status{font-size:12px;line-height:1.8;color:#2c5f9b;margin:0;text-align:center}
+.auth-forgot-status:empty{display:none}
+
 

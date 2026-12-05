@@ -4,8 +4,11 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../cloud.js'), 'utf8');
 
-function setup(client) {
-  const window = { SUPABASE_CONFIG: { url: 'https://example.supabase.co', publishableKey: 'sb_publishable_test' }, supabase: { createClient: () => client } };
+function setup(client, extra) {
+  const window = Object.assign(
+    { SUPABASE_CONFIG: { url: 'https://example.supabase.co', publishableKey: 'sb_publishable_test' }, supabase: { createClient: () => client } },
+    extra || {}
+  );
   vm.runInNewContext(source, { window, URL, crypto: { randomUUID: () => 'uuid-test' } });
   return window.KB;
 }
@@ -174,4 +177,43 @@ test('loopback HTTP requires both the app and API to run on loopback', () => {
   assert.equal(accepted('localhost', 'http://localhost.evil.test:54321'), false);
   assert.equal(accepted('localhost', 'http://192.168.1.2:54321'), false);
   assert.equal(accepted('example.com', 'https://example.supabase.co'), true);
+});
+
+test('改密走 updateUser，过短的密码不发请求', async () => {
+  const calls = [];
+  const kb = setup({ auth: { updateUser: async payload => { calls.push(payload); return { data: { user: { id: 'abc' } }, error: null }; } } });
+  const short = await kb.updatePassword('short');
+  assert.match(short.error.message, /至少 8 位/);
+  assert.equal(calls.length, 0, '前端先拦一次，不为明显不合规的密码往返');
+  const ok = await kb.updatePassword('12345678');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].password, '12345678');
+  assert.equal(ok.error, undefined);
+});
+
+test('改密失败时英文报错翻成中文', async () => {
+  const kb = setup({
+    auth: {
+      updateUser: async () => ({ data: {}, error: { code: 'weak_password', message: 'Password should be at least 6 characters.' } })
+    }
+  });
+  const result = await kb.updatePassword('12345678');
+  assert.match(result.error.message, /密码至少 8 位/);
+  assert.doesNotMatch(result.error.message, /Password should be/);
+});
+
+test('忘记密码带上 redirectTo，非法邮箱不发请求', async () => {
+  const calls = [];
+  const kb = setup(
+    { auth: { resetPasswordForEmail: async (email, options) => { calls.push({ email, options }); return { data: {}, error: null }; } } },
+    { location: { origin: 'https://app.example.com' } }
+  );
+  const invalid = await kb.resetPassword('not-an-email');
+  assert.match(invalid.error.message, /邮箱/);
+  assert.equal(calls.length, 0);
+  const ok = await kb.resetPassword(' a@example.com ');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].email, 'a@example.com');
+  assert.equal(calls[0].options.redirectTo, 'https://app.example.com');
+  assert.equal(ok.error, undefined);
 });

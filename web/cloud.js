@@ -102,6 +102,8 @@ const PHOTO_BUCKET = 'photos';
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const MAX_TAGS = 12;
 const MAX_TAG_LEN = 20;
+/* 与 Supabase 项目的最短密码长度保持一致；前端先拦一次，少一次无意义的往返。 */
+const MIN_PASSWORD_LEN = 8;
 
 /* 资料字段白名单：只允许这些列进 upsert，避免前端把任意列写进库。 */
 const PROFILE_FIELDS = [
@@ -138,6 +140,29 @@ function friendly(error) {
   if (msg.includes('Bucket not found')) return '照片存储桶不存在，请先执行 p3_profile/001_profile_full.sql。';
   if (msg.includes('row-level security')) return '没有权限操作这条数据。';
   return msg || '操作失败，请重试。';
+}
+/* 认证类错误同样不能把英文原文抛给用户：按 code / message 归类成人话。 */
+function friendlyAuth(error) {
+  const code = String(error?.code || error?.error_code || error?.status || '').toLowerCase();
+  const msg = String(error?.message || '').toLowerCase();
+  if (!msg && !code) return '操作失败，请重试。';
+  if (code.includes('weak_password') || msg.includes('password should be at least')) {
+    return `密码至少 ${MIN_PASSWORD_LEN} 位，请换一个更安全的密码。`;
+  }
+  if (code.includes('same_password') || msg.includes('different from the old password')) {
+    return '新密码不能和当前密码相同。';
+  }
+  if (code.includes('session_not_found') || msg.includes('auth session missing') || msg.includes('not authenticated')) {
+    return '登录状态已过期，请重新登录后再试。';
+  }
+  if (code.includes('rate_limit') || msg.includes('rate limit') || msg.includes('too many requests')) {
+    return '操作太频繁，请过几分钟再试。';
+  }
+  if (code.includes('email_address_invalid') || msg.includes('invalid email') || msg.includes('unable to validate email')) {
+    return '邮箱格式不正确。';
+  }
+  if (msg.includes('failed to fetch') || msg.includes('network')) return '网络不可用，请检查网络后重试。';
+  return '操作失败，请重试。';
 }
 
 window.KB = {
@@ -182,6 +207,26 @@ window.KB = {
     if (!this.isEmailAccount(email)) return { error: { message: '请输入有效的邮箱地址。' } };
     const { data, error } = await supabase.auth.resend({ type: 'signup', email: email.trim() });
     if (error) return { error };
+    return { data };
+  },
+  /* 已登录改密：不依赖邮件，改完当前会话保持（Supabase 会刷新 token）。 */
+  async updatePassword(newPassword) {
+    const supabase = getClient() || await readyClient();
+    if (!supabase) return unavailable();
+    const password = String(newPassword ?? '');
+    if (password.length < MIN_PASSWORD_LEN) return { error: { message: `新密码至少 ${MIN_PASSWORD_LEN} 位。` } };
+    const { data, error } = await supabase.auth.updateUser({ password });
+    if (error) return { error: { message: friendlyAuth(error), code: error.code } };
+    return { data };
+  },
+  /* 忘记密码：Supabase 对未注册邮箱也返回成功（防枚举），真正的投递取决于项目是否配了 SMTP。 */
+  async resetPassword(email) {
+    const supabase = getClient() || await readyClient();
+    if (!supabase) return unavailable();
+    if (!this.isEmailAccount(email)) return { error: { message: '请输入有效的邮箱地址。' } };
+    const origin = (typeof window !== 'undefined' && window.location && window.location.origin) || undefined;
+    const { data, error } = await supabase.auth.resetPasswordForEmail(email.trim(), origin ? { redirectTo: origin } : undefined);
+    if (error) return { error: { message: friendlyAuth(error), code: error.code } };
     return { data };
   },
   async restore() {
