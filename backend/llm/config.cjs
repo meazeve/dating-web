@@ -58,6 +58,9 @@ const PROVIDERS = Object.freeze({
       extract: 'glm-4-flash-250414',
       // 分身对话是核心体验、也是演示重点，不为省钱降级（team-lead 2026-12-04 拍板）
       dialogue: 'glm-4-air-250414',
+      // 双分身对话拆两次调用：内层判断 + 外层表达，复用 dialogue 模型档位
+      dialogue_judge: 'glm-4-air-250414',
+      dialogue_express: 'glm-4-air-250414',
       reason_card: 'glm-4-air-250414',
       embedding: 'embedding-3',
     }),
@@ -79,6 +82,9 @@ const PROVIDERS = Object.freeze({
     defaultRoutes: Object.freeze({
       extract: 'qwen3.8-flash',
       dialogue: 'qwen3.7-plus',
+      // 两次调用的两个新档位：跟 dialogue 同档，保证切到 qwen 时仍可「零 env」启动
+      dialogue_judge: 'qwen3.7-plus',
+      dialogue_express: 'qwen3.7-plus',
       reason_card: 'qwen3.7-plus',
       embedding: 'text-embedding-v4',
     }),
@@ -100,6 +106,9 @@ const PROVIDERS = Object.freeze({
     defaultRoutes: Object.freeze({
       extract: 'Qwen3.8-Flash-Next',
       dialogue: 'Qwen3.8-Flash-Next',
+      // 两次调用的两个新档位：跟 dialogue 同档（聚合端点只有一个已登记 chat 模型）
+      dialogue_judge: 'Qwen3.8-Flash-Next',
+      dialogue_express: 'Qwen3.8-Flash-Next',
       reason_card: 'Qwen3.8-Flash-Next',
     }),
   }),

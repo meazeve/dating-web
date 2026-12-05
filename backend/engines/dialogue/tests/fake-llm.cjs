@@ -38,8 +38,12 @@ function json(payload, usage = { totalTokens: 120 }) {
   };
 }
 
+function text(value, usage = { totalTokens: 60 }) {
+  return { text: value, json: null, usage, model: 'fake-llm' };
+}
+
 /**
- * @param {{mode?:'normal'|'stall'|'avoid'|'willingness_gap'|'info_gap'|'bad_moderator'|'hang'|'throw'|'budget'|'error_once'}} [options]
+ * @param {{mode?:'normal'|'stall'|'avoid'|'willingness_gap'|'info_gap'|'bad_moderator'|'hang'|'throw'|'budget'|'error_once'|'express_fail'|'express_empty'}} [options]
  */
 function createFakeLlm(options = {}) {
   const mode = options.mode || 'normal';
@@ -53,12 +57,62 @@ function createFakeLlm(options = {}) {
       error.code = 'UPSTREAM_LLM';
       throw error;
     }
-    if (mode === 'budget') return json({ criteria: [{ id: 'C02' }, { id: 'C04' }, { id: 'C09' }] }, { totalTokens: 12000 });
+    if (mode === 'budget') {
+      // 判据规划一枪打爆预算：只给 criteria_plan 超大 usage，其余照常。
+      if (request.purpose === 'dialogue.criteria_plan') {
+        return json({ criteria: [{ id: 'C02' }, { id: 'C04' }, { id: 'C09' }] }, { totalTokens: 12000 });
+      }
+      return json({}, { totalTokens: 12000 });
+    }
 
     const content = (request.messages && request.messages[0] && request.messages[0].content) || '';
 
     if (request.purpose === 'dialogue.criteria_plan') {
       return json({ criteria: [{ id: 'C02', why: '婚姻形式是硬门' }, { id: 'C04' }, { id: 'C09' }] });
+    }
+
+    if (request.purpose === 'dialogue.inner_judge') {
+      const isA = content.includes('你是 A 的分身');
+      const pendingId = parsePending(content);
+      const judgement = pendingId
+        ? { id: pendingId, judge: mode === 'info_gap' ? 'unknown' : 'pass', weight: 0.9, evidence: `第 1 轮｜对方说清了自己的做法`, confidence: 'mid', performance_risk: false }
+        : null;
+      let nextAction = 'followup';
+      if (mode === 'info_gap') nextAction = 'need_human';
+      if (mode === 'avoid') nextAction = 'next_topic';
+      // 内层判定也要带 signal / willingness：引擎的收敛与死锁判定读这两个字段。
+      const signal = mode === 'stall' ? 'no_info'
+        : mode === 'avoid' ? 'deflect'
+        : mode === 'willingness_gap' ? (isA ? 'new_info' : 'no_info')
+        : 'new_info';
+      const willingness = mode === 'willingness_gap' ? (isA ? 1 : 0)
+        : mode === 'stall' || mode === 'avoid' ? 0.5
+        : 1;
+      return json({
+        extracted: [],
+        judged: judgement ? [judgement] : [],
+        next_action: nextAction,
+        open_questions: ['平时遇到临时变动怎么处理'],
+        intervention: null,
+        signal,
+        willingness
+      });
+    }
+
+    if (request.purpose === 'dialogue.outer_express') {
+      if (mode === 'express_fail') {
+        const error = new Error('express down');
+        error.code = 'UPSTREAM_LLM';
+        throw error;
+      }
+      if (mode === 'express_empty') return text('');
+      // 外层只取 text：这里故意返回纯文本（不是 JSON），验证引擎不解析外层输出。
+      // speaker 由引擎放进内层 JSON（只用于区分 A/B 分身，不是判定信息）。
+      const isA = !content.includes('"speaker":"b_agent"');
+      if (mode === 'stall') return text(isA ? '好像也说不太清楚。' : '嗯，差不多吧。');
+      if (mode === 'avoid') return text(isA ? '这个先跳过吧。' : '换个话题可以不。');
+      if (mode === 'willingness_gap') return text(isA ? '我还挺想见面聊聊的。' : '先线上聊着吧。');
+      return text(isA ? '我周末一般去爬山，你呢？' : '我也喜欢，最近在练抱石。');
     }
 
     if (request.purpose === 'dialogue.agent_turn') {

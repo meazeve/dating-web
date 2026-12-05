@@ -12,7 +12,9 @@
  * purpose 覆盖：
  *   - onboarding_turn       资料收集单轮（reply + 空 extractedFields，抽取交给 Lane B 规则）
  *   - dialogue.criteria_plan 判据排序建议（返回空数组 = 保留 Lane C 的确定性 plan）
- *   - dialogue.agent_turn   双分身单轮（从 prompt 文本解析判据 id / 轮次 / 待判定答案）
+ *   - dialogue.agent_turn   双分身单轮（旧：一次调用，保留兼容）
+ *   - dialogue.inner_judge  双分身内层判断（两次调用的第 1 次，结构化 JSON）
+ *   - dialogue.outer_express 双分身外层表达（两次调用的第 2 次，纯文本）
  *   - dialogue.moderator    红娘介入（不含分数、不使用夸张词，能过 guard）
  *   - dialogue.reason_card  理由卡（逐条判据结论 + 共同点 + 一个不确定性）
  *   - dialogue.decision_support 决策辅助（引用原话的推测 + 一条权衡提示）
@@ -131,6 +133,53 @@ function agentTurn(request) {
     unresolved: null,
     side
   }, { total_tokens: 80 });
+}
+
+/**
+ * 内层判断（两次调用的第 1 次）：只产出结构化判定，不产出话术。
+ * 从 prompt 文本解析轮次 / 待判定判据 / 说话人，保证 E2E 可复跑。
+ */
+function innerJudge(request) {
+  const content = firstUserContent(request);
+  const isA = content.includes('你是 A 的分身');
+  const round = parseRound(content);
+  const pending = parsePending(content);
+  return json({
+    extracted: [],
+    judged: pending
+      ? [{
+        id: pending.criterionId,
+        judge: 'pass',
+        weight: 0.9,
+        evidence: `第${round}轮｜对方给了具体做法`,
+        confidence: 'mid',
+        performance_risk: false
+      }]
+      : [],
+    next_action: 'followup',
+    open_questions: ['临时变动一般怎么处理'],
+    intervention: null,
+    side: isA ? 'A' : 'B'
+  }, { total_tokens: 90 });
+}
+
+/**
+ * 外层表达（两次调用的第 2 次）：只返回纯文本。
+ * 刻意不用 json() —— 外层输出就是字符串，工程侧不解析。
+ */
+function outerExpress(request) {
+  const content = firstUserContent(request);
+  const isA = !content.includes('"speaker":"b_agent"');
+  const round = parseRound(content) || 1;
+  const reply = isA
+    ? `第${round}轮：我平时会提前说清楚计划，临时变化也会先讲一声。你遇到变动一般怎么处理？`
+    : `第${round}轮：我这边也差不多，重要的事情会先说。那你会提前多久约定？`;
+  return {
+    text: reply,
+    json: null,
+    usage: Object.assign({}, DEFAULT_USAGE, { total_tokens: 70 }),
+    model: MODEL
+  };
 }
 
 function moderator(request) {
@@ -262,6 +311,8 @@ function createMockLlm(options) {
     if (purpose === 'onboarding_turn') response = onboardingTurn(input);
     else if (purpose === 'dialogue.criteria_plan') response = json({ criteria: [] }, { total_tokens: 40 });
     else if (purpose === 'dialogue.agent_turn') response = agentTurn(input);
+    else if (purpose === 'dialogue.inner_judge') response = innerJudge(input);
+    else if (purpose === 'dialogue.outer_express') response = outerExpress(input);
     else if (purpose === 'dialogue.moderator') response = moderator(input);
     else if (purpose === 'dialogue.reason_card') response = reasonCard(input);
     else if (purpose === 'dialogue.decision_support') response = decisionSupport(input);

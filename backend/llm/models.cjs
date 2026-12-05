@@ -364,13 +364,30 @@ const ENDPOINT_VALUES = Object.freeze(['chat/completions', 'embeddings']);
 /** 本层 entry.status 的取值（落库契约 llm_usage.status 的 check 约束）。 */
 const USAGE_STATUSES = Object.freeze(['ok', 'error']);
 
-/** 调用用途（业务侧的 4 类调用）。 */
-const PURPOSES = Object.freeze(['extract', 'dialogue', 'reason_card', 'embedding']);
+/**
+ * 调用用途（业务侧的调用档位）。
+ *
+ * dialogue_judge / dialogue_express 是「双分身对话」拆成两次调用后的两个档位：
+ *   - dialogue_judge   内层判断（低温度、结构化 JSON）
+ *   - dialogue_express 外层表达（中高温度、纯文本）
+ * 两者的默认路由与 dialogue 同档（见 config.cjs 的 defaultRoutes），
+ * 但作为独立档位登记，后台可以按用途单独覆盖模型。
+ */
+const PURPOSES = Object.freeze([
+  'extract',
+  'dialogue',
+  'dialogue_judge',
+  'dialogue_express',
+  'reason_card',
+  'embedding'
+]);
 
 /** 每个用途需要的端点类型。 */
 const PURPOSE_KIND = Object.freeze({
   extract: 'chat',
   dialogue: 'chat',
+  dialogue_judge: 'chat',
+  dialogue_express: 'chat',
   reason_card: 'chat',
   embedding: 'embedding',
 });

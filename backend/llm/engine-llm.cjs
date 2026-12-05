@@ -6,14 +6,16 @@
  * 引擎只认 `llm.complete({ purpose, system, messages, responseFormat, maxTokens, temperature })`
  * 并期望返回 `{ text, json, usage, model }`（与 backend/llm/mock.cjs 完全同形）。
  *
- * 引擎 purpose → LLM 层 purpose 映射（LLM 层只有 4 个已注册用途）：
- *   onboarding_turn        → extract
- *   dialogue.criteria_plan → dialogue
- *   dialogue.agent_turn    → dialogue
- *   dialogue.moderator     → dialogue
- *   dialogue.reason_card   → reason_card
+ * 引擎 purpose → LLM 层 purpose 映射：
+ *   onboarding_turn           → extract
+ *   dialogue.criteria_plan    → dialogue
+ *   dialogue.agent_turn       → dialogue（旧：一次调用，保留兼容）
+ *   dialogue.inner_judge      → dialogue_judge（两次调用的第 1 次）
+ *   dialogue.outer_express    → dialogue_express（两次调用的第 2 次）
+ *   dialogue.moderator        → dialogue
+ *   dialogue.reason_card      → reason_card
  *   dialogue.decision_support → dialogue
- *   其他                   → dialogue
+ *   其他                      → dialogue
  *
  * 安全：不打印、不落盘密钥；密钥只在 client 的请求头里使用。
  * 缺密钥时 loadConfig 会抛出 `[llm/config] ...` 错误，由启动自检转成清晰报错。
@@ -26,6 +28,8 @@ const PURPOSE_MAP = Object.freeze({
   onboarding_turn: 'extract',
   'dialogue.criteria_plan': 'dialogue',
   'dialogue.agent_turn': 'dialogue',
+  'dialogue.inner_judge': 'dialogue_judge',
+  'dialogue.outer_express': 'dialogue_express',
   'dialogue.moderator': 'dialogue',
   'dialogue.reason_card': 'reason_card',
   'dialogue.decision_support': 'dialogue'

@@ -18,7 +18,10 @@ test('指纹只显示前 4 位与长度，不含密钥后段', () => {
 test('路由清单透出 provider / model / 来源 / key 变量名，且不含密钥值', () => {
   const config = loadConfig(ZHIPU);
   const rows = describeRouting(config);
-  assert.deepEqual(rows.map(row => row.purpose), ['extract', 'dialogue', 'reason_card', 'embedding']);
+  assert.deepEqual(
+    rows.map(row => row.purpose),
+    ['extract', 'dialogue', 'dialogue_judge', 'dialogue_express', 'reason_card', 'embedding']
+  );
   const extract = rows.find(row => row.purpose === 'extract');
   assert.equal(extract.provider, 'zhipu');
   assert.equal(extract.apiKeyEnv, 'ZHIPU_API_KEY');

@@ -104,12 +104,21 @@ test('deprecated deepseek ids are rejected with a pointer to the replacement', (
 });
 
 test('purposes and their endpoint kinds are complete', () => {
-  assert.deepEqual([...PURPOSES].sort(), ['dialogue', 'embedding', 'extract', 'reason_card']);
+  // dialogue_judge / dialogue_express：双分身对话拆两次调用后的两个独立档位。
+  assert.deepEqual(
+    [...PURPOSES].sort(),
+    ['dialogue', 'dialogue_express', 'dialogue_judge', 'embedding', 'extract', 'reason_card']
+  );
   assert.equal(PURPOSE_KIND.embedding, 'embedding');
   assert.equal(PURPOSE_KIND.extract, 'chat');
   assert.equal(PURPOSE_KIND.dialogue, 'chat');
+  assert.equal(PURPOSE_KIND.dialogue_judge, 'chat');
+  assert.equal(PURPOSE_KIND.dialogue_express, 'chat');
   assert.equal(PURPOSE_KIND.reason_card, 'chat');
   assert.equal(routeEnvName('reason_card'), 'LLM_MODEL_REASON_CARD');
+  // 新档位的 env 覆盖名必须是 LLM_MODEL_<PURPOSE 大写>（后台按用途单独覆盖模型）。
+  assert.equal(routeEnvName('dialogue_judge'), 'LLM_MODEL_DIALOGUE_JUDGE');
+  assert.equal(routeEnvName('dialogue_express'), 'LLM_MODEL_DIALOGUE_EXPRESS');
 });
 
 test('unknown model id is rejected', () => {

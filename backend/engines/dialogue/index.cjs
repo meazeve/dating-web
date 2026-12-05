@@ -88,6 +88,57 @@ function normalizeResult(value) {
   return CRITERION_RESULT.UNKNOWN;
 }
 
+/** 外层表达失败时的兜底：按内层 next_action 拼一句，不编造内层没给的信息。 */
+const EXPRESS_FALLBACK = Object.freeze({
+  followup: '这一点我想再确认一下，能说个具体例子吗？',
+  next_topic: '这个先记下了，我们换个角度聊聊。',
+  confirm: '这点我记下了，先按你说的理解。',
+  need_human: '这个我答不了，转给她本人。'
+});
+
+/**
+ * 内层 JSON → 外层输入。只取内层契约里允许进外层的四个字段，
+ * 其余（extracted / judged 明细 / confidence）一律不传，避免外层泄露判定。
+ */
+function toExpressInner(parsed) {
+  const inner = parsed && typeof parsed === 'object' ? parsed : {};
+  const judged = Array.isArray(inner.judged)
+    ? inner.judged
+      .filter(item => item && typeof item === 'object' && typeof item.id === 'string')
+      .map(item => ({ id: item.id, judge: normalizeResult(item.judge) }))
+    : [];
+  return {
+    next_action: typeof inner.next_action === 'string' ? inner.next_action : 'followup',
+    open_questions: Array.isArray(inner.open_questions)
+      ? inner.open_questions.filter(item => typeof item === 'string' && item).slice(0, 3)
+      : [],
+    intervention: typeof inner.intervention === 'string' ? inner.intervention : null,
+    judged
+  };
+}
+
+/** 外层请求的输入：内层契约字段 + speaker（只用于区分 A/B 分身，不是判定信息）。 */
+function expressPayload(inner, speaker, utterance) {
+  return {
+    inner: { ...inner, speaker: speaker === 'b_agent' ? 'b_agent' : 'a_agent' },
+    utterance
+  };
+}
+
+/** 外层表达失败时的兜底话术（按内层 next_action 选，未知动作按 followup）。 */
+function expressFallback(inner) {
+  const action = inner && typeof inner.next_action === 'string' ? inner.next_action : 'followup';
+  return EXPRESS_FALLBACK[action] || EXPRESS_FALLBACK.followup;
+}
+
+/** 外层返回值的文本提取：只取 text，绝不解析外层输出。 */
+function expressText(response) {
+  if (!response) return null;
+  if (typeof response.text === 'string') return response.text;
+  if (typeof response.content === 'string') return response.content;
+  return null;
+}
+
 function createDialogueEngine(options = {}) {
   const repos = options.repositories || options.repos || null;
   if (repos && (!repos.dialogue || !repos.matching)) {
@@ -214,7 +265,61 @@ function createDialogueEngine(options = {}) {
     }
   }
 
-  /** 决策辅助的确定性兜底：任何异常都吞掉并返回 null，绝不影响 verdict 主链路。 */
+  /**
+   * 双分身单轮生成（两次调用，只替换「生成一句话」这一段）。
+   *
+   *   1) 内层判断 dialogue.inner_judge：temperature 0.2，responseFormat=json，
+   *      产出 {extracted, judged, next_action, open_questions, intervention}；
+   *   2) 外层表达 dialogue.outer_express：temperature 0.75，纯文本，
+   *      把内层判定翻译成本轮说出口的话。
+   *
+   * 降级：内层失败 → 返回 {ok:false, reason}，由调用方按原有 consecutiveFailures 处理
+   * （连续 2 次 → failed/timeout，verdict 为 null，不伪造结论）；
+   * 外层失败 → 用内层 next_action 对应的兜底话术，本轮照常推进，不中断整轮。
+   *
+   * @returns {Promise<{ok:boolean, reason?:string,
+   *   inner?:object, parsed?:object, utterance?:string,
+   *   expressDegraded?:boolean, tokens?:number}>}
+   */
+  async function generateTurn({ context, pending, requestId, budget }) {
+    const judgeRequest = prompts.innerJudge.build(context);
+    const outJudge = await callWithTimeout({ ...judgeRequest, requestId });
+    if (!outJudge.ok) return { ok: false, reason: outJudge.reason };
+
+    const parsed = parseJson(outJudge.value) || {};
+    const inner = toExpressInner(parsed);
+    let tokens = estimateTokens(judgeRequest, outJudge.value);
+    if (budget) budget.add(tokens);
+
+    const peerUtterance = pending && typeof pending.answer === 'string' ? pending.answer : '';
+    const expressRequest = prompts.outerExpress.build(expressPayload(inner, context.speaker, peerUtterance));
+    // 内层这一次可能刚好把预算顶爆：此时不再发外层请求（省一次真金白银），
+    // 直接按「外层失败」降级为兜底话术，由调用方按 budget_exceeded 收尾。
+    const overBudget = Boolean(budget && typeof budget.exceeded === 'function' && budget.exceeded());
+    const outExpress = overBudget
+      ? { ok: false, reason: 'budget' }
+      : await callWithTimeout({ ...expressRequest, requestId });
+    let utterance = outExpress.ok ? clipText(expressText(outExpress.value), 200) : null;
+    let expressDegraded = false;
+    if (outExpress.ok) {
+      const expressTokens = estimateTokens(expressRequest, outExpress.value);
+      tokens += expressTokens;
+      if (budget) budget.add(expressTokens);
+    }
+    if (!utterance) {
+      // 外层失败（超时/报错/空文本/预算已超）：回退到内层 next_action 的兜底话术，不崩整轮。
+      expressDegraded = true;
+      utterance = expressFallback(inner);
+      logger.warn('dialogue.express_degraded', {
+        reason: outExpress.ok ? 'empty_text' : outExpress.reason
+      });
+    }
+    return { ok: true, inner, parsed, utterance, expressDegraded, tokens };
+  }
+
+  /**
+   * 决策辅助的确定性兜底：任何异常都吞掉并返回 null，绝不影响 verdict 主链路。
+   */
   function heuristicDecisionSupport({ messages, criteria, verdict, at } = {}) {
     if (!decisionSupportEnabled) return null;
     try {
@@ -425,7 +530,21 @@ function createDialogueEngine(options = {}) {
         historySummary: summary,
         pending: pendingForA
       });
-      const outA = await callWithTimeout({ ...requestA, requestId });
+      const outA = await generateTurn({
+        context: {
+          speaker: 'a_agent',
+          round,
+          selfProjection: selfA,
+          peerProjection: selfB,
+          criterion: criterionForA,
+          topic,
+          historySummary: summary,
+          pending: pendingForA
+        },
+        pending: pendingForA,
+        requestId,
+        budget
+      });
       if (!outA.ok) {
         consecutiveFailures += 1;
         lastFailureKind = outA.reason === 'error' ? 'error' : 'timeout';
@@ -435,12 +554,11 @@ function createDialogueEngine(options = {}) {
         if (consecutiveFailures >= 2) stopReason = lastFailureKind === 'error' ? RUN_STATUS.FAILED : RUN_STATUS.TIMEOUT;
       } else {
         consecutiveFailures = 0;
-        budget.add(estimateTokens(requestA, outA.value));
-        const parsed = parseJson(outA.value) || {};
+        const parsed = outA.parsed || {};
         const judgement = parseJudgement(parsed, criteria, pendingForA);
         if (judgement) mergeJudgement(criteria, judgement);
         willingnessA = normalizeWillingness(parsed.willingness) ?? willingnessA;
-        const utterance = clipText(parsed.utterance, 200) || '（本轮没有产出可读内容）';
+        const utterance = clipText(outA.utterance, 200) || '（本轮没有产出可读内容）';
         await repos.dialogue.appendMessage({ sessionId, round, speaker: SPEAKERS[0], content: utterance });
         messages.push({ round, speaker: SPEAKERS[0], content: utterance });
         record.a = {
@@ -467,7 +585,21 @@ function createDialogueEngine(options = {}) {
         historySummary: historySummary(messages),
         pending: pendingForB
       });
-      const outB = await callWithTimeout({ ...requestB, requestId });
+      const outB = await generateTurn({
+        context: {
+          speaker: 'b_agent',
+          round,
+          selfProjection: selfB,
+          peerProjection: selfA,
+          criterion: criterionForB,
+          topic,
+          historySummary: historySummary(messages),
+          pending: pendingForB
+        },
+        pending: pendingForB,
+        requestId,
+        budget
+      });
       if (!outB.ok) {
         consecutiveFailures += 1;
         lastFailureKind = outB.reason === 'error' ? 'error' : 'timeout';
@@ -477,12 +609,11 @@ function createDialogueEngine(options = {}) {
         if (consecutiveFailures >= 2) stopReason = lastFailureKind === 'error' ? RUN_STATUS.FAILED : RUN_STATUS.TIMEOUT;
       } else {
         consecutiveFailures = 0;
-        budget.add(estimateTokens(requestB, outB.value));
-        const parsed = parseJson(outB.value) || {};
+        const parsed = outB.parsed || {};
         const judgement = parseJudgement(parsed, criteria, pendingForB);
         if (judgement) mergeJudgement(criteria, judgement);
         willingnessB = normalizeWillingness(parsed.willingness) ?? willingnessB;
-        const utterance = clipText(parsed.utterance, 200) || '（本轮没有产出可读内容）';
+        const utterance = clipText(outB.utterance, 200) || '（本轮没有产出可读内容）';
         await repos.dialogue.appendMessage({ sessionId, round, speaker: SPEAKERS[1], content: utterance });
         messages.push({ round, speaker: SPEAKERS[1], content: utterance });
         record.b = {
@@ -654,9 +785,19 @@ function createDialogueEngine(options = {}) {
     };
   }
 
+  /**
+   * 内层判定 → 判据结论（mergeJudgement 用）。
+   * 内层契约用 judged[]（id + judge），这里兼容旧 judgmentOfPrevious 形态。
+   */
   function parseJudgement(parsed, criteria, pending) {
-    if (!parsed || !pending || !pending.criterionId) return null;
-    const raw = parsed.judgementOfPrevious;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!pending || !pending.criterionId) return null;
+    let raw = parsed.judgementOfPrevious;
+    if (!raw || typeof raw !== 'object') {
+      const entry = (Array.isArray(parsed.judged) ? parsed.judged : [])
+        .find(item => item && typeof item === 'object' && item.id === pending.criterionId);
+      raw = entry ? { criterionId: entry.id, result: entry.judge, note: null } : null;
+    }
     if (!raw || typeof raw !== 'object') return null;
     const criterionId = raw.criterionId || pending.criterionId;
     if (!criteria.some(item => item.id === criterionId)) return null;
@@ -800,7 +941,13 @@ function createDialogueEngine(options = {}) {
 
     function parseTurnPayload(response, pending, criterion, speaker) {
       const parsed = parseJson(response) || {};
-      const rawJudge = parsed.judgementOfPrevious;
+      // 兼容两种判定形态：旧 judgmentOfPrevious 与内层契约 judged[]
+      let rawJudge = parsed.judgementOfPrevious;
+      if ((!rawJudge || typeof rawJudge !== 'object') && pending && pending.criterionId) {
+        const entry = (Array.isArray(parsed.judged) ? parsed.judged : [])
+          .find(item => item && typeof item === 'object' && item.id === pending.criterionId);
+        if (entry) rawJudge = { criterionId: entry.id, result: entry.judge, note: null };
+      }
       const judgement = pending && pending.criterionId && rawJudge && typeof rawJudge === 'object' ? {
         criterionId: rawJudge.criterionId || pending.criterionId,
         result: rawJudge.result,
@@ -843,6 +990,7 @@ function createDialogueEngine(options = {}) {
       const stageTopics = kb.topicsForStage(round <= 2 ? 'S' : 'V', { maxSensitive: 1 });
       const topic = stageTopics.length ? stageTopics[(round - 1) % stageTopics.length] : null;
       const roundRecord = { round, a: null, b: null };
+      const summary = historySummary(messages);
 
       // A：判定 B 上一轮对本方问题的回答，再回答 B 上一问并提出本轮问题
       const pendingForA = lastAskedByA ? { criterionId: lastAskedByA, answer: lastAnswerFromB || '' } : null;
@@ -854,10 +1002,24 @@ function createDialogueEngine(options = {}) {
         peerProjection: selfB,
         criterion: criterionForA,
         topic,
-        historySummary: historySummary(messages),
+        historySummary: summary,
         pending: pendingForA
       });
-      const outA = await callLlm({ ...requestA, requestId });
+      const outA = await generateTurn({
+        context: {
+          speaker: 'a_agent',
+          round,
+          selfProjection: selfA,
+          peerProjection: selfB,
+          criterion: criterionForA,
+          topic,
+          historySummary: summary,
+          pending: pendingForA
+        },
+        pending: pendingForA,
+        requestId,
+        budget
+      });
       if (!outA.ok) {
         consecutiveFailures += 1;
         budget.add(Math.ceil((requestA.system.length + requestA.messages[0].content.length) / 2));
@@ -867,8 +1029,8 @@ function createDialogueEngine(options = {}) {
         if (consecutiveFailures >= 2) stopReason = outA.reason === 'timeout' ? RUN_STATUS.TIMEOUT : RUN_STATUS.FAILED;
       } else {
         consecutiveFailures = 0;
-        budget.add(estimateTokens(requestA, outA.value));
-        const turn = parseTurnPayload(outA.value, pendingForA, criterionForA, 'a_agent');
+        const turn = parseTurnPayload({ json: outA.parsed }, pendingForA, criterionForA, 'a_agent');
+        turn.content = outA.utterance;
         if (turn.willingness !== null) willingnessA = turn.willingness;
         turns.push({ round, speaker: 'a_agent', ...turn, timedOut: false, failed: false });
         messages.push({ round, speaker: SPEAKERS[0], content: turn.content || '（本轮没有产出可读内容）' });
@@ -890,7 +1052,21 @@ function createDialogueEngine(options = {}) {
         historySummary: historySummary(messages),
         pending: pendingForB
       });
-      const outB = await callLlm({ ...requestB, requestId });
+      const outB = await generateTurn({
+        context: {
+          speaker: 'b_agent',
+          round,
+          selfProjection: selfB,
+          peerProjection: selfA,
+          criterion: criterionForB,
+          topic,
+          historySummary: historySummary(messages),
+          pending: pendingForB
+        },
+        pending: pendingForB,
+        requestId,
+        budget
+      });
       if (!outB.ok) {
         consecutiveFailures += 1;
         budget.add(Math.ceil((requestB.system.length + requestB.messages[0].content.length) / 2));
@@ -900,8 +1076,8 @@ function createDialogueEngine(options = {}) {
         if (consecutiveFailures >= 2) stopReason = outB.reason === 'timeout' ? RUN_STATUS.TIMEOUT : RUN_STATUS.FAILED;
       } else {
         consecutiveFailures = 0;
-        budget.add(estimateTokens(requestB, outB.value));
-        const turn = parseTurnPayload(outB.value, pendingForB, criterionForB, 'b_agent');
+        const turn = parseTurnPayload({ json: outB.parsed }, pendingForB, criterionForB, 'b_agent');
+        turn.content = outB.utterance;
         if (turn.willingness !== null) willingnessB = turn.willingness;
         turns.push({ round, speaker: 'b_agent', ...turn, timedOut: false, failed: false });
         messages.push({ round, speaker: SPEAKERS[1], content: turn.content || '（本轮没有产出可读内容）' });

@@ -11,7 +11,9 @@
 // 外加 apiKeyEnv / baseUrlEnv 两个**环境变量名**）。
 // 本模块再加一层白名单过滤，防止将来 toPublicView 变宽时把凭据带出去。
 
-const PURPOSES = ['extract', 'dialogue', 'reason_card', 'embedding'];
+// 与 backend/llm/models.cjs#PURPOSES 保持一致（dialogue_judge / dialogue_express
+// 是双分身对话拆两次调用后的两个独立档位，后台要能按用途查看/覆盖模型）。
+const PURPOSES = ['extract', 'dialogue', 'dialogue_judge', 'dialogue_express', 'reason_card', 'embedding'];
 
 // 允许透给浏览器的字段白名单。任何不在表里的键一律丢弃。
 // 与 backend/llm/config.cjs#toPublicView 的当前形状一致（2026-12-04）。

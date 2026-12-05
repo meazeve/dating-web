@@ -31,6 +31,9 @@ test('defaults to zhipu with official base url, default timeouts and no budget c
     extract: { provider: 'zhipu', model: 'glm-4-flash-250414' },
     // team-lead 2026-12-04：分身对话是核心体验，不为省钱降级到免费档
     dialogue: { provider: 'zhipu', model: 'glm-4-air-250414' },
+    // 双分身对话拆两次调用：内层判断 / 外层表达各一个档位，默认跟 dialogue 同档
+    dialogue_judge: { provider: 'zhipu', model: 'glm-4-air-250414' },
+    dialogue_express: { provider: 'zhipu', model: 'glm-4-air-250414' },
     reason_card: { provider: 'zhipu', model: 'glm-4-air-250414' },
     embedding: { provider: 'zhipu', model: 'embedding-3' },
   });
@@ -236,6 +239,9 @@ test('qwen（千问 / 百炼）作为独立 provider 可整体切换，chat + em
   assert.deepEqual(config.routes, {
     extract: { provider: 'qwen', model: 'qwen3.8-flash' },
     dialogue: { provider: 'qwen', model: 'qwen3.7-plus' },
+    // 两次调用的两个新档位也在 qwen 内置默认里，切 provider 可「零 env」启动
+    dialogue_judge: { provider: 'qwen', model: 'qwen3.7-plus' },
+    dialogue_express: { provider: 'qwen', model: 'qwen3.7-plus' },
     reason_card: { provider: 'qwen', model: 'qwen3.7-plus' },
     embedding: { provider: 'qwen', model: 'text-embedding-v4' },
   });
@@ -593,6 +599,8 @@ test('toPublicView exposes per-purpose provider/model but never the key or base 
   assert.equal(JSON.stringify(view).includes(KEY2), false);
   assert.deepEqual(Object.keys(view.purposes).sort(), [
     'dialogue',
+    'dialogue_express',
+    'dialogue_judge',
     'embedding',
     'extract',
     'reason_card',

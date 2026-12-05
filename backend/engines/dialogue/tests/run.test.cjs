@@ -70,9 +70,10 @@ test('正常对话：3 轮、状态 done、理由卡 3~5 条且无假分数', as
   assert.equal(matchStatus(repos), 'dialogue_running');
   assert.equal(result.interventions.length, 0);
 
-  // 1 次判据规划 + 3 轮 × 2 分身 + 1 次理由卡 + 1 次决策辅助
+  // 1 次判据规划 + 3 轮 × 2 分身 × 2 次调用（内层判断 + 外层表达）+ 1 次理由卡 + 1 次决策辅助
   assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.criteria_plan').length, 1);
-  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.agent_turn').length, 6);
+  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.inner_judge').length, 6);
+  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.outer_express').length, 6);
   assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.reason_card').length, 1);
   assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.decision_support').length, 1);
   assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.moderator').length, 0);
@@ -162,7 +163,26 @@ test('token 预算：超过 20000 立即停止，最多 2 次调用', async () =
   assert.equal(result.verdict, null);
   assert.equal(result.reason, 'token_budget_exceeded');
   assert.ok(result.tokens.tokens >= 20000, String(result.tokens.tokens));
+  // 判据规划 1 次 + 内层判断 1 次（这一枪把预算顶爆）；外层表达不再发请求。
   assert.equal(llm.calls.length, 2);
+});
+
+test('外层表达失败/空文本：回退内层 next_action 的兜底话术，对话照常走完', async () => {
+  for (const mode of ['express_fail', 'express_empty']) {
+    const { engine, llm, repos } = buildEngine({ mode });
+    const result = await engine.runPair({ matchId: 'match-1' });
+
+    assert.equal(result.status, 'done', mode);
+    assert.equal(result.rounds, 3, mode);
+    // 内层判断每轮每方各 1 次；外层每次都发起了调用（报错/空文本都算一次），但引擎不解析外层输出。
+    assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.inner_judge').length, 6, mode);
+    assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.outer_express').length, 6, mode);
+    const session = await repos.dialogue.getSession('match-1');
+    const messages = await repos.dialogue.listMessages({ sessionId: session.id });
+    assert.equal(messages.length, 6, mode);
+    // 兜底话术非空：外层崩了也不会写出空消息或中断整轮。
+    assert.ok(messages.every(item => item.content.length > 0), mode);
+  }
 });
 
 test('LLM 异常：连续失败按 failed 处理，verdict 为 null', async () => {

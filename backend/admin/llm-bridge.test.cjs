@@ -244,6 +244,9 @@ test('provider 注册表：未登记的动态 provider 会被认出来，且快�
       // 打开未登记模型开关，否则 loadConfig 本来就该报错 —— 这是既有红线，不在这里放宽。
       LLM_MODEL_EXTRACT: 'or-flash-1',
       LLM_MODEL_DIALOGUE: 'or-flash-1',
+      // 双分身对话拆两次调用后的两个独立档位，同样没有 provider 内置默认，必须显式指定。
+      LLM_MODEL_DIALOGUE_JUDGE: 'or-flash-1',
+      LLM_MODEL_DIALOGUE_EXPRESS: 'or-flash-1',
       LLM_MODEL_REASON_CARD: 'or-flash-1',
       LLM_MODEL_EMBEDDING: 'or-embed-1',
       LLM_ALLOW_UNREGISTERED_MODELS: 'true',
