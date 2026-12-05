@@ -13,9 +13,9 @@
  *   publishableKey    本地 stack 的 anon key（supabase status 可查）
  *
  * 【生产部署 · dating-web】（阿里云 60.205.221.103）
- *   Supabase URL      https://lmwtuduhxjsfqljlnabc.supabase.co
+ *   Supabase URL      https://uzqhfkapnemrhsbhnghx.supabase.co   （东京 ap-northeast-1）
  *   产品 API          http://60.205.221.103:8787
- *   publishableKey    sb_publishable_js_UjVJqONoBDxW0GnJA9Q_7ZwrdjO2
+ *   publishableKey    sb_publishable_UOFa465Qp6t_CmBdjm0TGQ_7iVjQFIs
  *   服务器文件位置    /opt/dating-web/config.local.js
  *   注意：Supabase Dashboard → Auth → URL Config 必须加允许 http://60.205.221.103:8080
  *
