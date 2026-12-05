@@ -4,7 +4,10 @@ const loopback = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
 function validApiUrl(value) {
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' || (url.protocol === 'http:' && loopback(url.hostname) && loopback(window.location?.hostname));
+    // 同源转发（页面本身就是 http）不存在混合内容风险，直接放行。
+    const sameOrigin = url.origin === window.location?.origin;
+    return url.protocol === 'https:' || sameOrigin
+      || (url.protocol === 'http:' && loopback(url.hostname) && loopback(window.location?.hostname));
   } catch (_) { return false; }
 }
 const configured = validApiUrl(config.url || '') && !!config.publishableKey && !config.publishableKey.includes('YOUR_');
