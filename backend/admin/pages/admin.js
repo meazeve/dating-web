@@ -1029,4 +1029,22 @@
 
   void app;
   loadSession();
+
+  /* 语言切换：初始按 localStorage 应用一次；改动后重放当前 DOM */
+  function applyAdminLang() {
+    var langSel = $('lang');
+    if (window.__i18n) {
+      if (langSel) langSel.value = window.__i18n.currentLang();
+      window.__i18n.applyLanguage(document);
+    }
+  }
+  document.addEventListener('DOMContentLoaded', applyAdminLang);
+  var langSel = $('lang');
+  if (langSel) {
+    langSel.addEventListener('change', function () {
+      window.__i18n && window.__i18n.switchLang(langSel.value);
+      applyAdminLang();
+    });
+  }
+  applyAdminLang();
 })();

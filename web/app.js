@@ -166,6 +166,7 @@ function renderAuth(initialStatus) {
   const notice = document.getElementById('auth-notice');
   const demoButton = '<button class="btn btn-outline btn-sm" id="auth-demo" type="button">浏览演示页面</button>';
   const retryButton = '<button class="btn btn-soft btn-sm" id="auth-sdk-retry" type="button">重试加载登录服务</button>';
+  window.__i18n?.applyLanguage?.();
   function showNotice(kind, text, actions) {
     if (!notice) return;
     notice.className = 'auth-notice notice ' + (kind || 'warn');
@@ -467,6 +468,13 @@ function profileContent() {
             </div>
           </form>
         </div>
+        <div class="stack-sm" style="margin-top:24px">
+          <label class="field-label" for="me-lang">语言</label>
+          <select id="me-lang" class="input">
+            <option value="zh">中文</option>
+            <option value="en">English</option>
+          </select>
+        </div>
         <button class="btn btn-outline" id="me-logout" style="margin-top:24px">退出登录</button>
       </aside>
     </div>
@@ -577,6 +585,15 @@ function mountProfile() {
       if (btn) btn.disabled = false;
     }
   });
+  const meLang = document.getElementById('me-lang');
+  if (meLang) {
+    meLang.value = window.__i18n?.currentLang?.() || 'zh';
+    meLang.addEventListener('change', () => {
+      window.__i18n?.switchLang(meLang.value);
+      window.__i18n?.applyLanguage?.();
+      meLang.value = window.__i18n?.currentLang?.() || 'zh';
+    });
+  }
   document.getElementById('me-logout')?.addEventListener('click', async () => {
     if (devOnly) {
       /* 开发身份没有 Supabase 会话：清掉本地 dev id 后回到普通登录页 */
@@ -714,6 +731,7 @@ function render() {
   const s = findScreen(state.active) || findScreen('home');
   appEl.innerHTML = shell(s);
   mountScreen(s.id);
+  window.__i18n?.applyLanguage?.();
 }
 
 document.addEventListener('click', e => {
