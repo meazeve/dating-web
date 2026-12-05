@@ -457,6 +457,45 @@ body {
   }
 }
 
+/* 游客态顶栏「演示」入口：低调胶囊按钮，只在 KB.guestMode 时出现 */
+.guest-demo-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid #d0d0d0;
+  border-radius: 11px;
+  background: #fafafa;
+  color: #666;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.guest-demo-chip:hover {
+  background: #f0f0f0;
+  color: #333;
+  border-color: #bbb;
+}
+@media (max-width: 899px) {
+  .site-topbar .guest-demo-chip {
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  /* 移动端如果同时有 demo-flag + guest-demo-chip，避免重叠 */
+  .site-topbar .demo-flag + .guest-demo-chip,
+  .site-topbar .guest-demo-chip:first-child { right: 12px; }
+}
+@media (min-width: 900px) {
+  .site-topbar .guest-demo-chip {
+    margin-left: 10px;
+  }
+}
+
 /* ============ P3 资料层：标签编辑器 / 完整度 / 多选 chip / 照片首图 ============ */
 
 /* 标签编辑器 */
