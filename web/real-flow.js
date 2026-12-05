@@ -2103,10 +2103,11 @@
     };
   }
 
-  /* 401：游客态弹登录（用户主动触发），已登录过期也弹登录 */
-  window.onApiUnauthorized = () => {
+  /* 401：游客态弹登录（用户主动触发），已登录过期先清会话再弹登录 */
+  window.onApiUnauthorized = async () => {
     const guest = KB.guestMode;
     toast(guest ? '请先登录或注册' : '登录已过期，请重新登录');
+    if (!guest) { try { await KB.signOut(); } catch (_) {} }
     try { window.renderAuth(guest ? '' : '登录已过期，请重新登录。'); } catch (_) {}
   };
   window.addEventListener('api:unauthorized', () => window.onApiUnauthorized());

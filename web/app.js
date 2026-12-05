@@ -120,6 +120,13 @@ function shell(s) {
 /* ---------- 登录页：登录/注册 × 手机号/邮箱 ---------- */
 
 function renderAuth(initialStatus) {
+  /* 登录页封禁：已登录（有 session）时不允许再回到登录页，直接进应用。
+     退出登录会先清空 session 再调用本函数，因此不会误伤。 */
+  if (window.KB && window.KB.session) {
+    console.info('[auth] 已登录，跳过登录页');
+    boot();
+    return;
+  }
   let mode = 'login';
   appEl.innerHTML = `<div class="phone site-shell auth-shell no-tab" data-screen="auth">
     <div class="site-main">
@@ -207,6 +214,8 @@ function renderAuth(initialStatus) {
       );
       if (result.error) { status.textContent = result.error.message || '请求失败，请重试'; return; }
       if (result.needsConfirmation) { status.textContent = '如果邮箱可注册，请查收确认邮件并按邮件提示操作。'; return; }
+      status.textContent = mode === 'login' ? '登录成功，正在进入…' : '注册成功，正在进入…';
+      toast(mode === 'login' ? '登录成功' : '注册成功');
       await boot();
     } catch (err) { status.textContent = err.message || '请求失败，请检查网络并重试。'; }
     finally { submit.disabled = false; }
@@ -225,9 +234,10 @@ function renderAuth(initialStatus) {
 
 /* 离线演示：原型页面 + 演示账号登录态。不请求 Supabase/API。 */
 function enterDemoMode(reason) {
-  window.enterDemoLogin?.();
+  /* 先切模式，再装演示身份：避免 boot 用假 token 打真实 API 闪一下登录页 */
   window.DEMO_MODE = true;
   window.APP_MODE = 'demo';
+  window.enterDemoLogin?.();
   window.SCREENS.forEach(s => { if (window.DemoHtml && window.DemoHtml[s.id]) s.html = window.DemoHtml[s.id]; });
   window.REAL_SCREENS.clear();
   state.active = 'home';
@@ -649,6 +659,8 @@ async function boot() {
     /* 真实接口启动：GET /api/me → 补授权 → GET /api/profile，并决定落点页面 */
     const result = await window.RealFlow.bootstrap().catch(err => ({ error: err }));
     if (result && result.error && result.error.status === 401) {
+      /* 会话已失效：先清掉本地会话，再回登录页（否则会被登录页封禁逻辑挡回） */
+      try { await KB.signOut(); } catch (_) {}
       renderAuth('登录已过期，请重新登录。');
       return;
     }

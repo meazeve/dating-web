@@ -66,6 +66,9 @@ function attachAuth() {
   if (!c || c.__authBound || !c.auth || typeof c.auth.onAuthStateChange !== 'function') return;
   c.__authBound = true;
   c.auth.onAuthStateChange((event, session) => {
+    /* INITIAL_SESSION 可能晚于登录成功回调到达且携带 null：
+       登录刚完成时忽略它，避免把刚建立的会话回写成游客态。 */
+    if (event === 'INITIAL_SESSION' && !session && window.KB.session) return;
     const previousId = window.KB.session?.user?.id || null;
     window.KB.session = session || null;
     const nextId = session?.user?.id || null;
@@ -162,8 +165,9 @@ window.KB = {
     return { data };
   },
   async restore() {
-    /* 已经有 SDK：正常读取；还没有：后台开始加载，本次先回登录页，避免首屏等待 CDN */
-    const supabase = getClient() || (configured ? (loadSdk(), null) : null);
+    /* 刷新页面也要恢复登录态：SDK 未就绪就先加载（本地 vendor 很小），
+       不能因为首屏没等到 SDK 就把已登录用户当成游客。 */
+    const supabase = getClient() || await readyClient();
     if (!supabase) return null;
     const { data, error } = await supabase.auth.getSession();
     if (error) throw error;
@@ -380,12 +384,14 @@ function demoWrap() {
   /* signOut 在演示模式下清掉假 session，回到 renderAuth 让用户选择 */
   KB.signOut = async () => { KB.mode = 'cloud'; KB.session = null; };
 }
-window.enterDemoLogin = function () { demoWrap(); boot(); };
+/* 演示身份就绪后不再回调 boot：enterDemoMode 自己会切页，
+   避免 boot 拿假 token 请求真实 API 闪一下登录页 */
+window.enterDemoLogin = function () { demoWrap(); if (window.APP_MODE !== 'demo') boot(); };
 
 /* ---------- 游客态：未登录也能浏览 ----------
  * KB.guestMode 标识当前没有 Supabase 会话。
  * 所有依赖 session 的方法在未登录时抛错，上层（real-flow.js）捕获后弹登录。 */
-Object.defineProperty(KB, 'guestMode', {
+Object.defineProperty(window.KB, 'guestMode', {
   get() { return !this.session && this.configured; },
   configurable: true
 });
