@@ -82,6 +82,8 @@ function loadRealFlow(options = {}) {
       return [];
     }
   };
+  const intervals = new Map();
+  let intervalSeq = 0;
   const context = {
     window,
     document,
@@ -102,6 +104,13 @@ function loadRealFlow(options = {}) {
     console: { warn() {}, error() {}, info() {} },
     setTimeout,
     clearTimeout,
+    /* 假定时器：只登记不触发，避免轮换 interval 把测试进程挂住 */
+    setInterval(fn, ms) {
+      intervalSeq += 1;
+      intervals.set(intervalSeq, { fn, ms });
+      return intervalSeq;
+    },
+    clearInterval(id) { intervals.delete(id); },
     confirm: options.confirm || (() => true)
   };
   vm.runInNewContext(source, context, { filename: 'real-flow.js' });
@@ -109,6 +118,7 @@ function loadRealFlow(options = {}) {
     window,
     state,
     elements,
+    intervals,
     getScreen(id) {
       return window.SCREENS.find(screen => screen.id === id);
     }
@@ -245,4 +255,47 @@ test('AI 分身对话：401 只给行内重新登录入口，不自动换页', a
   assert.match(html, /重新登录/);
   assert.match(html, /data-auth-return/);
   assert.doesNotMatch(html, /暂时无法加载|返回心动|req-401/);
+});
+
+test('匹配等待页：状态文案轮换，离开页面时清掉定时器', () => {
+  const harness = loadRealFlow({
+    screens: [{ id: 'home', html: () => 'home' }, { id: 'matching', html: () => 'matching' }],
+    api: {
+      /* 挂载时的 watchMatch 会拉一次 currentMatch；这里给失败返回，避免排下一次轮询 */
+      currentMatch: async () => { throw new Error('test: no current match'); }
+    }
+  });
+  const { window, state } = harness;
+  const statusNode = element({ textContent: '' });
+  harness.elements['matching-status-text'] = statusNode;
+  state.active = 'matching';
+
+  /* 初始扫描态：状态行带稳定 id，先给第一句轮换文案 */
+  const html = harness.getScreen('matching').html();
+  assert.match(html, /id="matching-status-text"/);
+  assert.match(html, /正在为你寻找值得认识的人…/);
+  assert.doesNotMatch(html, /正在匹配，请稍候/);
+
+  /* 挂载 → 起一个 3s 的 interval，并且同一时刻只有一个（重复 render 不叠加） */
+  window.ScreenHooks.matching();
+  window.ScreenHooks.matching();
+  assert.equal(harness.intervals.size, 1);
+  const [, timer] = [...harness.intervals][0];
+  assert.equal(timer.ms, 3000);
+
+  /* 每 tick 换下一句，循环回到第一句 */
+  const expected = [
+    '正在分析你们的期待是否合拍…',
+    '正在对比生活节奏与关键判据…',
+    '快好了，马上就好…',
+    '正在为你寻找值得认识的人…'
+  ];
+  expected.forEach(line => {
+    timer.fn();
+    assert.equal(statusNode.textContent, line);
+  });
+
+  /* 离开匹配页（openScreen 会调 ScreenRuntime.leave）→ interval 必须被清掉 */
+  window.ScreenRuntime.leave();
+  assert.equal(harness.intervals.size, 0);
 });

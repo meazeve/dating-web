@@ -248,10 +248,38 @@
       stopPoll();
       watchingMatch = false;
       waitingPoll = false;
+      stopMatchingPhrases();
       /* 开发者/离线演示的横幅是全局的（sticky），只清页面级网络错误提示 */
       if (!state.banner || !state.banner.sticky) setBanner(null);
     }
   };
+
+  /* ---------- 匹配等待页轮换文案 ---------- */
+  const MATCHING_STATUS_LINES = [
+    '正在为你寻找值得认识的人…',
+    '正在分析你们的期待是否合拍…',
+    '正在对比生活节奏与关键判据…',
+    '快好了，马上就好…'
+  ];
+  const MATCHING_STATUS_MS = 3000;
+  let matchingPhraseTimer = null;
+  let matchingPhraseIdx = 0;
+  /* 挂载时启动；已运行时复用同一 timer（渲染会重建节点，但文案 span 靠 id 定位，不重置轮换进度） */
+  function startMatchingPhrases() {
+    if (matchingPhraseTimer) return;
+    const el = document.getElementById('matching-status-text');
+    /* 轮询耗尽后页面切成「暂无匹配」卡片，状态行不在了，就不再空转 */
+    if (!el) { stopMatchingPhrases(); return; }
+    matchingPhraseTimer = setInterval(() => {
+      matchingPhraseIdx = (matchingPhraseIdx + 1) % MATCHING_STATUS_LINES.length;
+      const node = document.getElementById('matching-status-text');
+      if (node) node.textContent = MATCHING_STATUS_LINES[matchingPhraseIdx];
+    }, MATCHING_STATUS_MS);
+  }
+  function stopMatchingPhrases() {
+    if (matchingPhraseTimer) { clearInterval(matchingPhraseTimer); matchingPhraseTimer = null; }
+    matchingPhraseIdx = 0;
+  }
 
   /* ---------- 首页 ---------- */
 
@@ -499,7 +527,7 @@
         <article class="match-profile-card match-card-wish"><span class="match-card-icon">${ICON('heart', 25)}</span><strong>我想找谁</strong><span class="match-card-lines"><i></i><i></i><i></i></span></article>
         <div class="matching-heart">${ICON('heart', 28)}</div>
       </div>
-      <div class="matching-status" role="status"><div class="waiting-dots" aria-hidden="true"><i></i><i></i><i></i></div><p>首次结果加载中，之后每 4 秒自动刷新一次</p></div>
+      <div class="matching-status" role="status"><div class="waiting-dots" aria-hidden="true"><i></i><i></i><i></i></div><p id="matching-status-text" data-phrase="${matchingPhraseIdx}">${MATCHING_STATUS_LINES[matchingPhraseIdx]}</p></div>
       <div class="matching-exit">${D.link('稍后再看', 'home')}</div>
       ${DEV ? devPanel() : ''}
     </section>`;
@@ -520,6 +548,8 @@
   window.ScreenHooks.matching = () => {
     bindRetries(() => 'currentMatch');
     document.getElementById('dev-run-match')?.addEventListener('click', runMatching);
+    /* 状态文案轮换：渲染会重建节点，用 id 定位；leave() 里统一 clearInterval */
+    startMatchingPhrases();
     /* 每次 render 都会重建节点，listener 只挂在新节点上，不会叠加触发 */
     document.querySelectorAll('[data-retry="currentMatch"]').forEach(btn => {
       btn.addEventListener('click', () => {

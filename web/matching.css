@@ -148,29 +148,30 @@
 .matching-refined .matching-exit { margin-top: auto; padding-top: 35px; }
 .matching-refined .matching-exit .text-link { margin-top: 0; font-size: 13px; color: var(--muted); }
 
-/* Only the single-page preview moves. Waiting dots reuse motion.css. */
-body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .matching-refined .match-profile-card {
-  animation: matching-card-float 3.4s ease-in-out infinite;
+/* 真实 App 页面 + 单页预览都动；等待点复用 motion.css。 */
+.matching-refined .match-profile-card {
+  animation: matching-card-float 3.2s ease-in-out infinite;
+}
+.matching-refined .matching-orbit {
+  animation: matching-orbit-turn 14s linear infinite;
+}
+.matching-refined .matching-heart {
+  animation: matching-heart-pulse 2.4s ease-in-out infinite;
+}
+.matching-refined .matching-halo {
+  animation: matching-halo-breathe 3.6s ease-in-out infinite;
 }
 
-body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .matching-refined .matching-orbit {
-  animation: matching-orbit-turn 22s linear infinite;
-}
-
-body.motion-ready:not(.motion-off):not(.motion-static) .preview-stage .phone .matching-refined .matching-heart {
-  animation: matching-heart-pulse 2.8s ease-in-out infinite;
-}
-
-body.motion-paused .preview-stage .phone .matching-refined :is(.match-profile-card, .matching-orbit, .matching-heart) {
+body.motion-paused .matching-refined :is(.match-profile-card, .matching-orbit, .matching-heart, .matching-halo) {
   animation-play-state: paused !important;
 }
 
-body:is(.motion-off, .motion-static, .board-shot) .preview-stage .phone .matching-refined :is(.match-profile-card, .matching-orbit, .matching-heart) {
+body:is(.motion-off, .motion-static, .board-shot) .matching-refined :is(.match-profile-card, .matching-orbit, .matching-heart, .matching-halo) {
   animation: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .preview-stage .phone .matching-refined :is(.match-profile-card, .matching-orbit, .matching-heart) {
+  .matching-refined :is(.match-profile-card, .matching-orbit, .matching-heart, .matching-halo) {
     animation: none !important;
   }
 }
@@ -183,6 +184,11 @@ body:is(.motion-off, .motion-static, .board-shot) .preview-stage .phone .matchin
 @keyframes matching-orbit-turn {
   from { transform: rotate(-18deg); }
   to { transform: rotate(342deg); }
+}
+
+@keyframes matching-halo-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.55; }
+  50% { transform: scale(1.12); opacity: 0.8; }
 }
 
 @keyframes matching-heart-pulse {
