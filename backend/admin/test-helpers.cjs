@@ -62,6 +62,8 @@ function createFakeStore(options = {}) {
         updated_at: '2026-12-04T00:00:00.000Z',
       },
     ],
+    // 客服建议（对应 mvp_review_item，source='report'）。双端同步的唯一载体。
+    reviewItems: [],
     tickets: [
       {
         id: '11111111-aaaa-4aaa-8aaa-111111111111',
@@ -190,7 +192,76 @@ function createFakeStore(options = {}) {
         return state.reports
           .filter(row => !status || row.status === status)
           .slice(0, limit || 50)
-          .map(row => ({ ...row }));
+          .map(row => {
+            // 与 003 p3_support_report_queue 对齐：只回读**当前查看者自己**的建议。
+            const own = state.reviewItems.find(item =>
+              item.source_id === row.id && item.dedupe_key.endsWith(':' + actor.userId));
+            return {
+              ...row,
+              suggestion_status: own ? own.status : null,
+              suggested_action: own && own.payload ? own.payload.suggested_action : null,
+              suggestion_note: own ? own.summary : null,
+              review_decision: own ? own.decision : null,
+              review_decision_reason: own ? own.decision_reason : null,
+            };
+          });
+      },
+      async suggest(accessToken, { reportId, suggestedAction, note }) {
+        guard('reports');
+        const actor = requireRole(accessToken, ['support', 'super_admin']);
+        const report = state.reports.find(row => row.id === reportId);
+        if (!report) throw new RpcError('not_found', 'P0002');
+        if (['actioned', 'dismissed'].includes(report.status)) throw new RpcError('bad_request', '23514');
+        const key = `report:${reportId}:${actor.userId}`;
+        let row = state.reviewItems.find(item => item.dedupe_key === key);
+        const isUpdate = Boolean(row);
+        if (row) {
+          row.summary = note;
+          row.payload = { suggested_action: suggestedAction, updated_by: actor.userId };
+        } else {
+          row = {
+            id: `review-${state.reviewItems.length + 1}`,
+            source: 'report',
+            source_id: reportId,
+            subject_user_id: report.target_user_id,
+            severity: 'medium',
+            summary: note,
+            payload: { suggested_action: suggestedAction, created_by: actor.userId },
+            status: 'pending',
+            decision: null,
+            decision_reason: null,
+            dedupe_key: key,
+          };
+          state.reviewItems.push(row);
+        }
+        audit(actor, isUpdate ? 'report_suggest_update' : 'report_suggest_create', 'report',
+          reportId, null, { suggested_action: suggestedAction }, null);
+        return { id: row.id, report_id: reportId, suggested_action: suggestedAction,
+          note: row.summary, status: row.status, audited: true };
+      },
+    },
+
+    reviews: {
+      async queue(accessToken, { status, limit }) {
+        guard('reviews');
+        const actor = requireRole(accessToken, ['ops', 'super_admin']);
+        audit(actor, 'review_queue_view', 'report', null, null,
+          { status: status || null, limit: limit || 50 }, null);
+        return state.reviewItems
+          .filter(row => !status || row.status === status)
+          .slice(0, limit || 50)
+          .map(row => {
+            const report = state.reports.find(item => item.id === row.source_id);
+            return {
+              ...row,
+              // 与 004 p3_ops_review_queue 的输出对齐：summary -> note。
+              note: row.summary,
+              suggested_action: row.payload && row.payload.suggested_action,
+              report_status: report ? report.status : null,
+              resolution_action: report ? report.resolution_action : null,
+              handled_by: report ? report.handled_by : null,
+            };
+          });
       },
     },
 

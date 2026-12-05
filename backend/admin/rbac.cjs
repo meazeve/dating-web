@@ -23,6 +23,10 @@ const PERMISSIONS = {
   'ticket.write': ['support', 'super_admin'],
   // 举报队列只读：客服可看，但不含处置权（warn/suspend/ban/dismiss 走产品 API 超管）。
   'report.read': ['support', 'super_admin'],
+  // 客服写建议：只写 mvp_review_item，不碰举报状态。ops 无写建议权（各管一块）。
+  'report.suggest': ['support', 'super_admin'],
+  // ops 复核队列：读客服建议 + 处置状态，无处置权、无改建议权。
+  'review.read': ['ops', 'super_admin'],
   // 运维侧
   'model.read': ['ops', 'super_admin'],
   'model.write': ['ops', 'super_admin'],

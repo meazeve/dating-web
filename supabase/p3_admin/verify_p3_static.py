@@ -31,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SQL_MAIN = os.path.join(HERE, "001_admin.sql")
 SQL_PATCH = os.path.join(HERE, "002_admin_audit_enum_fix.sql")
 SQL_REPORT = os.path.join(HERE, "003_admin_report_queue.sql")
+SQL_REVIEW = os.path.join(HERE, "004_admin_report_review.sql")
 CONTRACT = os.path.join(HERE, "契约.md")
 README = os.path.join(HERE, "README.md")
 REPORT = os.path.join(HERE, "verify_p3_static_report.json")
@@ -163,6 +164,61 @@ def main() -> int:
           and report_l.count("drop constraint if exists admin_audit_log_target_type_check") >= 1)
     check("003 不含处置动作（warn/suspend/ban/dismiss 由产品 API 超管执行）",
           not re.search(r"\bupdate\s+public\.mvp_report\b|\bdelete\s+from\s+public\.mvp_report\b", report_body))
+    check("003 队列回读自己的建议状态（双端同步），且不读别人的建议",
+          "'suggestion_status', s.status" in report_body
+          and "dedupe_key = 'report:' || r.id::text || ':' || v_uid::text" in report_body)
+    check("003 队列仍不返回建议原文以外的敏感字段（detail/email/evidence）",
+          "'detail', r.detail" not in report_body and "email" not in report_body)
+
+    # 004 复核闭环：客服建议 + ops 队列 + 双端同步；仍无处置权。
+    review_raw = read(SQL_REVIEW) if os.path.isfile(SQL_REVIEW) else ""
+    review_l = strip_sql_comments(review_raw).lower()
+    suggest_body = ""
+    queue_body = ""
+    if review_l:
+        m = re.search(r"create or replace function public\.p3_support_report_suggest\(.*?\)\s+returns jsonb(.*?)\$\$;",
+                      review_l, re.S)
+        suggest_body = m.group(1) if m else ""
+        m = re.search(r"create or replace function public\.p3_ops_review_queue\(.*?\)\s+returns jsonb(.*?)\$\$;",
+                      review_l, re.S)
+        queue_body = m.group(1) if m else ""
+    check("004 迁移存在且用显式 begin/commit",
+          bool(review_l) and "begin;" in review_l and "commit;" in review_l)
+    check("004 有 p4_mvp 前置依赖守卫（缺 mvp_review_item 直接失败，不静默降级）",
+          "to_regclass('public.mvp_review_item')" in review_l
+          and "to_regclass('public.mvp_report')" in review_l)
+    check("004 建议 RPC 存在且 security definer",
+          bool(suggest_body) and "security definer" in suggest_body)
+    check("004 建议 RPC 只给 support / super_admin",
+          "private.p3_require_role(array['support', 'super_admin'])" in suggest_body)
+    check("004 建议写进已有的 mvp_review_item（不新建第二份事实表）",
+          "insert into public.mvp_review_item" in suggest_body
+          and "create table" not in review_l)
+    check("004 建议幂等：dedupe_key 含 report_id 与建议人 uid",
+          "'report:' || p_report_id::text || ':' || v_uid::text" in suggest_body)
+    check("004 建议 RPC 仍无处置权（不写 mvp_report）",
+          not re.search(r"\bupdate\s+public\.mvp_report\b|\bdelete\s+from\s+public\.mvp_report\b|\binsert\s+into\s+public\.mvp_report\b", suggest_body))
+    check("004 建议 RPC 拒绝已处置举报（防秋后改建议）",
+          "report already resolved" in suggest_body)
+    check("004 建议 RPC 每次写审计（create / update 两分支）",
+          "report_suggest_create" in suggest_body and "report_suggest_update" in suggest_body)
+    check("004 建议 RPC 不返回 email / detail / evidence",
+          "email" not in suggest_body and "'detail'" not in suggest_body and "evidence" not in suggest_body)
+    check("004 ops 队列 RPC 存在且只给 ops / super_admin",
+          bool(queue_body) and "security definer" in queue_body
+          and "private.p3_require_role(array['ops', 'super_admin'])" in queue_body)
+    check("004 ops 队列不返回 detail / email / evidence",
+          "email" not in queue_body and "'detail'" not in queue_body and "evidence" not in queue_body)
+    check("004 ops 队列 join 举报处置状态（双端一致）",
+          "left join public.mvp_report r on r.id::text = i.source_id" in queue_body
+          and "'report_status', r.status" in queue_body)
+    check("004 ops 队列仍无处置权",
+          not re.search(r"\bupdate\s+public\.mvp_report\b|\bdelete\s+from\s+public\.mvp_report\b", queue_body))
+    check("004 枚举重建覆盖 action（含两个建议动作）",
+          review_l.count("drop constraint if exists admin_audit_log_action_check") >= 1
+          and "report_suggest_create" in review_l and "report_suggest_update" in review_l)
+    check("004 不碰 target_type 枚举（复用 report）",
+          "drop constraint if exists admin_audit_log_target_type_check" not in review_l)
 
     created_tables = re.findall(r"create table if not exists public\.(\w+)", code_l)
     bare_tables = re.findall(r"create table (?!if not exists)public\.(\w+)", code_l)
@@ -453,21 +509,25 @@ def main() -> int:
         r"action text not null check \(action in \((.*?)\)\)", code_l, re.S).group(1)))
     target_enum = set(re.findall(r"'([a-z_]+)'", re.search(
         r"target_type text not null check \(target_type in \((.*?)\)\)", code_l, re.S).group(1)))
-    # 枚举取 003 的最终值（它是最后一个重建约束的迁移），审计调用扫 001 + 003。
+    # 枚举取 004 的最终值（它是最后一个重建 action 约束的迁移），
+    # target_type 最终值仍来自 003（004 明确不碰它）。审计调用扫 001 + 003 + 004。
     final_action_enum = action_enum
     final_target_enum = target_enum
-    if report_l:
+    for sql_text in (report_l, review_l):
+        if not sql_text:
+            continue
         m = re.search(r"add constraint admin_audit_log_action_check check \(action in \((.*?)\)\)",
-                      report_l, re.S)
+                      sql_text, re.S)
         if m:
             final_action_enum = set(re.findall(r"'([a-z_]+)'", m.group(1)))
         m = re.search(r"add constraint admin_audit_log_target_type_check check \(target_type in \((.*?)\)\)",
-                      report_l, re.S)
+                      sql_text, re.S)
         if m:
             final_target_enum = set(re.findall(r"'([a-z_]+)'", m.group(1)))
-    audit_calls = re.findall(
-        r"private\.p3_audit\(\s*[^,]+,\s*[^,]+,\s*'([a-z_]+)'\s*,\s*'([a-z_]+)'", code_l) + re.findall(
-        r"private\.p3_audit\(\s*[^,]+,\s*[^,]+,\s*'([a-z_]+)'\s*,\s*'([a-z_]+)'", report_l)
+    audit_calls = []
+    for sql_text in (code_l, report_l, review_l):
+        audit_calls += re.findall(
+            r"private\.p3_audit\(\s*[^,]+,\s*[^,]+,\s*'([a-z_]+)'\s*,\s*'([a-z_]+)'", sql_text)
     check("所有 RPC 写入的审计 action 都在表枚举内（双向漂移防护）",
           all(a in final_action_enum for a, _ in audit_calls),
           "未列入枚举=" + str(sorted({a for a, _ in audit_calls} - final_action_enum)))

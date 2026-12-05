@@ -137,6 +137,7 @@
     $('who').textContent = '角色：' + session.role;
     fillSelect($('tickets-status'), session.ticket_states, '全部');
     fillSelect($('reports-status'), session.report_statuses, '全部');
+    fillSelect($('reviews-status'), session.review_statuses, '全部');
     fillSelect($('reply-priority'), session.ticket_priorities, '不修改');
     setupTabs();
   }
@@ -184,7 +185,8 @@
     roles: 'role.read',
     audit: 'audit.read_self',
     users: 'user.read',
-    tickets: 'ticket.read'
+    tickets: 'ticket.read',
+    reviews: 'review.read'
   };
 
   var SECTION_LABEL = {
@@ -195,7 +197,8 @@
     roles: '角色管理',
     audit: '审计日志',
     users: '用户浏览',
-    tickets: '工单'
+    tickets: '工单',
+    reviews: '举报复核'
   };
 
   var LOADERS = {
@@ -206,7 +209,8 @@
     roles: loadRoles,
     audit: loadAudit,
     users: loadUsers,
-    tickets: loadTickets
+    tickets: loadTickets,
+    reviews: loadReviews
   };
 
   function setupTabs() {
@@ -793,16 +797,30 @@
     var status = $('reports-status') ? $('reports-status').value : '';
     var query = status ? '?status=' + encodeURIComponent(status) : '';
     api('/api/reports' + query).then(function (data) {
-      var html = '<table><thead><tr><th>id</th><th>举报原因</th><th>举报人</th><th>被举报人</th>'
-        + '<th>状态</th><th>有详情</th><th>证据数</th><th>创建时间</th></tr></thead><tbody>';
+      var html = '<table><thead><tr><th>id</th><th>举报原因</th><th>被举报人</th>'
+        + '<th>状态</th><th>我的建议</th><th>建议动作</th><th>复核结果</th>'
+        + '<th>处置结果</th><th>操作</th></tr></thead><tbody>';
       (data.reports || []).forEach(function (report) {
+        var resolved = report.status === 'actioned' || report.status === 'dismissed';
+        var suggestion = report.suggestion_status
+          ? esc(report.suggestion_status) + (report.suggestion_note ? ' · ' + esc(report.suggestion_note) : '')
+          : '<span class="hint">未提交</span>';
+        var review = report.review_decision
+          ? esc(report.review_decision) + (report.review_decision_reason ? ' · ' + esc(report.review_decision_reason) : '')
+          : '<span class="hint">待复核</span>';
+        var resolution = report.resolution_action
+          ? esc(report.resolution_action) + (report.resolution ? ' · ' + esc(report.resolution) : '')
+          : '<span class="hint">未处置</span>';
         html += '<tr><td><code>' + esc(report.id) + '</code></td><td>' + esc(report.reason)
-          + '</td><td><code>' + esc(report.reporter_id) + '</code></td>'
-          + '<td><code>' + esc(report.target_user_id) + '</code></td>'
+          + '</td><td><code>' + esc(report.target_user_id) + '</code></td>'
           + '<td><span class="badge ' + esc(report.status) + '">' + esc(report.status) + '</span></td>'
-          + '<td>' + (report.has_detail ? '是' : '否') + '</td>'
-          + '<td>' + esc(report.evidence_count) + '</td>'
-          + '<td>' + esc(fmtTime(report.created_at)) + '</td></tr>';
+          + '<td>' + suggestion + '</td>'
+          + '<td>' + (report.suggested_action ? esc(report.suggested_action) : '—') + '</td>'
+          + '<td>' + review + '</td>'
+          + '<td>' + resolution + '</td>'
+          + '<td>' + (resolved
+            ? '<span class="hint">已结案，不可改建议</span>'
+            : '<button type="button" class="ghost" data-suggest="' + esc(report.id) + '">写建议</button>') + '</td></tr>';
       });
       html += '</tbody></table>';
       if (!data.reports || !data.reports.length) html = '<div class="empty">没有举报。</div>';
@@ -810,6 +828,83 @@
     }).catch(function (error) {
       $('reports-body').innerHTML = '';
       notice('reports-notice', notConnected(error, '举报队列未接入'));
+    });
+  }
+
+  // 点击「写建议」：把举报 id 填进表单（不展开详情原文，保持最小字段边界）。
+  var reportsBody = $('reports-body');
+  if (reportsBody) {
+    reportsBody.addEventListener('click', function (event) {
+      var id = event.target && event.target.dataset ? event.target.dataset.suggest : null;
+      if (!id) return;
+      var form = $('suggest-form');
+      if (!form) return;
+      form.hidden = false;
+      $('suggest-report-id').textContent = id;
+      $('suggest-action').value = '';
+      $('suggest-note').value = '';
+      notice('suggest-notice', '');
+      $('suggest-note').focus();
+      form.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  var suggestForm = $('suggest-form');
+  if (suggestForm) {
+    suggestForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var id = $('suggest-report-id').textContent;
+      var action = $('suggest-action').value;
+      var note = $('suggest-note').value.trim();
+      if (!id || !action || !note) {
+        notice('suggest-notice', '请选择建议动作并填写内容', 'err');
+        return;
+      }
+      notice('suggest-notice', '提交中…', 'warn');
+      api('/api/reports/' + encodeURIComponent(id) + '/suggest', {
+        method: 'POST', body: { suggestedAction: action, note: note }
+      }).then(function () {
+        notice('suggest-notice', '建议已写入复核队列，ops 端现在可以看到。', 'ok');
+        $('suggest-form').hidden = true;
+        loadReports(); // 回读同一份数据，双端状态即时一致
+      }).catch(function (error) {
+        notice('suggest-notice', notConnected(error, '建议写入失败'), 'err');
+      });
+    });
+  }
+
+  // ops 端复核队列：与客服端读的是同一条建议 + 同一份举报状态。
+  function loadReviews() {
+    notice('reviews-notice', '');
+    var status = $('reviews-status') ? $('reviews-status').value : '';
+    var query = status ? '?status=' + encodeURIComponent(status) : '';
+    api('/api/reviews' + query).then(function (data) {
+      var html = '<table><thead><tr><th>举报 id</th><th>客服建议</th><th>建议动作</th>'
+        + '<th>建议状态</th><th>复核决定</th><th>举报状态</th><th>处置动作</th><th>时间</th></tr></thead><tbody>';
+      (data.reviews || []).forEach(function (item) {
+        html += '<tr><td><code>' + esc(item.report_id || item.source_id) + '</code></td>'
+          + '<td>' + esc(item.note || item.summary) + '</td>'
+          + '<td>' + esc(item.suggested_action || '—') + '</td>'
+          + '<td><span class="badge ' + esc(item.status) + '">' + esc(item.status) + '</span></td>'
+          + '<td>' + (item.decision ? esc(item.decision) : '<span class="hint">待复核</span>') + '</td>'
+          + '<td><span class="badge ' + esc(item.report_status || 'unknown') + '">' + esc(item.report_status || '—') + '</span></td>'
+          + '<td>' + esc(item.resolution_action || '—') + '</td>'
+          + '<td>' + esc(fmtTime(item.created_at)) + '</td></tr>';
+      });
+      html += '</tbody></table>';
+      if (!data.reviews || !data.reviews.length) html = '<div class="empty">没有待复核的客服建议。</div>';
+      $('reviews-body').innerHTML = html;
+    }).catch(function (error) {
+      $('reviews-body').innerHTML = '';
+      notice('reviews-notice', notConnected(error, '复核队列未接入'));
+    });
+  }
+
+  var reviewsForm = $('reviews-form');
+  if (reviewsForm) {
+    reviewsForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      loadReviews();
     });
   }
 

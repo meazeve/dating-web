@@ -45,14 +45,23 @@
     </section>
 
     <section class="panel">
-      <h2>举报队列（只读）</h2>
+      <h2>举报队列（可写建议）</h2>
       <form class="row" id="reports-form">
         <label>状态<select id="reports-status"></select></label>
         <button type="submit">刷新</button>
       </form>
-      <div class="notice warn">客服只能查看举报并写处理意见；警告 / 停权 / 封禁 / 驳回由超管在产品后台执行。每次查看都写 <code>report_queue_view</code> 审计。</div>
+      <div class="notice warn">客服可查看举报并写处理建议（写入复核队列）；警告 / 停权 / 封禁 / 驳回仍由超管执行，本后台不能改举报状态。建议状态会实时回显在这里，ops 端看到的是同一条建议。查看写 <code>report_queue_view</code>，建议写 <code>report_suggest_create/update</code> 审计。</div>
       <div id="reports-notice" class="notice err"></div>
       <div id="reports-body"></div>
+      <form class="row" id="suggest-form" hidden>
+        <label>针对举报 <code id="suggest-report-id"></code></label>
+        <label>建议动作<select id="suggest-action" required><option value="">请选择</option>
+          <option value="warn">警告</option><option value="suspend">临时停权</option>
+          <option value="ban">封禁</option><option value="dismiss">驳回举报</option></select></label>
+        <label>建议理由（1-500 字）<textarea id="suggest-note" required maxlength="500"></textarea></label>
+        <button type="submit">提交建议</button>
+      </form>
+      <div id="suggest-notice" class="notice err"></div>
     </section>
 
     <section class="panel" id="ticket-detail-panel" hidden>

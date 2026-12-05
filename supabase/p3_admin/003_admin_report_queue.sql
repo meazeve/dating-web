@@ -74,6 +74,14 @@ begin
       'resolution', r.resolution,
       'resolution_action', r.resolution_action,
       'handled_by', r.handled_by,
+      -- 双端同步：带出当前查看者自己那条建议的状态，客服无需切到 ops 端也能
+      -- 看到建议是 pending / reviewed / dismissed / escalated 以及复核意见。
+      -- 只看自己的（dedupe_key 含 uid），不暴露其他客服的建议内容。
+      'suggestion_status', s.status,
+      'suggested_action', s.payload ->> 'suggested_action',
+      'suggestion_note', s.summary,
+      'review_decision', s.decision,
+      'review_decision_reason', s.decision_reason,
       'created_at', r.created_at,
       'updated_at', r.updated_at)
       order by r.created_at desc), '[]'::jsonb)
@@ -83,7 +91,15 @@ begin
        where (p_status is null or status = p_status)
        order by created_at desc
        limit least(greatest(coalesce(p_limit, 50), 1), 200)
-    ) r;
+    ) r
+    left join lateral (
+      select status, summary, payload, decision, decision_reason
+        from public.mvp_review_item
+       where source = 'report'
+         and source_id = r.id::text
+         and dedupe_key = 'report:' || r.id::text || ':' || v_uid::text
+       limit 1
+    ) s on true;
 
   -- 每次查看都写审计：谁看了队列、什么状态过滤、看了多少条。
   perform private.p3_audit(

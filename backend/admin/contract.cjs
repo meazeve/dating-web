@@ -42,6 +42,10 @@ function loadContract(env = process.env) {
       supportReply: `${prefix}support_reply`,
       // 举报队列（只读 + 审计，support / super_admin；无处置权）。
       supportReportQueue: `${prefix}support_report_queue`,
+      // 客服建议（写 mvp_review_item，support / super_admin；无处置权）。
+      supportReportSuggest: `${prefix}support_report_suggest`,
+      // ops 复核队列（读客服建议 + 举报处置状态，ops / super_admin；无处置权）。
+      opsReviewQueue: `${prefix}ops_review_queue`,
       listRoles: `${prefix}list_roles`,
       grantRole: `${prefix}grant_role`,
       revokeRole: `${prefix}revoke_role`,

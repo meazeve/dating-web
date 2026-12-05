@@ -173,6 +173,24 @@ function createStore({ supabaseUrl, secretKey, anonKey, contract, fetchImpl = fe
           p_limit: limit,
         }, accessToken);
       },
+      // 客服写建议：只写 mvp_review_item，绝不改 mvp_report（数据库层也有守卫）。
+      async suggest(accessToken, { reportId, suggestedAction, note }) {
+        return rpc(contract.rpc.supportReportSuggest, {
+          p_report_id: reportId,
+          p_suggested_action: suggestedAction,
+          p_note: note,
+        }, accessToken);
+      },
+    },
+
+    // ops 复核队列：读客服建议 + 举报处置状态，无处置权。
+    reviews: {
+      async queue(accessToken, { status, limit } = {}) {
+        return rpc(contract.rpc.opsReviewQueue, {
+          p_status: status || null,
+          p_limit: limit,
+        }, accessToken);
+      },
     },
 
     bans: {

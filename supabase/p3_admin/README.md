@@ -93,13 +93,23 @@ docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -c "notify pgrs
 $env:PYTHONDONTWRITEBYTECODE='1'
 python verify_p3_static.py
 
-# 2. 在目标库执行迁移（001 → 002 顺序固定，不可只跑其一）
+# 2. 在目标库执行迁移（001 → 002 → 003 → 004 顺序固定，不可跳）
 #    禁止使用 supabase db query（它走 prepared statement，不支持多命令，已踩过坑）
+#
+#    前置依赖：003 / 004 读写 p4_mvp 的 mvp_report 与 mvp_review_item，
+#    必须先执行 p4_mvp/001_mvp.sql 与 p4_mvp/005_review_item.sql。
+#    004 内置 to_regclass 守卫：缺表会直接失败并点名迁移，不会静默降级为空队列。
+docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < ../../p4_mvp/001_mvp.sql
+docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < ../../p4_mvp/005_review_item.sql
 docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < 001_admin.sql
 docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < 002_admin_audit_enum_fix.sql
+docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < 003_admin_report_queue.sql
+docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -v ON_ERROR_STOP=1 < 004_admin_report_review.sql
 docker exec -i supabase_db_local-p1 psql -U postgres -d postgres -c "notify pgrst, 'reload schema';"
 #    002 是幂等补丁：新库（001 已含新枚举）重复跑无害；旧库（缺枚举）必须跑，
 #    否则 p3_set_provider_registry() 一调用就 23514。
+#    003 客服举报队列（只读 + 建议状态回显）；004 客服建议写入 + ops 复核队列。
+#    两个后台读同一份 mvp_report / mvp_review_item，因此"双端同步"不靠搬运，只靠刷新。
 
 # 3. 引导第一个超级管理员（只能经 psql，service_role 无此权限）
 #    先在 Supabase Auth 里建好账号并拿到 user_id，然后：

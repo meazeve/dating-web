@@ -27,6 +27,10 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const REASON_MAX = 500;
 // 举报状态与 mvp_report 的 check 约束一致；客服只读，不提供处置动作。
 const REPORT_STATUSES = ['open', 'reviewing', 'actioned', 'dismissed'];
+// 客服建议的动作枚举，与 p3_support_report_suggest 的 check 逐字一致。
+// 注意：这是「建议」不是「处置」，不会改 mvp_report.status。
+const SUGGESTED_ACTIONS = ['warn', 'suspend', 'ban', 'dismiss'];
+const REVIEW_STATUSES = ['pending', 'reviewed', 'dismissed', 'escalated'];
 
 // 所有响应都带这些头。noindex 是防收录，不是安全边界。
 const BASE_HEADERS = {
@@ -370,6 +374,8 @@ function createAdminServer(options = {}) {
       ticket_states: STATES,
       ticket_priorities: PRIORITIES,
       report_statuses: REPORT_STATUSES,
+      suggested_actions: SUGGESTED_ACTIONS,
+      review_statuses: REVIEW_STATUSES,
       purposes: PURPOSES,
       known_roles: ROLES,
     });
@@ -897,6 +903,51 @@ function createAdminServer(options = {}) {
     });
   }
 
+  // 客服写建议：只落 mvp_review_item。数据库 RPC 内校验 support/super_admin，
+  // 并拒绝已处置举报。这里再做一次输入校验，避免把脏数据送进数据库。
+  async function handleReportsSuggest(ctx) {
+    const { res, session, params, body } = ctx;
+    if (!UUID_PATTERN.test(params.id)) {
+      return json(res, 400, { error: 'bad_request', message: 'id 格式不合法' });
+    }
+    const action = body && body.suggestedAction;
+    if (!SUGGESTED_ACTIONS.includes(action)) {
+      return json(res, 400, { error: 'bad_request', message: '未知建议动作', allowed: SUGGESTED_ACTIONS });
+    }
+    const note = typeof (body && body.note) === 'string' ? body.note.trim() : '';
+    if (!note || note.length > 500) {
+      return json(res, 400, { error: 'bad_request', message: '建议内容需 1-500 字' });
+    }
+    // 不在这里吞异常：route 外层会按 NotAvailableError / RpcError 统一翻译，
+    // 保证「数据库未接入」返回 503 而不是假装建议成功。
+    const result = await store.reports.suggest(session.accessToken, {
+      reportId: params.id,
+      suggestedAction: action,
+      note,
+    });
+    return json(res, 200, {
+      suggestion: result || null,
+      audited: '数据库已写 report_suggest_create / update 审计',
+      readonly: false,
+    });
+  }
+
+  // ops 复核队列：读客服建议 + 举报当前处置状态（同一份事实，无搬运）。
+  async function handleReviewQueue(ctx) {
+    const { res, session, url } = ctx;
+    const status = url.searchParams.get('status');
+    if (status && !REVIEW_STATUSES.includes(status)) {
+      return json(res, 400, { error: 'bad_request', message: '未知复核状态' });
+    }
+    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50) || 50));
+    const rows = await store.reviews.queue(session.accessToken, { status: status || null, limit });
+    return json(res, 200, {
+      reviews: Array.isArray(rows) ? rows : [],
+      audited: '数据库已写 review_queue_view 审计',
+      readonly: true,
+    });
+  }
+
   async function handleTicketReply(ctx) {
     const { res, session, params, body } = ctx;
     if (!UUID_PATTERN.test(params.id)) return json(res, 400, { error: 'bad_request', message: 'id 格式不合法' });
@@ -966,6 +1017,8 @@ function createAdminServer(options = {}) {
   route('GET', '/api/users/:id', 'user.read', handleUserDetail);
 
   route('GET', '/api/reports', 'report.read', handleReportsList);
+  route('POST', '/api/reports/:id/suggest', 'report.suggest', handleReportsSuggest);
+  route('GET', '/api/reviews', 'review.read', handleReviewQueue);
 
   route('GET', '/api/tickets', 'ticket.read', handleTicketsList);
   route('GET', '/api/tickets/:id', 'ticket.read', handleTicketDetail);

@@ -1,8 +1,8 @@
 {
   "kind": "P3_STATIC_ONLY",
   "notice": "静态检查不代表数据库可执行；本 SQL 未在任何 Supabase 实例运行。",
-  "total": 263,
-  "passed": 263,
+  "total": 281,
+  "passed": 281,
   "failed": 0,
   "failed_items": [],
   "checks": [
@@ -98,6 +98,96 @@
     },
     {
       "name": "003 不含处置动作（warn/suspend/ban/dismiss 由产品 API 超管执行）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "003 队列回读自己的建议状态（双端同步），且不读别人的建议",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "003 队列仍不返回建议原文以外的敏感字段（detail/email/evidence）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 迁移存在且用显式 begin/commit",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 有 p4_mvp 前置依赖守卫（缺 mvp_review_item 直接失败，不静默降级）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 建议 RPC 存在且 security definer",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 建议 RPC 只给 support / super_admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 建议写进已有的 mvp_review_item（不新建第二份事实表）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 建议幂等：dedupe_key 含 report_id 与建议人 uid",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 建议 RPC 仍无处置权（不写 mvp_report）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 建议 RPC 拒绝已处置举报（防秋后改建议）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 建议 RPC 每次写审计（create / update 两分支）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 建议 RPC 不返回 email / detail / evidence",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 ops 队列 RPC 存在且只给 ops / super_admin",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 ops 队列不返回 detail / email / evidence",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 ops 队列 join 举报处置状态（双端一致）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 ops 队列仍无处置权",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 枚举重建覆盖 action（含两个建议动作）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "004 不碰 target_type 枚举（复用 report）",
       "ok": true,
       "detail": ""
     },
@@ -457,7 +547,7 @@
       "detail": ""
     },
     {
-      "name": "用户侧 RPC p3_close_ticket 以 auth.uid() 限定范围且未登录报 42501",
+      "name": "用户侧 RPC p3_my_tickets 以 auth.uid() 限定范围且未登录报 42501",
       "ok": true,
       "detail": ""
     },
@@ -467,17 +557,12 @@
       "detail": ""
     },
     {
-      "name": "用户侧 RPC p3_my_tickets 以 auth.uid() 限定范围且未登录报 42501",
+      "name": "用户侧 RPC p3_close_ticket 以 auth.uid() 限定范围且未登录报 42501",
       "ok": true,
       "detail": ""
     },
     {
       "name": "用户侧 RPC p3_reply_ticket 以 auth.uid() 限定范围且未登录报 42501",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_audit_query 只允许 super_admin",
       "ok": true,
       "detail": ""
     },
@@ -492,12 +577,12 @@
       "detail": ""
     },
     {
-      "name": "p3_support_reply 允许 support/super_admin（客服可用）",
+      "name": "p3_audit_query 只允许 super_admin",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "p3_support_ticket_detail 允许 support/super_admin（客服可用）",
+      "name": "p3_support_reply 允许 support/super_admin（客服可用）",
       "ok": true,
       "detail": ""
     },
@@ -507,27 +592,12 @@
       "detail": ""
     },
     {
-      "name": "p3_llm_usage_summary 允许 ops/super_admin（客服不可用）",
+      "name": "p3_support_ticket_detail 允许 support/super_admin（客服可用）",
       "ok": true,
       "detail": ""
     },
     {
       "name": "p3_ban_user 允许 ops/super_admin（客服不可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_export_llm_usage 允许 ops/super_admin（客服不可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_unban_user 允许 ops/super_admin（客服不可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_audit_query_self 允许 ops/super_admin（客服不可用）",
       "ok": true,
       "detail": ""
     },
@@ -542,6 +612,26 @@
       "detail": ""
     },
     {
+      "name": "p3_audit_query_self 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_set_model_config 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_unban_user 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_llm_usage_summary 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "p3_get_model_config 允许 ops/super_admin（客服不可用）",
       "ok": true,
       "detail": ""
@@ -552,7 +642,7 @@
       "detail": ""
     },
     {
-      "name": "p3_set_model_config 允许 ops/super_admin（客服不可用）",
+      "name": "p3_export_llm_usage 允许 ops/super_admin（客服不可用）",
       "ok": true,
       "detail": ""
     },

@@ -115,6 +115,17 @@
       <div id="roles-body"></div>
     </section>
 
+    <section class="panel" data-section="reviews" hidden>
+      <h2>举报复核队列</h2>
+      <p class="hint">这里展示客服提交的举报建议与举报当前处置状态——两者来自同一份数据（<code>mvp_review_item</code> / <code>mvp_report</code>），客服端看到的也是这一条，无需人工同步。本队列只读：警告 / 停权 / 封禁 / 驳回请继续在产品 API 的超管流程执行，本后台不能改举报状态。查看写 <code>review_queue_view</code> 审计。</p>
+      <form class="row" id="reviews-form">
+        <label>状态<select id="reviews-status"></select></label>
+        <button type="submit">刷新</button>
+      </form>
+      <div id="reviews-notice" class="notice err"></div>
+      <div id="reviews-body"></div>
+    </section>
+
     <section class="panel" data-section="audit" hidden>
       <h2>审计日志</h2>
       <p class="hint">全量审计仅 super_admin；「只看自己」ops 与 super_admin 都可用（数据库函数内硬约束
