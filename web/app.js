@@ -414,6 +414,8 @@ function profileContent() {
   const avatar = primary?._url || 'assets/zhixia.png';
   const name = p.display_name?.trim() || KB.displayName();
   const chips = (p.tags || []).map(t => `<span class="tag-chip static">${esc(t)}</span>`).join('');
+  /* 人类可读平台 ID（LP-######），来自 /api/me；演示/游客模式没有则不显示 */
+  const platformId = window.RealFlow?.state?.data?.me?.platformId || null;
   return `
     <div class="profile-grid">
       <div class="profile-col-main">
@@ -422,6 +424,7 @@ function profileContent() {
           <div>
             <h2 class="profile-name">${esc(name)}</h2>
             <div class="profile-sub">${p.city ? esc(p.city) + ' · ' : ''}${esc(p.occupation || '未填职业')}</div>
+            ${platformId ? `<div class="tiny muted" style="margin-top:2px">平台 ID：${esc(platformId)}</div>` : ''}
           </div>
           <button class="btn btn-soft btn-sm" id="pf-edit">编辑资料</button>
         </div>

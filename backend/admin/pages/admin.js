@@ -728,11 +728,13 @@
       notice('users-notice', '运维用户浏览默认关闭。设置 ADMIN_OPS_USER_BROWSING=1 才会开启（开启后 ops 将能看到 email / intro / expect）。', 'warn');
       return;
     }
+    var q = $('users-search') ? $('users-search').value.trim() : '';
     var page = Number($('users-page').value || 1);
-    api('/api/users?page=' + encodeURIComponent(page)).then(function (data) {
-      var html = '<table><thead><tr><th>id</th><th>邮箱</th><th>手机</th><th>注册时间</th><th>最近登录</th><th>已验证</th><th>封禁</th><th></th></tr></thead><tbody>';
+    var url = q ? '/api/users?q=' + encodeURIComponent(q) : '/api/users?page=' + encodeURIComponent(page);
+    api(url).then(function (data) {
+      var html = '<table><thead><tr><th>平台ID</th><th>id</th><th>邮箱</th><th>手机</th><th>注册时间</th><th>最近登录</th><th>已验证</th><th>封禁</th><th></th></tr></thead><tbody>';
       (data.users || []).forEach(function (user) {
-        html += '<tr><td><code>' + esc(user.id) + '</code></td><td>' + esc(user.email) + '</td><td>' + esc(user.phone)
+        html += '<tr><td><code>' + esc(user.platform_id || '—') + '</code></td><td><code>' + esc(user.id) + '</code></td><td>' + esc(user.email) + '</td><td>' + esc(user.phone)
           + '</td><td>' + esc(fmtTime(user.created_at)) + '</td><td>' + esc(fmtTime(user.last_sign_in_at))
           + '</td><td>' + (user.email_confirmed ? '是' : '否') + '</td><td>' + (user.banned ? '是' : '否') + '</td>'
           + '<td><button class="ghost" data-user="' + esc(user.id) + '">详情</button></td></tr>';
@@ -740,7 +742,7 @@
       html += '</tbody></table>';
       if (!data.users || !data.users.length) html = '<div class="empty">没有用户。</div>';
       $('users-body').innerHTML = html;
-      notice('users-notice', '列表审计：' + data.audited, 'warn');
+      notice('users-notice', '列表审计：' + data.audited + (data.note ? '｜' + data.note : ''), 'warn');
     }).catch(function (error) {
       $('users-body').innerHTML = '';
       notice('users-notice', notConnected(error));
@@ -760,6 +762,7 @@
       var user = data.user;
       var profile = user.profile || {};
       var html = '<dl class="kv">'
+        + '<dt>平台ID</dt><dd><code>' + esc(user.platform_id || '—') + '</code></dd>'
         + '<dt>user_id</dt><dd><code>' + esc(user.id) + '</code></dd>'
         + '<dt>邮箱（掩码）</dt><dd>' + esc(user.email) + '</dd>'
         + '<dt>封禁中</dt><dd>' + (user.banned ? '是' : '否') + '</dd>'
@@ -966,7 +969,7 @@
         + '<dt>处理人</dt><dd><code>' + esc(ticket.assigned_to || '-') + '</code></dd>'
         + '<dt>创建 / 更新</dt><dd>' + esc(fmtTime(ticket.created_at)) + ' / ' + esc(fmtTime(ticket.updated_at)) + '</dd>';
       if (data.user) {
-        html += '<dt>关联用户</dt><dd><code>' + esc(data.user.user_id) + '</code> ' + esc(data.user.email || '') + '</dd>';
+        html += '<dt>关联用户</dt><dd><code>' + esc(data.user.platform_id || '—') + '</code> · <code>' + esc(data.user.user_id) + '</code> ' + esc(data.user.email || '') + '</dd>';
         var profile = data.user.profile || {};
         html += '<dt>资料</dt><dd>intro: ' + esc(profile.intro || '-') + '<br>expect: ' + esc(profile.expect || '-') + '</dd>';
       }

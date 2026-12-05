@@ -506,6 +506,22 @@ function createFakeStore(options = {}) {
           ban: null,
         };
       },
+      // platform_id 来自产品表 mvp_app_user（service_role 只读）；替身给已知用户返回固定值。
+      // 模拟真实行为：查不到的 user_id 不出现在结果里（server.cjs 补 null）。
+      async platformIds(userIds) {
+        guard('users');
+        const out = {};
+        for (const id of (Array.isArray(userIds) ? userIds : [])) {
+          if (id === END_USER_ID) out[id] = 'LP-000042';
+        }
+        return out;
+      },
+      // 按平台 ID 反查 user_id；替身只认 END_USER_ID 的固定平台 ID。
+      async findByPlatformId(platformId) {
+        guard('users');
+        const pid = String(platformId || '').trim();
+        return pid === 'LP-000042' ? { user_id: END_USER_ID, platform_id: 'LP-000042' } : null;
+      },
     },
   };
 }

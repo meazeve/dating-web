@@ -293,6 +293,48 @@ function createStore({ supabaseUrl, secretKey, anonKey, contract, fetchImpl = fe
       async snapshot(accessToken, userId) {
         return rpc(contract.rpc.opsUserSnapshot, { p_user_id: userId }, accessToken);
       },
+      // platform_id 存在产品表 mvp_app_user（GoTrue 与 p3 快照 RPC 都不带它）。
+      // 这里用 service_role 只读批量取，返回 { user_id: platform_id } 映射；
+      // platform_id 非敏感、可公开。列/表未迁移（NotAvailableError）时优雅降级为空映射，
+      // 绝不让"平台 ID 未接入"拖垮用户列表/详情/工单主流程。
+      async platformIds(userIds) {
+        const ids = (Array.isArray(userIds) ? userIds : []).filter(Boolean);
+        if (!ids.length) return {};
+        let rows;
+        try {
+          rows = await serviceGet('/rest/v1/mvp_app_user', {
+            select: 'user_id,platform_id',
+            user_id: `in.(${ids.join(',')})`,
+          }, 'mvp_app_user');
+        } catch (error) {
+          if (error instanceof NotAvailableError) return {};
+          throw error;
+        }
+        const out = {};
+        for (const row of Array.isArray(rows) ? rows : []) {
+          if (row && row.user_id) out[row.user_id] = row.platform_id || null;
+        }
+        return out;
+      },
+      // 按平台 ID（LP-######）反查 user_id：运维「按平台 ID 搜索用户」用。
+      // platform_id 全局唯一，最多一条；列/表未迁移或未命中时返回 null（不抛错）。
+      async findByPlatformId(platformId) {
+        const pid = String(platformId || '').trim();
+        if (!pid) return null;
+        let rows;
+        try {
+          rows = await serviceGet('/rest/v1/mvp_app_user', {
+            select: 'user_id,platform_id',
+            platform_id: `eq.${pid}`,
+            limit: 1,
+          }, 'mvp_app_user');
+        } catch (error) {
+          if (error instanceof NotAvailableError) return null;
+          throw error;
+        }
+        const row = Array.isArray(rows) ? rows[0] : null;
+        return row && row.user_id ? { user_id: row.user_id, platform_id: row.platform_id || null } : null;
+      },
     },
   };
 }

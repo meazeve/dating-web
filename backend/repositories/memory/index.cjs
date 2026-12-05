@@ -57,12 +57,18 @@ function createMemoryRepositories(deps) {
     idempotency: new Map() // `${scope}|${key}|${userId}`
   };
 
-  const seq = { message: 0, dialogueMessage: 0, audit: 0 };
+  const seq = { message: 0, dialogueMessage: 0, audit: 0, platformId: 0 };
 
   const now = () => clock.now();
   const nowIso = () => iso(now());
   const clone = (value) => (value === undefined || value === null ? value : structuredClone(value));
   const uuid = () => require('node:crypto').randomUUID();
+
+  /**
+   * 人类可读平台 ID（LP-######），镜像 supabase/p4_mvp/007_platform_id.sql 的触发器：
+   * 前缀 LP- + 6 位零填充序号，序号来自自增计数器（并发安全在真实库由 sequence 保证）。
+   */
+  const nextPlatformId = () => `LP-${String((seq.platformId += 1)).padStart(6, '0')}`;
 
   /** 周键：ISO 周一（UTC）的 YYYY-MM-DD，与 backend/core/constants.cjs isoWeekKey 对齐。 */
   function requireWeekKey(value, field) {
@@ -263,6 +269,8 @@ function createMemoryRepositories(deps) {
       const role = 'user';
       const row = {
         userId,
+        // 平台 ID 在首次建行时分配（对齐 SQL 的 BEFORE INSERT 触发器），之后不变。
+        platformId: nextPlatformId(),
         email: normalizedEmail,
         role,
         status: 'active',

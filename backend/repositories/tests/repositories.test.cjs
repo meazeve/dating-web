@@ -75,6 +75,63 @@ test('users.ensureUser 幂等且不接受前端提权', async () => {
   assert.notEqual(hinted.role, 'admin');
 });
 
+test('users.ensureUser：首次建行分配平台 ID LP-######，幂等不换号，不同用户递增不同号', async () => {
+  const { repos } = makeRepos();
+  const first = await makeUser(repos, A, 'a@example.com');
+  assert.match(first.platformId, /^LP-\d{6}$/);
+
+  const again = await makeUser(repos, A, 'a2@example.com');
+  assert.equal(again.platformId, first.platformId, '重复 ensureUser 不得更换平台 ID');
+
+  const other = await makeUser(repos, B, 'b@example.com');
+  assert.match(other.platformId, /^LP-\d{6}$/);
+  assert.notEqual(other.platformId, first.platformId, '平台 ID 必须全局唯一');
+
+  const fetched = await repos.users.getUser(A);
+  assert.equal(fetched.platformId, first.platformId);
+});
+
+test('supabase map.user：platform_id 映射为 platformId；老库无该列时为 null', async () => {
+  const rowsByUser = {
+    [A]: {
+      user_id: A, platform_id: 'LP-000123', email: 'a@example.com', role: 'user',
+      status: 'active', review_status: 'not_required', review_reason: null,
+      deletion_requested_at: null, purge_after: null,
+      created_at: '2026-12-01T00:00:00.000Z', updated_at: '2026-12-01T00:00:00.000Z'
+    },
+    // 未迁移的老库：行里根本没有 platform_id 键。
+    [B]: {
+      user_id: B, email: 'b@example.com', role: 'user', status: 'active',
+      review_status: 'not_required', review_reason: null,
+      deletion_requested_at: null, purge_after: null,
+      created_at: '2026-12-01T00:00:00.000Z', updated_at: '2026-12-01T00:00:00.000Z'
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const filter = new URL(url).searchParams.get('user_id') || '';
+    const row = rowsByUser[filter.replace('eq.', '')] || null;
+    return { ok: true, text: async () => JSON.stringify(row ? [row] : []) };
+  };
+  try {
+    const repos = createRepositories({
+      driver: 'supabase',
+      env: { SUPABASE_URL: 'http://127.0.0.1:54321', SUPABASE_SERVICE_ROLE_KEY: 'test-key' },
+      logger: silentLogger,
+      clock: { now: () => new Date('2026-12-04T00:00:00.000Z') }
+    });
+    const withId = await repos.users.getUser(A);
+    assert.equal(withId.userId, A);
+    assert.equal(withId.platformId, 'LP-000123');
+
+    const withoutId = await repos.users.getUser(B);
+    assert.equal(withoutId.userId, B);
+    assert.equal(withoutId.platformId, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('profiles.saveProfile：乐观锁冲突返回 409 CONFLICT，版本号原子 +1', async () => {
   const { repos } = makeRepos();
   await makeUser(repos, A);

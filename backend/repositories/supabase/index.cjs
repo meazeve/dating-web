@@ -122,6 +122,9 @@ function createSupabaseRepositories(deps) {
       if (!row) return null;
       return {
         userId: row.user_id,
+        // 人类可读平台 ID（LP-######），由 007_platform_id.sql 的触发器分配；
+        // 非敏感、可公开，用于运维/客服口头与工单定位。老库未迁移时为 null。
+        platformId: row.platform_id === undefined ? null : row.platform_id,
         email: row.email,
         role: row.role,
         status: row.status,

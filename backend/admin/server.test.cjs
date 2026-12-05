@@ -715,6 +715,8 @@ test('工单详情是客服读用户信息的唯一入口，且数据库写 prof
   assert.ok(ctx.store.state.audit.some(row => row.action === 'profile_view'));
   // 详情里的用户信息由数据库 RPC 返回；本层不再做二次掩码，但绝不能带 metadata。
   assert.equal(detail.text.includes('must-not-leak'), false);
+  // 关联用户带人类可读平台 ID（LP-######），供客服口头定位。
+  assert.equal(detail.data.user.platform_id, 'LP-000042');
   // 客服不能通过用户接口绕过工单看用户。
   assert.equal((await call(`${ctx.support}/api/users/${IDS.END_USER_ID}`, { cookie: result.cookie })).status, 403);
 });
@@ -738,6 +740,8 @@ test('运维用户浏览默认关闭（503 未接入）；开启后详情走带 
   const list = await call(`${on.ops}/api/users`, { cookie: ops.cookie });
   assert.equal(list.status, 200);
   assert.equal(list.data.users[0].email, 'r***@e***.com');
+  // 列表每行带平台 ID（来自 mvp_app_user，GoTrue 不带它）。
+  assert.equal(list.data.users[0].platform_id, 'LP-000042');
   assert.equal(list.text.includes('real.user@example.com'), false);
   assert.equal(list.text.includes('must-not-leak'), false);
   // 列表没有数据库 RPC，只有服务端事件审计 —— 如实标注。
@@ -747,6 +751,7 @@ test('运维用户浏览默认关闭（503 未接入）；开启后详情走带 
   const detail = await call(`${on.ops}/api/users/${IDS.END_USER_ID}`, { cookie: ops.cookie });
   assert.equal(detail.status, 200);
   assert.equal(detail.data.user.profile.intro.length, 201);
+  assert.equal(detail.data.user.platform_id, 'LP-000042');
   assert.equal(detail.text.includes('must-not-leak'), false);
   // 详情走 p3_ops_user_snapshot，数据库写 profile_view 审计。
   const profileView = on.store.state.audit.find(row => row.action === 'profile_view');
@@ -757,6 +762,32 @@ test('运维用户浏览默认关闭（503 未接入）；开启后详情走带 
   assert.equal(missing.status, 404);
   const bad = await call(`${on.ops}/api/users/not-a-uuid`, { cookie: ops.cookie });
   assert.equal(bad.status, 400);
+});
+
+test('按平台 ID 搜索用户：命中返回单条（掩码一致），未命中返回空列表与提示，均写事件审计', async t => {
+  const ctx = await start({ config: { opsUserBrowsing: true } });
+  t.after(ctx.close);
+  const ops = await login(ctx.ops, 'ops@example.com');
+
+  const hit = await call(`${ctx.ops}/api/users?q=LP-000042`, { cookie: ops.cookie });
+  assert.equal(hit.status, 200);
+  assert.equal(hit.data.users.length, 1);
+  assert.equal(hit.data.users[0].id, IDS.END_USER_ID);
+  assert.equal(hit.data.users[0].platform_id, 'LP-000042');
+  // 搜索路径同样走 maskAuthUser：email 掩码、metadata 不泄露。
+  assert.equal(hit.data.users[0].email, 'r***@e***.com');
+  assert.equal(hit.text.includes('real.user@example.com'), false);
+  assert.equal(hit.text.includes('must-not-leak'), false);
+
+  const miss = await call(`${ctx.ops}/api/users?q=LP-999999`, { cookie: ops.cookie });
+  assert.equal(miss.status, 200);
+  assert.deepEqual(miss.data.users, []);
+  assert.ok(String(miss.data.note).includes('LP-999999'));
+
+  const qEvents = ctx.store.state.events.filter(
+    row => row.p_action === 'ops_user_list' && row.p_detail && row.p_detail.q
+  );
+  assert.deepEqual(qEvents.map(row => row.p_detail.q), ['LP-000042', 'LP-999999']);
 });
 
 // 防回归：RPC 返回的 email 已由数据库 private.p3_mask_email 脱敏，

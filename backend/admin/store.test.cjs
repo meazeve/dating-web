@@ -281,3 +281,51 @@ test('用户列表走 Supabase Auth Admin API（service_role）', async () => {
   assert.equal(seen.apikey, SECRET);
   assert.match(seen.url, /^\/auth\/v1\/admin\/users\?page=2&per_page=20$/);
 });
+
+test('平台 ID 走 service_role 只读 mvp_app_user：批量映射 + 反查；未迁移时优雅降级', async () => {
+  const seen = [];
+  await withServer(jsonHandler(({ req, res }) => {
+    seen.push({ url: req.url, apikey: req.headers.apikey });
+    if (decodeURIComponent(req.url).includes('platform_id=eq.')) {
+      res.end(JSON.stringify([{ user_id: 'u1', platform_id: 'LP-000042' }]));
+    } else {
+      res.end(JSON.stringify([
+        { user_id: 'u1', platform_id: 'LP-000042' },
+        { user_id: 'u2', platform_id: null },
+      ]));
+    }
+  }), async baseUrl => {
+    const store = createStoreFor(baseUrl);
+    // 批量映射：null 被过滤，platform_id 为 null 的行如实保留 null。
+    const map = await store.users.platformIds(['u1', 'u2', null]);
+    assert.deepEqual(map, { u1: 'LP-000042', u2: null });
+    // 空列表不发请求。
+    assert.deepEqual(await store.users.platformIds([]), {});
+    // 反查：platform_id 唯一，最多一条。
+    const found = await store.users.findByPlatformId('LP-000042');
+    assert.deepEqual(found, { user_id: 'u1', platform_id: 'LP-000042' });
+    // 空输入不发请求。
+    assert.equal(await store.users.findByPlatformId('  '), null);
+  });
+  assert.equal(seen.length, 2);
+  for (const entry of seen) assert.equal(entry.apikey, SECRET);
+  const first = decodeURIComponent(seen[0].url);
+  assert.match(first, /^\/rest\/v1\/mvp_app_user\?/);
+  assert.ok(first.includes('select=user_id,platform_id'));
+  assert.ok(first.includes('user_id=in.(u1,u2)'));
+  const second = decodeURIComponent(seen[1].url);
+  assert.ok(second.includes('platform_id=eq.LP-000042'));
+  assert.ok(second.includes('limit=1'));
+
+  // 表/列未迁移（NotAvailableError）→ 空映射 / null，绝不抛错拖垮 admin 页面。
+  for (const [status, code] of [[404, '42P01'], [400, '42703']]) {
+    await withServer(jsonHandler(({ res }) => {
+      res.statusCode = status;
+      res.end(JSON.stringify({ code, message: 'column platform_id does not exist' }));
+    }), async baseUrl => {
+      const store = createStoreFor(baseUrl);
+      assert.deepEqual(await store.users.platformIds(['u1']), {});
+      assert.equal(await store.users.findByPlatformId('LP-000042'), null);
+    });
+  }
+});

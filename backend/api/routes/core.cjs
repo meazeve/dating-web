@@ -123,6 +123,9 @@ async function getMe(ctx) {
   const consents = latestConsents(await ctx.repos.consents.list(ctx.userId));
   return {
     id: ctx.userId,
+    // 人类可读平台 ID（LP-######）：非敏感、可公开，供用户在「我的」页查看、
+    // 便于向客服/运维口头报出以定位账号。老库未迁移或仓储未回填时为 null。
+    platformId: pick(ctx.user, 'platformId', 'platform_id') || null,
     email: ctx.email || null,
     role: ctx.role,
     status: pick(ctx.user, 'status') || 'active',

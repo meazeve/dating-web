@@ -196,6 +196,20 @@ function createAdminServer(options = {}) {
     return false;
   }
 
+  // platform_id 补全：任何异常/未接入/store 不支持都返回空映射，绝不拖垮用户列表/详情/工单主流程。
+  // platform_id 非敏感、可公开；缺失时前端显示"—"。
+  async function safePlatformIds(userIds) {
+    const ids = (Array.isArray(userIds) ? userIds : []).filter(Boolean);
+    if (!ids.length) return {};
+    if (!store.users || typeof store.users.platformIds !== 'function') return {};
+    try {
+      const map = await store.users.platformIds(ids);
+      return map && typeof map === 'object' ? map : {};
+    } catch {
+      return {};
+    }
+  }
+
   // ---- 会话与授权 ----
 
   function getSession(req) {
@@ -809,17 +823,42 @@ function createAdminServer(options = {}) {
         message: '运维用户浏览默认关闭（见 README）。开启后 ops 将能看到 email / intro / expect。',
       });
     }
-    const page = Math.max(1, Number(url.searchParams.get('page') || 1) || 1);
     const perPage = Math.min(100, Math.max(1, Number(url.searchParams.get('per_page') || 50) || 50));
+    // 按平台 ID 搜索（?q=LP-000123）：先反查 user_id，再取单个用户。platform_id 唯一，最多一条。
+    const q = (url.searchParams.get('q') || '').trim();
+    if (q) {
+      const found = await store.users.findByPlatformId(q).catch(() => null);
+      const auditedQ = await recordEvent(session, 'ops_user_list', 'user', found ? found.user_id : null, { q });
+      const auditedNote = auditedQ ? 'p3_audit_event（服务端事件审计）' : '仅服务端 stderr 日志';
+      if (!found) {
+        return json(res, 200, {
+          page: 1, per_page: perPage, total: 0, users: [], audited: auditedNote,
+          note: `未找到平台 ID「${q}」对应的用户。`,
+        });
+      }
+      const authUser = await store.users.get(found.user_id).catch(() => null);
+      const masked = authUser ? maskAuthUser(authUser) : null;
+      const users = masked ? [{ ...masked, platform_id: found.platform_id }] : [];
+      return json(res, 200, {
+        page: 1, per_page: perPage, total: users.length, users, audited: auditedNote,
+        note: '按平台 ID 精确搜索；邮箱与手机号已掩码。',
+      });
+    }
+    const page = Math.max(1, Number(url.searchParams.get('page') || 1) || 1);
     const audited = await recordEvent(session, 'ops_user_list', 'user', null, { page, per_page: perPage });
     const { users, total } = await store.users.list(page, perPage);
+    // platform_id 来自产品表 mvp_app_user（GoTrue 不带它）；批量补全，取不到则为 null。
+    const platformMap = await safePlatformIds(users.map((u) => u && u.id));
     return json(res, 200, {
       page,
       per_page: perPage,
       total,
       // 这条路拿的是 Auth Admin API 的**原始**数据（数据库没脱敏过），
       // 所以这里必须自己脱敏 —— 与 handleUserDetail 的 RPC 路径相反，别搞混。
-      users: users.map(maskAuthUser),
+      users: users.map((u) => {
+        const masked = maskAuthUser(u);
+        return masked ? { ...masked, platform_id: (masked.id && platformMap[masked.id]) || null } : masked;
+      }),
       audited: audited ? 'p3_audit_event（服务端事件审计）' : '仅服务端 stderr 日志',
       note: '邮箱与手机号已掩码；不返回 user_metadata / app_metadata。',
     });
@@ -838,9 +877,13 @@ function createAdminServer(options = {}) {
     // p3_ops_user_snapshot：数据库在同事务写 profile_view 审计（这是它存在的理由）。
     const snapshot = await store.users.snapshot(session.accessToken, params.id);
     if (!snapshot || !snapshot.user_id) return json(res, 404, { error: 'not_found', message: '用户不存在' });
+    // platform_id 单独从 mvp_app_user 补（快照 RPC 不带它）；取不到则为 null，不影响主流程。
+    const platformMap = await safePlatformIds([snapshot.user_id]);
     return json(res, 200, {
       user: {
         id: snapshot.user_id,
+        // 人类可读平台 ID（LP-######），便于运维/客服口头定位；非敏感、可公开。
+        platform_id: platformMap[snapshot.user_id] || null,
         // ⚠️ email 已由数据库 private.p3_mask_email 脱敏（形如 ab***@outlook.com，域名完整），
         // super_admin 拿到的是明文（数据库按角色决定）。此处**不得再脱敏**：
         // 再套一层 maskEmail() 会把域名也掩掉，变成 r***@o***.com，客服/运维无法辨认域名。
@@ -873,12 +916,18 @@ function createAdminServer(options = {}) {
     if (!UUID_PATTERN.test(params.id)) return json(res, 400, { error: 'bad_request', message: 'id 格式不合法' });
     const detail = await store.tickets.detail(session.accessToken, params.id);
     if (!detail || !detail.ticket) return json(res, 404, { error: 'not_found', message: '工单不存在' });
+    // 工单关联用户补 platform_id（RPC 只带 user_id/email/profile），便于客服口头定位。
+    let user = detail.user || null;
+    if (user && user.user_id) {
+      const platformMap = await safePlatformIds([user.user_id]);
+      user = { ...user, platform_id: platformMap[user.user_id] || null };
+    }
     return json(res, 200, {
       ticket: detail.ticket,
       messages: Array.isArray(detail.messages) ? detail.messages : [],
       // ⚠️ user.email 已由数据库 private.p3_mask_email 脱敏（super_admin 拿明文），
       // 此处**不得再脱敏**。原因见 handleUserDetail 的注释。
-      user: detail.user || null,
+      user,
       allowed_next: allowedNext(detail.ticket.status),
       audited: '数据库已写 profile_view 审计',
     });

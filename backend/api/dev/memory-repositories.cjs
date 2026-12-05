@@ -53,6 +53,10 @@ function createMemoryRepositories(opts) {
   const clock = options.clock || (() => new Date());
   const iso = () => clock().toISOString();
 
+  // 人类可读平台 ID（LP-######），镜像 supabase/p4_mvp/007_platform_id.sql 的触发器。
+  let platformSeq = 0;
+  const nextPlatformId = () => `LP-${String((platformSeq += 1)).padStart(6, '0')}`;
+
   const users = new Map();
   const profiles = new Map();
   const sessions = new Map();
@@ -91,6 +95,7 @@ function createMemoryRepositories(opts) {
         const role = ['user', 'ops', 'admin'].includes(input.roleHint) ? input.roleHint : 'user';
         user = {
           userId,
+          platformId: nextPlatformId(),
           email: input.email || null,
           role,
           status: 'active',

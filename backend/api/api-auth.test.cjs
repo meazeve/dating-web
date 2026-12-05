@@ -48,6 +48,8 @@ test('Bearer token 校验：有效 200，无效 401 AUTH_INVALID', async () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.data.id, USER_A);
     assert.equal(res.body.data.email, 'user@example.com');
+    // 人类可读平台 ID（LP-######）：H5「我的」页展示、客服口头定位用。
+    assert.match(res.body.data.platformId, /^LP-\d{6}$/);
 
     res = await api.request('GET', '/api/me', { token: 'bad-token' });
     assert.equal(res.status, 401);
