@@ -253,6 +253,28 @@ const MODELS = Object.freeze({
     priceVerifiedAt: '2026-12-04',
   }),
 
+  // ── AMD Radeon 开发者平台（聚合端点）────────────────────────────────────
+  // 实测 Qwen3.8-Flash-Next 单轮 ~1s，明显快于智谱 glm-4-air；价格按平台未核价处理（cost_cny=null）。
+  'Qwen3.8-Flash-Next': Object.freeze({
+    id: 'Qwen3.8-Flash-Next',
+    provider: 'amd',
+    kind: 'chat',
+    pricing: Object.freeze({
+      type: 'flat',
+      cnyPerMillionTokens: null,
+      basis: 'unknown',
+      offPeakReference: null,
+    }),
+    priceCnyPerMillionTokens: null,
+    contextTokens: 262_144,
+    maxOutputTokens: 32_768,
+    dimensions: null,
+    concurrencyLimit: null,
+    tier: 'flash',
+    note: 'AMD Radeon 平台 Qwen3.8-Flash-Next，支持 JSON/结构化输出；价格未核价（cost_cny=null）',
+    priceVerifiedAt: null,
+  }),
+
   // ── DeepSeek：split 输入/输出分档 ────────────────────────────────────────
   // 计价一律按高峰价 + 缓存未命中（保守方向，见文件头说明）。
   'deepseek-flash': Object.freeze({
@@ -315,7 +337,7 @@ const DEPRECATED_MODEL_IDS = Object.freeze({
 });
 
 /** 已知 provider 名单（与 config.cjs 的 PROVIDERS 保持一致）。 */
-const KNOWN_PROVIDERS = Object.freeze(['zhipu', 'deepseek', 'local', 'qwen']);
+const KNOWN_PROVIDERS = Object.freeze(['zhipu', 'deepseek', 'local', 'qwen', 'amd']);
 
 /**
  * 错误分类的权威取值表。
@@ -428,6 +450,9 @@ function estimateCostBreakdown(modelId, promptTokens, completionTokens) {
   const pricing = spec.pricing;
 
   if (pricing.type === 'flat') {
+    if (pricing.cnyPerMillionTokens === null || pricing.cnyPerMillionTokens === undefined) {
+      return { type: 'flat', inputCny: null, outputCny: null, totalCny: null, basis: 'unpriced' };
+    }
     const inputCny = (prompt / 1_000_000) * pricing.cnyPerMillionTokens;
     const outputCny = (completion / 1_000_000) * pricing.cnyPerMillionTokens;
     return {

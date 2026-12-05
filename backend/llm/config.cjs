@@ -90,6 +90,19 @@ const PROVIDERS = Object.freeze({
     apiKeyRequired: false,
     defaultRoutes: Object.freeze({}),
   }),
+  // AMD Radeon 开发者平台（OpenAI 兼容聚合端点，提供 DeepSeek / Qwen / GLM 等）。
+  // 密钥只走环境变量 LLM_API_KEY_AMD，绝不入库。
+  amd: Object.freeze({
+    baseUrlEnv: 'AMD_BASE_URL',
+    apiKeyEnv: 'LLM_API_KEY_AMD',
+    defaultBaseUrl: 'https://developer.amd.com.cn/radeon/api/v1',
+    apiKeyRequired: true,
+    defaultRoutes: Object.freeze({
+      extract: 'Qwen3.8-Flash-Next',
+      dialogue: 'Qwen3.8-Flash-Next',
+      reason_card: 'Qwen3.8-Flash-Next',
+    }),
+  }),
 });
 
 /** provider 自身的端点路径（OpenAI 兼容）。 */
