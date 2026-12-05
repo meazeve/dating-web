@@ -134,7 +134,7 @@ function renderAuth(initialStatus) {
         <button class="btn btn-primary" id="auth-submit" type="submit">登录</button>
       </form>
       <p class="auth-note" id="auth-status" role="status" aria-live="polite"></p>
-      <p class="auth-note" style="margin-top:14px"><button class="text-link" id="auth-demo" type="button">浏览演示页面（user@example.com / user）</button></p>
+      <p class="auth-note" style="margin-top:14px"><button class="text-link" id="auth-demo" type="button">浏览演示页面（user@example.com / 123456）</button></p>
     </div></main>
     </div>
   </div>`;
@@ -219,7 +219,7 @@ function renderAuth(initialStatus) {
 }
 
 /* ---------- 演示/游客入口 ----------
- * "浏览演示页面" 按钮 → 进入演示登录态（user/user），所有读方法返回假数据、写方法静默。
+ * "浏览演示页面" 按钮 → 进入演示登录态（user@example.com/123456），所有读方法返回假数据、写方法静默。
  * boot() 里未登录也能进 home（游客态），不再强制跳登录页。
  * 需要身份的操作点 toast 提示 → renderAuth()。 */
 
