@@ -1,0 +1,28 @@
+{
+  "session_id": "",
+  "turn": 0,
+  "stage": "S",
+  "profile_draft": {
+    "version": 0,
+    "fields": {}
+  },
+  "dialogue_plan": {
+    "active_criteria": [],
+    "judged": {},
+    "topics_used": [],
+    "asked_presets": []
+  },
+  "judge_output": {
+    "extracted": [],
+    "judged": [],
+    "next_action": "",
+    "open_questions": [],
+    "intervention": null
+  },
+  "flags": {
+    "performance_risk": false,
+    "v_topics_covered": 0,
+    "unknown_count": 0
+  },
+  "_note": "每轮由编排器更新。profile_draft 只增不覆盖；矛盾进 open_questions。stage 推进规则：V 未覆盖 3 话题不得进 R。"
+}

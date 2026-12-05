@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "updated": "2026-12-05",
+  "note": "预设问题库。require=必问（前期覆盖），frequent=高频（破冰/冷场），probe=场景复核（表演性回答降档后用）。单轮最多注入 1 条，由 pick_context.py 按 stage 与已问记录挑选。category 为 frequent/probe 的条目可由 evolve.py 自进化追加。",
+  "questions": [
+    {
+      "id": "opening.001",
+      "text": "我问题会有点直接，先说好，不是考核，是我想省点双方的时间。你先说说最近在忙什么？",
+      "category": "opening",
+      "stage": "S",
+      "priority": 10,
+      "source": "外层表达指令·开场"
+    },
+    {
+      "id": "required.001",
+      "text": "如果想到五年后的生活，你脑子里有小孩的画面吗？",
+      "category": "required",
+      "stage": "V",
+      "priority": 10,
+      "maps": "C01",
+      "source": "criteria.json C01.probe"
+    },
+    {
+      "id": "required.002",
+      "text": "如果两个人不在一个城市，你觉得一个月见几次是能撑住的？",
+      "category": "required",
+      "stage": "V",
+      "priority": 9,
+      "maps": "C03",
+      "source": "criteria.json C03.probe"
+    },
+    {
+      "id": "required.003",
+      "text": "你理想中的结婚是什么样？一定要有仪式，还是两个人过好就行？",
+      "category": "required",
+      "stage": "V",
+      "priority": 8,
+      "maps": "C02",
+      "source": "criteria.json C02.probe"
+    },
+    {
+      "id": "frequent.001",
+      "text": "上个周末你是怎么过的？",
+      "category": "frequent",
+      "stage": "S",
+      "priority": 7,
+      "source": "topics.json T02.opener"
+    },
+    {
+      "id": "frequent.002",
+      "text": "最近有什么让你觉得挺有意思的事吗？多小都行。",
+      "category": "frequent",
+      "stage": "S",
+      "priority": 6,
+      "source": "topics.json T03.opener"
+    },
+    {
+      "id": "frequent.003",
+      "text": "你一个人吃饭的时候会认真做吗？还是随便对付。",
+      "category": "frequent",
+      "stage": "S",
+      "priority": 5,
+      "source": "topics.json T04.opener"
+    },
+    {
+      "id": "probe.001",
+      "text": "能给我个具体画面吗——上次你觉得'刚好够花'是什么时候？",
+      "category": "probe",
+      "stage": "V",
+      "priority": 9,
+      "source": "外层表达指令·台词示例（表演性回答复核）"
+    },
+    {
+      "id": "probe.002",
+      "text": "上一次闹别扭，是谁先开口的？后来那件事怎么过去的？",
+      "category": "probe",
+      "stage": "V",
+      "priority": 8,
+      "source": "criteria.json C19.probe"
+    },
+    {
+      "id": "probe.003",
+      "text": "周末你这边定了安排，对方临时说想改，你一般怎么处理？",
+      "category": "probe",
+      "stage": "X",
+      "priority": 8,
+      "source": "topics.json T23 冲突模拟"
+    }
+  ]
+}
