@@ -45,6 +45,10 @@ test('zhipu registry prices still match the verified single-price table (regress
 
 test('deepseek models are registered with peak, cache-miss split pricing', () => {
   assert.deepEqual(Object.keys(MODELS).sort(), [
+    'hy-role',
+    'hy3',
+    'hunyuan-role-latest',
+    'minimax-m2.7',
     'Qwen3.8-Flash-Next',
     'deepseek-flash',
     'deepseek-v4-pro',

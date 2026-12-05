@@ -112,6 +112,29 @@ const PROVIDERS = Object.freeze({
       reason_card: 'Qwen3.8-Flash-Next',
     }),
   }),
+  // 腾讯 TokenHub（OpenAI 兼容聚合端点）。key1/key2 各自有额度，故拆成两个 provider：
+  // tokenhub 可作主 provider 路由，tokenhub2 只用于故障转移链（同一批模型）。
+  tokenhub: Object.freeze({
+    baseUrlEnv: 'TOKENHUB_BASE_URL',
+    apiKeyEnv: 'LLM_API_KEY_TOKENHUB',
+    defaultBaseUrl: 'https://tokenhub.tencentmaas.com/v1',
+    apiKeyRequired: true,
+    defaultRoutes: Object.freeze({
+      extract: 'minimax-m2.7',
+      dialogue: 'minimax-m2.7',
+      dialogue_judge: 'minimax-m2.7',
+      dialogue_express: 'minimax-m2.7',
+      reason_card: 'minimax-m2.7',
+    }),
+  }),
+  tokenhub2: Object.freeze({
+    baseUrlEnv: 'TOKENHUB_BASE_URL',
+    apiKeyEnv: 'LLM_API_KEY_TOKENHUB2',
+    defaultBaseUrl: 'https://tokenhub.tencentmaas.com/v1',
+    apiKeyRequired: true,
+    // 只作为备用路由的第二个 key，不绑定任何用途的默认模型
+    defaultRoutes: Object.freeze({}),
+  }),
 });
 
 /** provider 自身的端点路径（OpenAI 兼容）。 */
@@ -635,9 +658,10 @@ function loadConfig(env = process.env, overrides = null, registry = []) {
     }
   }
 
-  // 跨 provider 故障转移：主 provider 超时/限流/5xx 时切到备用。
-  // 开关：LLM_FALLBACK_PROVIDER + LLM_FALLBACK_MODEL（都设了才生效）。
-  const fallback = resolveFallback(env, { known, specFor, providers });
+  // 跨 provider 故障转移：主 provider 超时/限流/5xx 时按顺序切换备用。
+  // 优先读 LLM_FALLBACK_CHAIN（逗号分隔 provider:model），否则回退单条
+  // LLM_FALLBACK_PROVIDER + LLM_FALLBACK_MODEL。
+  const { fallback, fallbacks } = resolveFallback(env, { known, specFor, providers });
 
   return {
     provider: defaultProvider,
@@ -651,32 +675,77 @@ function loadConfig(env = process.env, overrides = null, registry = []) {
     routes,
     routeSources,
     fallback,
+    fallbacks,
     endpoints: { ...ENDPOINTS },
   };
 }
 
+function resolveChainEntry(env, { known, specFor, providers }, raw) {
+  const text = String(raw).trim();
+  const sep = text.indexOf(':');
+  if (sep <= 0 || sep === text.length - 1) {
+    fail(
+      `LLM_FALLBACK_CHAIN entry ${JSON.stringify(text)} must be "provider:model" ` +
+        '(e.g. tokenhub:MiniMax-M2.7)'
+    );
+  }
+  const providerName = text.slice(0, sep).trim();
+  const modelId = text.slice(sep + 1).trim();
+  if (!known.has(providerName)) {
+    fail(`LLM_FALLBACK_CHAIN provider ${JSON.stringify(providerName)} is not known`);
+  }
+  const credentials = providers[providerName] || (() => {
+    const spec = specFor(providerName);
+    if (!spec) fail(`Unknown provider "${providerName}"`);
+    providers[providerName] = resolveCredentials(env, providerName, spec);
+    return providers[providerName];
+  })();
+  if (!credentials || !credentials.baseUrl) {
+    fail(`LLM_FALLBACK_CHAIN provider "${providerName}" has no usable credentials`);
+  }
+  return {
+    provider: providerName,
+    model: modelId,
+    baseUrl: credentials.baseUrl,
+    apiKey: credentials.apiKey,
+  };
+}
+
 /**
- * 解析备用路由：LLM_FALLBACK_PROVIDER + LLM_FALLBACK_MODEL。
- * 两者缺一或 provider 未配置 → 返回 null（不启用故障转移）。
- * @returns {null | {provider:string, model:string, baseUrl:string, apiKey:string}}
+ * 降级链：LLM_FALLBACK_CHAIN="provider:model,provider2:model2,..."
+ *   主路由失败（超时/限流/5xx/网络）后按顺序尝试，第一个成功即止。
+ * 兼容旧配置：无 chain 时用 LLM_FALLBACK_PROVIDER + LLM_FALLBACK_MODEL（单条）。
+ * @returns {{fallback: null|object, fallbacks: Array<object>}}
  */
-function resolveFallback(env, { known, specFor, providers }) {
+function resolveFallback(env, ctx) {
+  const { known, specFor, providers } = ctx;
+  const chainRaw = readString(env, 'LLM_FALLBACK_CHAIN');
+  if (chainRaw) {
+    const fallbacks = chainRaw
+      .split(',')
+      .map(part => part.trim())
+      .filter(Boolean)
+      .map(part => resolveChainEntry(env, ctx, part));
+    return { fallback: fallbacks[0] || null, fallbacks };
+  }
+
   const providerName = readString(env, 'LLM_FALLBACK_PROVIDER');
   const modelId = readString(env, 'LLM_FALLBACK_MODEL');
-  if (!providerName || !modelId) return null;
-  if (!known.has(providerName)) return null;
+  if (!providerName || !modelId) return { fallback: null, fallbacks: [] };
+  if (!known.has(providerName)) return { fallback: null, fallbacks: [] };
   const spec = specFor(providerName);
-  if (!spec) return null;
+  if (!spec) return { fallback: null, fallbacks: [] };
   if (!providers[providerName]) {
     try {
       providers[providerName] = resolveCredentials(env, providerName, spec);
     } catch (_) {
-      return null;
+      return { fallback: null, fallbacks: [] };
     }
   }
   const credentials = providers[providerName];
-  if (!credentials || !credentials.baseUrl) return null;
-  return { provider: providerName, model: modelId, baseUrl: credentials.baseUrl, apiKey: credentials.apiKey };
+  if (!credentials || !credentials.baseUrl) return { fallback: null, fallbacks: [] };
+  const single = { provider: providerName, model: modelId, baseUrl: credentials.baseUrl, apiKey: credentials.apiKey };
+  return { fallback: single, fallbacks: [single] };
 }
 
 /**

@@ -515,29 +515,39 @@ function createClient(config, deps = {}) {
           userId,
         });
       } catch (primaryError) {
-        // 跨 provider 故障转移：主 provider 超时/限流/5xx/网络失败时，切到备用试一次。
-        const fb = config.fallback;
+        // 跨 provider 故障转移：按 LLM_FALLBACK_CHAIN 顺序尝试备用，第一个成功即止。
         const failoverKinds = ['timeout', 'rate_limited', 'server_error', 'network'];
-        const canFailover = fb && fb.provider && fb.model
-          && fb.provider !== route.provider
-          && failoverKinds.includes(primaryError && primaryError.kind);
-        if (!canFailover) throw primaryError;
-        const fbRoute = { provider: fb.provider, model: fb.model, baseUrl: fb.baseUrl, apiKey: fb.apiKey };
-        const fbBody = Object.assign({}, body, { model: fb.model });
-        try {
-          result = await call({
-            purpose,
-            kind: 'chat',
-            route: fbRoute,
-            body: fbBody,
-            requestId,
-            userId,
-          });
-          effectiveRoute = fbRoute;
-        } catch (fallbackError) {
-          // 备用也失败：抛出主错误（保留原始原因），并标注已尝试备用
-          if (fallbackError && typeof fallbackError === 'object') {
-            fallbackError.failoverAttempted = true;
+        if (!failoverKinds.includes(primaryError && primaryError.kind)) throw primaryError;
+        const chain = Array.isArray(config.fallbacks) && config.fallbacks.length
+          ? config.fallbacks
+          : (config.fallback ? [config.fallback] : []);
+        const candidates = chain.filter(fb => fb && fb.provider && fb.model && fb.provider !== route.provider);
+        if (!candidates.length) throw primaryError;
+        let lastFallbackError = null;
+        let recovered = false;
+        for (const fb of candidates) {
+          const fbRoute = { provider: fb.provider, model: fb.model, baseUrl: fb.baseUrl, apiKey: fb.apiKey };
+          const fbBody = Object.assign({}, body, { model: fb.model });
+          try {
+            result = await call({
+              purpose,
+              kind: 'chat',
+              route: fbRoute,
+              body: fbBody,
+              requestId,
+              userId,
+            });
+            effectiveRoute = fbRoute;
+            recovered = true;
+            break;
+          } catch (fallbackError) {
+            lastFallbackError = fallbackError;
+          }
+        }
+        if (!recovered) {
+          // 全部备用也失败：抛出主错误（保留原始原因），并标注已尝试备用
+          if (lastFallbackError && typeof lastFallbackError === 'object') {
+            lastFallbackError.failoverAttempted = true;
           }
           throw primaryError;
         }
@@ -545,8 +555,8 @@ function createClient(config, deps = {}) {
       const { json, attempts, latencyMs } = result;
 
       const choice = Array.isArray(json.choices) ? json.choices[0] : null;
-      const content = choice && choice.message ? choice.message.content : undefined;
-      if (typeof content !== 'string') {
+      const rawContent = choice && choice.message ? choice.message.content : undefined;
+      if (typeof rawContent !== 'string') {
         throw await recordShapeError({
           purpose,
           route,
@@ -559,6 +569,10 @@ function createClient(config, deps = {}) {
           message: 'chat response is missing choices[0].message.content',
         });
       }
+      // TokenHub 的推理型模型会把思维链写进正文（<think>…</think>），不能直接展示给用户。
+      const content = /^tokenhub/.test(effectiveRoute.provider)
+        ? rawContent.replace(/^\s*<think>[\s\S]*?(<\/think>|$)/i, '').trim()
+        : rawContent;
 
       const tokens = await recordSuccess({
         purpose,

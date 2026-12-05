@@ -275,6 +275,65 @@ const MODELS = Object.freeze({
     priceVerifiedAt: null,
   }),
 
+  // ── 腾讯 TokenHub（OpenAI 兼容；两个 key 各自额度，故配两个 provider）────
+  // 未核价：价格按平台未公布处理（cost_cny=null）。
+  'minimax-m2.7': Object.freeze({
+    id: 'minimax-m2.7',
+    provider: 'tokenhub',
+    kind: 'chat',
+    pricing: Object.freeze({ type: 'flat', cnyPerMillionTokens: null, basis: 'unknown', offPeakReference: null }),
+    priceCnyPerMillionTokens: null,
+    contextTokens: 128 * 1024,
+    maxOutputTokens: null,
+    dimensions: null,
+    concurrencyLimit: null,
+    tier: 'chat',
+    note: '腾讯 TokenHub MiniMax-M2.7；价格未核价（cost_cny=null）',
+    priceVerifiedAt: null,
+  }),
+  'hy-role': Object.freeze({
+    id: 'hy-role',
+    provider: 'tokenhub',
+    kind: 'chat',
+    pricing: Object.freeze({ type: 'flat', cnyPerMillionTokens: null, basis: 'unknown', offPeakReference: null }),
+    priceCnyPerMillionTokens: null,
+    contextTokens: 128 * 1024,
+    maxOutputTokens: null,
+    dimensions: null,
+    concurrencyLimit: null,
+    tier: 'chat',
+    note: '腾讯 TokenHub Hy-Role；价格未核价（cost_cny=null）',
+    priceVerifiedAt: null,
+  }),
+  'hunyuan-role-latest': Object.freeze({
+    id: 'hunyuan-role-latest',
+    provider: 'tokenhub',
+    kind: 'chat',
+    pricing: Object.freeze({ type: 'flat', cnyPerMillionTokens: null, basis: 'unknown', offPeakReference: null }),
+    priceCnyPerMillionTokens: null,
+    contextTokens: 128 * 1024,
+    maxOutputTokens: null,
+    dimensions: null,
+    concurrencyLimit: null,
+    tier: 'chat',
+    note: '腾讯 TokenHub Hy-Role-Latest；价格未核价（cost_cny=null）',
+    priceVerifiedAt: null,
+  }),
+  'hy3': Object.freeze({
+    id: 'hy3',
+    provider: 'tokenhub',
+    kind: 'chat',
+    pricing: Object.freeze({ type: 'flat', cnyPerMillionTokens: null, basis: 'unknown', offPeakReference: null }),
+    priceCnyPerMillionTokens: null,
+    contextTokens: 128 * 1024,
+    maxOutputTokens: null,
+    dimensions: null,
+    concurrencyLimit: null,
+    tier: 'chat',
+    note: '腾讯 TokenHub Hy3；价格未核价（cost_cny=null）',
+    priceVerifiedAt: null,
+  }),
+
   // ── DeepSeek：split 输入/输出分档 ────────────────────────────────────────
   // 计价一律按高峰价 + 缓存未命中（保守方向，见文件头说明）。
   'deepseek-flash': Object.freeze({
@@ -337,7 +396,7 @@ const DEPRECATED_MODEL_IDS = Object.freeze({
 });
 
 /** 已知 provider 名单（与 config.cjs 的 PROVIDERS 保持一致）。 */
-const KNOWN_PROVIDERS = Object.freeze(['zhipu', 'deepseek', 'local', 'qwen', 'amd']);
+const KNOWN_PROVIDERS = Object.freeze(['zhipu', 'deepseek', 'local', 'qwen', 'amd', 'tokenhub', 'tokenhub2']);
 
 /**
  * 错误分类的权威取值表。

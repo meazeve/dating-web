@@ -949,6 +949,27 @@ test('跨 provider 故障转移：主 provider 429 时切到备用并返回内�
   assert.ok(fetchImpl.calls.some(c => String(c.url).includes('developer.amd.com.cn')), '应请求了备用端点');
 });
 
+test('故障转移链：按 LLM_FALLBACK_CHAIN 顺序尝试，第一个 key 额度耗尽时切到第二个 key', async () => {
+  const fetchImpl = fakeFetch((callNo, url, options) => {
+    if (String(url).includes('bigmodel.cn')) return jsonResponse({ error: { message: 'rate limited' } }, 429);
+    const headers = options.headers || {};
+    const auth = String(headers.Authorization || headers.authorization || '');
+    if (auth.includes('key1')) return jsonResponse({ error: { message: 'quota exhausted' } }, 429);
+    return jsonResponse(chatPayload({ model: 'minimax-m2.7' }));
+  });
+  const { client, config } = makeClient({
+    LLM_FALLBACK_CHAIN: 'tokenhub:hy-role,tokenhub2:minimax-m2.7,amd:Qwen3.8-Flash-Next',
+    LLM_API_KEY_TOKENHUB: 'key1-abc',
+    LLM_API_KEY_TOKENHUB2: 'key2-def',
+    LLM_API_KEY_AMD: 'amd-test-key',
+  }, { fetchImpl });
+  assert.equal(config.fallbacks.length, 3);
+  const result = await client.chat({ purpose: 'dialogue', messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(result.provider, 'tokenhub2');
+  assert.equal(result.model, 'minimax-m2.7');
+  assert.ok(fetchImpl.calls.some(c => c.url.includes('tencentmaas')), '应请求 TokenHub 端点');
+});
+
 test('未配置备用时不启用故障转移，主 provider 失败直接抛错', async () => {
   const fetchImpl = fakeFetch(() => jsonResponse({ error: { message: 'rate limited' } }, 429));
   const { client } = makeClient({}, { fetchImpl });
