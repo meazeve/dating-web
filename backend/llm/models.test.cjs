@@ -55,9 +55,9 @@ test('deepseek models are registered with peak, cache-miss split pricing', () =>
     'glm-4-flashx-250414',
     'glm-4-plus',
     // 腾讯 TokenHub
+    'hunyuan-role-latest',
     'hy-role',
     'hy3',
-    'hunyuan-role-latest',
     'minimax-m2.7',
     // 千问（百炼）
     'qwen3.7-plus',
