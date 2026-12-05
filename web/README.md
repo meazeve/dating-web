@@ -17,7 +17,7 @@
 
 | 页面 id | 接口 |
 |---|---|
-| `login` / `register`（登录页内切换） | Supabase Auth（`KB.signInWithPassword` / `KB.signUp`），成功后进入 `home` |
+| `login` / `register`（登录页内切换） | Supabase Auth（`KB.signInWithPassword` / `KB.signUp`），成功后进入 `home`。**Confirm email 已关闭，注册即登录**（无需点确认邮件）；三种验证模式见 `docs/注册与邮箱验证.md`。登录页另有「忘记密码」入口、`me` 页有「修改密码」入口 |
 | `home` | `GET /api/home`（资料、当前匹配、约会上/待反馈、未读通知） |
 | `matching` / `no-candidate` / `match-error` | `GET /api/matches/current` 轮询；`POST /api/matching/run` 仅在开发模式面板可用 |
 | `recommendation` / `match-detail` | `GET /api/matches/:id`（候选卡最小投影、理由、判据、对话摘要） |
@@ -74,7 +74,9 @@ python -m http.server 8801
 2. 在 `config.local.js` 填写：
    - `url`：本地栈 `http://127.0.0.1:54321` 或测试项目 URL；
    - `publishableKey`：**本地 anon / publishable key**，不是 service_role；
-   - `DATING_API_BASE`：产品 API，默认 `http://127.0.0.1:8787`。
+   - `DATING_API_BASE`：产品 API，默认 `http://127.0.0.1:8787`；**生产部署用同源 `'/'`**（`dating-web` 由 Node 服务同源反代到产品 API）。
+
+Supabase SDK 走**本地 `vendor/supabase.js`**（`vendor/` 内的 UMD 副本），不依赖外部 CDN，离线/内网也能加载。
 
 3. 也可用页面参数临时覆盖（不落盘）：
 

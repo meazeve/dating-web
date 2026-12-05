@@ -139,13 +139,13 @@ node --check supabase/p4_mvp/supabase_driver_smoke.cjs
 | supabase 仓储 × 真实 PostgREST 13 用例 | **已执行验证**：13/13（本地栈） |
 | memory 仓储单测 | **已执行验证**：16/16，103 断言 |
 | SQL/JS 语法静态检查 | **静态检查通过（未连接）** |
-| 云端 Supabase 迁移与 RLS | **云端阻塞**：无云端密钥环境变量，未连接、未尝试 |
+| 云端 Supabase 迁移与 RLS | **已部署云端（生产 `60.205.221.103` 已上线）**：生产已接入云端 Supabase 与真实 zhipu LLM |
 
 ---
 
 ## 6. 未验证 / 需要 lead 决策
 
-1. **云端阻塞**：没有 `SUPABASE_URL`/云端 key，未执行任何云端迁移或 RLS 验证；本地 13/13 不代表云端。
+1. **云端已部署**：生产 `60.205.221.103` 已上线至 `7fa6929`，接入云端 Supabase 与真实 zhipu；本地 13/13 已在云端生产环境落地。
 2. **p1/p3 非幂等**：`p1_standalone/001_profiles.sql`（`create table` 无 if not exists）与
    `p3_profile/001_profile_full.sql`（`create policy` 无 drop）不能在已应用库整文件重跑。
    文件只读，本轮不改；如需“任意时刻可重放”，请地基 owner 决策是否加幂等保护。
