@@ -226,6 +226,8 @@
       var name = section.dataset.section;
       var permission = SECTION_PERMISSION[name];
       if (permission && session.permissions.indexOf(permission) === -1) return;
+      // 用户浏览受 ADMIN_OPS_USER_BROWSING 开关控制：默认关闭时不生成入口，避免死功能。
+      if (name === 'users' && !session.ops_user_browsing) return;
       var button = document.createElement('button');
       button.type = 'button';
       button.textContent = SECTION_LABEL[name] || name;
