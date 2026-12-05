@@ -1844,9 +1844,9 @@
       <div class="onboard-chat" role="log" aria-label="AI 分身对话">${chat || '<p class="small muted">开始聊聊你自己吧。</p>'}</div>
       ${ob.error && ob.session ? chatInline(chatErrorCopy(ob.error)) : ''}
       <div class="onboard-composer">
-        <textarea class="textarea" id="onboard-input" maxlength="2000" rows="1" aria-label="输入消息" placeholder="输入消息…">${esc(ob.draft || '')}</textarea>
+        <textarea class="textarea" id="onboard-input" maxlength="2000" rows="1" aria-label="输入消息" placeholder="${canConfirm ? '资料已整理好，请点上方「确认资料并进入匹配池」' : '输入消息…'}" ${canConfirm ? 'disabled' : ''}>${esc(ob.draft || '')}</textarea>
         <div class="row" style="gap:10px">
-          <button class="btn btn-primary" id="onboard-send" ${ob.sending ? 'disabled' : ''}>${ob.sending ? '正在整理…' : '发送'}</button>
+          <button class="btn btn-primary" id="onboard-send" ${(ob.sending || canConfirm) ? 'disabled' : ''}>${ob.sending ? '正在整理…' : (canConfirm ? '请先确认资料' : '发送')}</button>
           ${ob.lastClientMessageId ? '<button class="btn btn-outline" id="onboard-retry" ' + (ob.sending ? 'disabled' : '') + '>重试上一条</button>' : ''}
         </div>
       </div>
@@ -1936,6 +1936,10 @@
 
   async function sendOnboardMessage(retryId) {
     const ob = onboardState();
+    if (ob.session && ob.session.state === 'S4_confirm') {
+      toast('资料已整理好，请点「确认资料并进入匹配池」');
+      return;
+    }
     const input = document.getElementById('onboard-input');
     const content = retryId ? ob.lastContent : (input ? input.value.trim() : '');
     if (!content) return toast('先写点内容再发送');
