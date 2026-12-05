@@ -151,6 +151,9 @@ function createSupabaseRepositories(deps) {
         genderPreference: row.gender_preference || [],
         tags: row.tags || [],
         onboardingCompleted: row.onboarding_completed,
+        // 入池准入：p1_profiles 没有独立 admitted 列，onboarding_completed=true 只在
+        // p4_confirm_onboarding 校验准入通过后写入，因此可等价作为 admitted 真源。
+        admitted: row.onboarding_completed === true,
         profileVersion: row.profile_version,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
