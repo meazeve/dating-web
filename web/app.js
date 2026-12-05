@@ -104,9 +104,6 @@ function shell(s) {
     ? `<div class="real-banner ${esc(state.banner.kind || '')}" role="status">${esc(state.banner.text)}${state.banner.action ? ` <button class="text-link" data-banner-action>${esc(state.banner.action)}</button>` : ''}</div>`
     : '';
   const KB = window.KB || {};
-  const guestChip = KB.guestMode && !window.DEMO_MODE
-    ? `<button class="guest-demo-chip" data-guest-demo title="用演示账号 user@example.com / user 进入演示模式">演示</button>`
-    : '';
   return `<div class="phone site-shell ${s.tab ? 'has-tab' : 'no-tab'}" data-screen="${s.id}">
     <aside class="site-side">
       <div class="side-brand">Match</div>
@@ -114,7 +111,7 @@ function shell(s) {
       <div class="side-foot">${esc(KB.displayName())}</div>
     </aside>
     <div class="site-main">
-      <header class="site-topbar">${s.back ? `<button class="back-button" data-back aria-label="返回">${ICON('back', 21)}</button>` : ''}<span class="nav-title">${esc(title)}</span>${demoTag}${guestChip}</header>
+      <header class="site-topbar">${s.back ? `<button class="back-button" data-back aria-label="返回">${ICON('back', 21)}</button>` : ''}<span class="nav-title">${esc(title)}</span>${demoTag}</header>
       <main class="phone-content ${s.id === 'login' ? 'login-content' : ''}">${banner}${s.html()}</main>
     </div>
   </div>`;
@@ -135,7 +132,9 @@ function renderAuth(initialStatus) {
         <div><label class="field-label" for="auth-account">邮箱</label><input class="field" id="auth-account" type="email" autocomplete="email" required></div>
         <div><label class="field-label" for="auth-pass">密码</label><input class="field" id="auth-pass" type="password" autocomplete="current-password" minlength="6" required></div>
         <button class="btn btn-primary" id="auth-submit" type="submit">登录</button>
-      </form><p class="auth-note" id="auth-status" role="status" aria-live="polite"></p>
+      </form>
+      <p class="auth-note" id="auth-status" role="status" aria-live="polite"></p>
+      <p class="auth-note" style="margin-top:14px"><button class="text-link" id="auth-demo" type="button">浏览演示页面（user@example.com / user）</button></p>
     </div></main>
     </div>
   </div>`;
@@ -213,6 +212,7 @@ function renderAuth(initialStatus) {
     finally { submit.disabled = false; }
   };
   authNotice();
+  document.getElementById('auth-demo')?.addEventListener('click', () => enterDemoMode('login-page-link'));
   if (initialStatus) status.textContent = initialStatus;
   /* SDK 懒加载完成后刷新提示（加载中 → 成功/失败），登录页不会一直转圈 */
   KB.onSdkChange = () => { if (document.querySelector('.auth-shell')) renderAuth(); };
@@ -525,11 +525,6 @@ function render() {
 }
 
 document.addEventListener('click', e => {
-  if (e.target.closest('[data-guest-demo]')) {
-    enterDemoMode('guest-chip-click');
-    state.banner = null;
-    return;
-  }
   if (e.target.closest('[data-banner-action]')) {
     if (state.banner && state.banner.action === '去登录') {
       renderAuth();
