@@ -609,6 +609,10 @@
     notice('roles-notice', '');
     fillSelect($('grant-role'), session.known_roles);
     fillSelect($('revoke-role'), session.known_roles);
+    // 授予 / 撤销是 role.write（仅超管）。ops 只能看列表：隐藏表单，避免提交后才吃 403。
+    var canWriteRole = session.permissions.indexOf('role.write') !== -1;
+    if ($('role-grant-form')) $('role-grant-form').hidden = !canWriteRole;
+    if ($('role-revoke-form')) $('role-revoke-form').hidden = !canWriteRole;
     api('/api/roles').then(function (data) {
       var html = '<table><thead><tr><th>user_id</th><th>角色</th><th>授予原因</th><th>授予时间</th><th>撤销时间</th></tr></thead><tbody>';
       (data.roles || []).forEach(function (row) {
@@ -668,7 +672,17 @@
   function loadAudit() {
     notice('audit-notice', '');
     fillSelect($('audit-action'), AUDIT_ACTIONS, '全部');
-    var scope = $('audit-scope') ? $('audit-scope').value : 'all';
+    // 全量审计是 audit.read_all（仅超管）。ops 只有 audit.read_self：
+    // 去掉「全量」选项并强制 self，否则首次进 tab 必吃 403。
+    var scopeSel = $('audit-scope');
+    if (scopeSel && session.permissions.indexOf('audit.read_all') === -1) {
+      var allOpt = scopeSel.querySelector('option[value="all"]');
+      if (allOpt) {
+        if (scopeSel.value === 'all') scopeSel.value = 'self';
+        allOpt.remove();
+      }
+    }
+    var scope = scopeSel ? scopeSel.value : 'all';
     var limit = Number($('audit-limit').value || 100);
     var action = $('audit-action').value;
     var query = '?limit=' + encodeURIComponent(limit) + (action ? '&action=' + encodeURIComponent(action) : '');
