@@ -338,13 +338,13 @@ window.KB = {
 };
 
 /* ---------- 演示账号系统 ----------
- * 当 Supabase SDK 不可用（网络/配置问题）时，提供 user / user 演示身份。
+ * 当 Supabase SDK 不可用（网络/配置问题）时，提供 user@example.com / user 演示身份。
  * 所有读方法返回假/空数据，写方法静默（不报错也不落库）。
  * 用户可浏览所有公开页面、看到"还没有...快来..."的占位；
  * 点到需要身份的写操作时 toast 提示演示模式。
  * 登录成功后自动切换回真实 KB。 */
 const DEMO_USER = {
-  session: { user: { id: 'demo-user', email: 'user', aud: 'demo', role: 'authenticated' }, access_token: 'demo-token' },
+  session: { user: { id: 'demo-user', email: 'user@example.com', aud: 'demo', role: 'authenticated' }, access_token: 'demo-token' },
   profile: {
     user_id: 'demo-user', display_name: '小演', gender: 'female', city: '上海',
     occupation: '设计师', tags: ['散步', '看展', '摄影'],
