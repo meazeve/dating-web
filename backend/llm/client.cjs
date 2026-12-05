@@ -503,14 +503,46 @@ function createClient(config, deps = {}) {
       if (options.extraBody) Object.assign(body, options.extraBody);
 
       const path = endpoints.chat;
-      const { json, attempts, latencyMs } = await call({
-        purpose,
-        kind: 'chat',
-        route,
-        body,
-        requestId,
-        userId,
-      });
+      let result;
+      let effectiveRoute = route;
+      try {
+        result = await call({
+          purpose,
+          kind: 'chat',
+          route,
+          body,
+          requestId,
+          userId,
+        });
+      } catch (primaryError) {
+        // 跨 provider 故障转移：主 provider 超时/限流/5xx/网络失败时，切到备用试一次。
+        const fb = config.fallback;
+        const failoverKinds = ['timeout', 'rate_limited', 'server_error', 'network'];
+        const canFailover = fb && fb.provider && fb.model
+          && fb.provider !== route.provider
+          && failoverKinds.includes(primaryError && primaryError.kind);
+        if (!canFailover) throw primaryError;
+        const fbRoute = { provider: fb.provider, model: fb.model, baseUrl: fb.baseUrl, apiKey: fb.apiKey };
+        const fbBody = Object.assign({}, body, { model: fb.model });
+        try {
+          result = await call({
+            purpose,
+            kind: 'chat',
+            route: fbRoute,
+            body: fbBody,
+            requestId,
+            userId,
+          });
+          effectiveRoute = fbRoute;
+        } catch (fallbackError) {
+          // 备用也失败：抛出主错误（保留原始原因），并标注已尝试备用
+          if (fallbackError && typeof fallbackError === 'object') {
+            fallbackError.failoverAttempted = true;
+          }
+          throw primaryError;
+        }
+      }
+      const { json, attempts, latencyMs } = result;
 
       const choice = Array.isArray(json.choices) ? json.choices[0] : null;
       const content = choice && choice.message ? choice.message.content : undefined;
@@ -530,7 +562,7 @@ function createClient(config, deps = {}) {
 
       const tokens = await recordSuccess({
         purpose,
-        route,
+        route: effectiveRoute,
         path,
         json,
         attempts,
@@ -541,8 +573,8 @@ function createClient(config, deps = {}) {
 
       return {
         content,
-        model: json.model || route.model,
-        provider: route.provider,
+        model: json.model || effectiveRoute.model,
+        provider: effectiveRoute.provider,
         requestId,
         finishReason: choice.finish_reason === undefined ? null : choice.finish_reason,
         usage: tokens,

@@ -626,6 +626,10 @@ function loadConfig(env = process.env, overrides = null, registry = []) {
     }
   }
 
+  // 跨 provider 故障转移：主 provider 超时/限流/5xx 时切到备用。
+  // 开关：LLM_FALLBACK_PROVIDER + LLM_FALLBACK_MODEL（都设了才生效）。
+  const fallback = resolveFallback(env, { known, specFor, providers });
+
   return {
     provider: defaultProvider,
     providers,
@@ -637,8 +641,33 @@ function loadConfig(env = process.env, overrides = null, registry = []) {
     allowUnregisteredModels,
     routes,
     routeSources,
+    fallback,
     endpoints: { ...ENDPOINTS },
   };
+}
+
+/**
+ * 解析备用路由：LLM_FALLBACK_PROVIDER + LLM_FALLBACK_MODEL。
+ * 两者缺一或 provider 未配置 → 返回 null（不启用故障转移）。
+ * @returns {null | {provider:string, model:string, baseUrl:string, apiKey:string}}
+ */
+function resolveFallback(env, { known, specFor, providers }) {
+  const providerName = readString(env, 'LLM_FALLBACK_PROVIDER');
+  const modelId = readString(env, 'LLM_FALLBACK_MODEL');
+  if (!providerName || !modelId) return null;
+  if (!known.has(providerName)) return null;
+  const spec = specFor(providerName);
+  if (!spec) return null;
+  if (!providers[providerName]) {
+    try {
+      providers[providerName] = resolveCredentials(env, providerName, spec);
+    } catch (_) {
+      return null;
+    }
+  }
+  const credentials = providers[providerName];
+  if (!credentials || !credentials.baseUrl) return null;
+  return { provider: providerName, model: modelId, baseUrl: credentials.baseUrl, apiKey: credentials.apiKey };
 }
 
 /**

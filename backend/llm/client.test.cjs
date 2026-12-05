@@ -932,3 +932,28 @@ test('预算类开关不能通过 override 注入（只允许 provider 与 route
     /overrides may only contain/
   );
 });
+
+test('跨 provider 故障转移：主 provider 429 时切到备用并返回内容', async () => {
+  const fetchImpl = fakeFetch((callNo, url) => {
+    if (String(url).includes('bigmodel.cn')) return jsonResponse({ error: { message: 'rate limited' } }, 429);
+    return jsonResponse(chatPayload({ model: 'Qwen3.8-Flash-Next' }));
+  });
+  const { client } = makeClient({
+    LLM_FALLBACK_PROVIDER: 'amd',
+    LLM_FALLBACK_MODEL: 'Qwen3.8-Flash-Next',
+    LLM_API_KEY_AMD: 'amd-test-key',
+  }, { fetchImpl });
+  const result = await client.chat({ purpose: 'dialogue', messages: [{ role: 'user', content: 'hi' }] });
+  assert.equal(result.content, 'hello');
+  assert.equal(result.provider, 'amd');
+  assert.ok(fetchImpl.calls.some(c => String(c.url).includes('developer.amd.com.cn')), '应请求了备用端点');
+});
+
+test('未配置备用时不启用故障转移，主 provider 失败直接抛错', async () => {
+  const fetchImpl = fakeFetch(() => jsonResponse({ error: { message: 'rate limited' } }, 429));
+  const { client } = makeClient({}, { fetchImpl });
+  await assert.rejects(
+    () => client.chat({ purpose: 'dialogue', messages: [{ role: 'user', content: 'hi' }] }),
+    err => err.kind === 'rate_limited'
+  );
+});
