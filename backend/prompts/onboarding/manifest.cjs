@@ -10,7 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PROMPT_VERSION = 'onboarding-prompts-2.0.0';
+const PROMPT_VERSION = 'onboarding-prompts-2.0.1';
 
 const TEMPLATE_FILES = Object.freeze({
   system: '00_system.md',
