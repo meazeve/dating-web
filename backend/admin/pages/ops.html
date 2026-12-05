@@ -11,7 +11,7 @@
 
 <div id="login" class="login-wrap">
   <h1>运维后台</h1>
-  <p class="hint">需要 ops 或 super_admin 角色。权限在服务端与数据库 RPC 双重校验。</p>
+  <p class="hint">需要运维或超管权限才能登录。</p>
   <div id="login-notice" class="notice err"></div>
   <form id="login-form">
     <label>邮箱<input type="email" id="email" autocomplete="username" required></label>
@@ -37,7 +37,8 @@
 
     <section class="panel" data-section="model" hidden>
       <h2>模型配置</h2>
-      <p class="hint">数据来自 <code>llm_model_config</code> 表（<code>p3_get_model_config</code>）。表内不存任何密钥。</p>
+      <p class="hint">在这里给每个用途档位指定使用哪家模型。这里不保存任何密钥。</p>
+      <details class="hint"><summary>技术详情</summary>数据来自 <code>llm_model_config</code> 表（<code>p3_get_model_config</code>）。</details>
       <div id="model-notice" class="notice warn"></div>
       <div id="model-body"></div>
       <div id="model-effective"></div>
@@ -55,9 +56,8 @@
 
     <section class="panel" data-section="providers" hidden>
       <h2>提供商注册表（中转站）</h2>
-      <p class="hint">数据来自 <code>llm_provider_registry</code> 表（<code>p3_get/set_provider_registry</code>）。
-        密钥绝不入库、绝不回显，只走环境变量 <code>LLM_API_KEY_&lt;NAME&gt;</code>；
-        base_url 可留空回退 <code>LLM_BASE_URL_&lt;NAME&gt;</code>；proxy 只存注册表。</p>
+      <p class="hint">登记可用的模型服务商（含中转站）。密钥只放在服务器环境变量里，这里永不保存、永不显示。</p>
+      <details class="hint"><summary>技术详情</summary>数据来自 <code>llm_provider_registry</code> 表（<code>p3_get/set_provider_registry</code>）。密钥走环境变量 <code>LLM_API_KEY_&lt;NAME&gt;</code>；base_url 可留空回退 <code>LLM_BASE_URL_&lt;NAME&gt;</code>；proxy 只存注册表。</details>
       <form class="row" id="provider-form">
         <label>name（小写/数字/下划线）<input id="provider-name" required maxlength="60" placeholder="openrouter"></label>
         <label>base_url（可留空）<input id="provider-base-url" maxlength="300" placeholder="api.example.com/v1"></label>
@@ -72,7 +72,8 @@
 
     <section class="panel" data-section="usage" hidden>
       <h2>LLM 用量与成本</h2>
-      <p class="hint">预算未封顶，这里只统计已花费金额。数据来自 <code>p3_llm_usage_summary</code>。</p>
+      <p class="hint">预算未设上限，这里只统计已经花掉的钱。</p>
+      <details class="hint"><summary>技术详情</summary>数据来自 <code>p3_llm_usage_summary</code>。</details>
       <form class="row" id="usage-form">
         <label>统计窗口（天）<input id="usage-days" type="number" min="1" max="365" value="30"></label>
         <button type="submit">刷新</button>
@@ -84,7 +85,8 @@
 
     <section class="panel" data-section="bans" hidden>
       <h2>用户封禁</h2>
-      <p class="hint">所有变更由数据库写入 <code>user_ban</code> / <code>user_unban</code> 审计。</p>
+      <p class="hint">封禁与解封都会自动留痕，可追溯是谁、什么原因操作的。</p>
+      <details class="hint"><summary>技术详情</summary>所有变更由数据库写入 <code>user_ban</code> / <code>user_unban</code> 审计。</details>
       <form class="row" id="ban-form">
         <label>user_id<input id="ban-user" required placeholder="uuid"></label>
         <label>原因（必填）<input id="ban-reason" required maxlength="500"></label>
@@ -102,7 +104,8 @@
 
     <section class="panel" data-section="roles" hidden>
       <h2>角色管理</h2>
-      <p class="hint">授予 / 撤销仅 super_admin 可用，且不能改自己的角色。变更由数据库写入 <code>role_grant</code> / <code>role_revoke</code> 审计。</p>
+      <p class="hint">只有超管能授予或撤销角色，且不能修改自己的角色。每次变更都会自动留痕。</p>
+      <details class="hint"><summary>技术详情</summary>变更由数据库写入 <code>role_grant</code> / <code>role_revoke</code> 审计。</details>
       <form class="row" id="role-grant-form">
         <label>user_id<input id="grant-user" required placeholder="uuid"></label>
         <label>角色<select id="grant-role"></select></label>
@@ -121,7 +124,8 @@
 
     <section class="panel" data-section="reviews" hidden>
       <h2>举报复核队列</h2>
-      <p class="hint">这里展示客服提交的举报建议与举报当前处置状态——两者来自同一份数据（<code>mvp_review_item</code> / <code>mvp_report</code>），客服端看到的也是这一条，无需人工同步。本队列只读：警告 / 停权 / 封禁 / 驳回请继续在产品 API 的超管流程执行，本后台不能改举报状态。查看写 <code>review_queue_view</code> 审计。</p>
+      <p class="hint">这里显示客服提交的处理建议和举报当前状态，和客服端是同一份数据，无需人工同步。本队列只读：警告、停权、封禁、驳回仍由超管在执行处置时完成，这里不能直接改举报状态。</p>
+      <details class="hint"><summary>技术详情</summary>数据来自 <code>mvp_review_item</code> / <code>mvp_report</code>；查看写 <code>review_queue_view</code> 审计。</details>
       <form class="row" id="reviews-form">
         <label>状态<select id="reviews-status"></select></label>
         <button type="submit">刷新</button>
@@ -132,8 +136,8 @@
 
     <section class="panel" data-section="audit" hidden>
       <h2>审计日志</h2>
-      <p class="hint">全量审计仅 super_admin；「只看自己」ops 与 super_admin 都可用（数据库函数内硬约束
-        <code>actor_id = 你的 uid</code>，无法查他人）。</p>
+      <p class="hint">全量日志只有超管能看；「只看自己」运维和超管都能用，且只能查到你自己的操作。</p>
+      <details class="hint"><summary>技术详情</summary>「只看自己」在数据库函数内硬约束 <code>actor_id = 你的 uid</code>，无法查他人。</details>
       <form class="row" id="audit-form">
         <label>范围<select id="audit-scope"><option value="all">全量（仅超管）</option><option value="self">只看我自己的操作</option></select></label>
         <label>条数<input id="audit-limit" type="number" min="1" max="1000" value="100"></label>
@@ -146,8 +150,8 @@
 
     <section class="panel" data-section="users" hidden>
       <h2>用户浏览（默认关闭）</h2>
-      <p class="hint">详情走 <code>p3_ops_user_snapshot</code>（数据库同事务写 <code>profile_view</code> 审计）；
-        列表没有对应 RPC，只有服务端事件审计。开启后 ops 将能看到 email / intro / expect。</p>
+      <p class="hint">默认关闭。开启后运维可以看到用户的邮箱、自我介绍和择偶偏好，每次查看都会自动留痕。</p>
+      <details class="hint"><summary>技术详情</summary>详情走 <code>p3_ops_user_snapshot</code>（同事务写 <code>profile_view</code> 审计）；列表无对应 RPC，只有服务端事件审计。</details>
       <form class="row" id="users-form">
         <label>页码<input id="users-page" type="number" min="1" value="1"></label>
         <button type="submit">加载</button>
@@ -159,7 +163,7 @@
 
     <section class="panel" data-section="tickets" hidden>
       <h2>工单（仅 super_admin 可见）</h2>
-      <p class="hint">数据库层工单 RPC 的角色数组是 support / super_admin，ops 无权。</p>
+      <p class="hint">工单处理由客服和超管负责，运维没有查看权限。</p>
       <form class="row" id="tickets-form">
         <label>状态<select id="tickets-status"></select></label>
         <button type="submit">刷新</button>
