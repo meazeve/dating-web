@@ -766,7 +766,9 @@ function createSupabaseRepositories(deps) {
           bioText: profile.bioText,
           expectText: profile.expectText,
           tags: profile.tags,
-          profileVersion: profile.profileVersion
+          profileVersion: profile.profileVersion,
+          // 入池准入：仅匹配引擎消费，对外投影不下发
+          admitted: profile.admitted === true
         }));
     }
   };
