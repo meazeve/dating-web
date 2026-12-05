@@ -135,6 +135,14 @@ const PROVIDERS = Object.freeze({
     // 只作为备用路由的第二个 key，不绑定任何用途的默认模型
     defaultRoutes: Object.freeze({}),
   }),
+  tokenhub3: Object.freeze({
+    baseUrlEnv: 'TOKENHUB_BASE_URL',
+    apiKeyEnv: 'LLM_API_KEY_TOKENHUB3',
+    defaultBaseUrl: 'https://tokenhub.tencentmaas.com/v1',
+    apiKeyRequired: true,
+    // 第三个 key，同样只用于故障转移链
+    defaultRoutes: Object.freeze({}),
+  }),
 });
 
 /** provider 自身的端点路径（OpenAI 兼容）。 */

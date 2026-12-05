@@ -396,7 +396,7 @@ const DEPRECATED_MODEL_IDS = Object.freeze({
 });
 
 /** 已知 provider 名单（与 config.cjs 的 PROVIDERS 保持一致）。 */
-const KNOWN_PROVIDERS = Object.freeze(['zhipu', 'deepseek', 'local', 'qwen', 'amd', 'tokenhub', 'tokenhub2']);
+const KNOWN_PROVIDERS = Object.freeze(['zhipu', 'deepseek', 'local', 'qwen', 'amd', 'tokenhub', 'tokenhub2', 'tokenhub3']);
 
 /**
  * 错误分类的权威取值表。
