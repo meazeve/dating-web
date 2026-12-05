@@ -11,7 +11,7 @@
 
 <div id="login" class="login-wrap">
   <h1>客服后台</h1>
-  <p class="hint">需要 support 或 super_admin 角色。权限在服务端与数据库 RPC 双重校验。</p>
+  <p class="hint">需要客服或超管权限才能登录。</p>
   <div id="login-notice" class="notice err"></div>
   <form id="login-form">
     <label>邮箱<input type="email" id="email" autocomplete="username" required></label>
@@ -34,8 +34,8 @@
   <main>
     <div id="global-notice" class="notice err"></div>
     <div class="notice info">
-      客服权限范围：处理工单、查看工单关联用户的信息（每次查看都在数据库写 <code>profile_view</code> 审计）。
-      不能改角色、不能改模型配置、不能看用量、不能导出数据、不能浏览用户列表——这些接口在服务端按角色拒绝。
+      客服权限范围：处理工单、查看工单关联用户的信息（每次查看都会自动留痕）。
+      不能改角色、不能改模型配置、不能看用量、不能导出数据、不能浏览用户列表——这些操作客服没有权限。
     </div>
 
     <section class="panel">
@@ -54,7 +54,7 @@
         <label>状态<select id="reports-status"></select></label>
         <button type="submit">刷新</button>
       </form>
-      <div class="notice warn">客服可查看举报并写处理建议（写入复核队列）；警告 / 停权 / 封禁 / 驳回仍由超管执行，本后台不能改举报状态。建议状态会实时回显在这里，ops 端看到的是同一条建议。查看写 <code>report_queue_view</code>，建议写 <code>report_suggest_create/update</code> 审计。</div>
+      <div class="notice warn">你可以查看举报，并填写处理建议；警告、临时停权、封禁、驳回这些处置由超管执行，本后台不能直接改举报状态。你提交的建议会实时显示在这里，运维同事看到的是同一条建议。你的每次查看和提交都会自动留痕，无需手动记录。</div>
       <div id="reports-notice" class="notice err"></div>
       <div id="reports-body"></div>
       <form class="row" id="suggest-form" hidden>
