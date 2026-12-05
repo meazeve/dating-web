@@ -695,10 +695,60 @@ function createOnboardingEngine(options = {}) {
 
     const requestHash = messageRequestHash({ userId, sessionId, content: text, intent: intent || null });
 
-    const replay = await phase('idempotency.get', () => lookupIdempotent(userId, clientMessageId, requestHash));
-    if (replay) { emitTiming(); return { ...replay, replayed: true }; }
+    /* 快路径：仓储支持 beginTurn 时，幂等查+读会话/消息/草稿+写用户消息合并成 1 次 RPC */
+    const fastPath = typeof onboarding.beginTurn === 'function' && typeof onboarding.finishTurn === 'function';
+    let bundle;
+    let draft;
+    let draftVersion;
+    let saved = null;
+    if (fastPath) {
+      let began;
+      try {
+        began = await phase('beginTurn', () => onboarding.beginTurn({ userId, sessionId, clientMessageId, content: text, intent: intent || null, requestHash }));
+      } catch (error) {
+        throw wrapError(error, 'UPSTREAM_DB');
+      }
+      if (began && began.replay) { emitTiming(); return { ...began.replay, replayed: true }; }
+      bundle = { session: began.session, messages: began.messages || [] };
+      const rawDraft = began.draft || null;
+      const rawFields = (rawDraft && (rawDraft.fields || rawDraft.fields_jsonb)) || null;
+      const rawQuestions = (rawDraft && (rawDraft.openQuestions || rawDraft.open_questions)) || [];
+      draft = {
+        versionNo: Number(rawDraft && (rawDraft.versionNo ?? rawDraft.version_no)) || 0,
+        fields: fieldsUtil.normalizeFields(rawFields),
+        openQuestions: Array.isArray(rawQuestions) ? rawQuestions.filter(item => typeof item === 'string') : []
+      };
+      draftVersion = (draft.versionNo || 0) + 1;
+      saved = began.userMessage || null;
+    } else {
+      const replay = await phase('idempotency.get', () => lookupIdempotent(userId, clientMessageId, requestHash));
+      if (replay) { emitTiming(); return { ...replay, replayed: true }; }
 
-    const bundle = await phase('loadBundle', () => loadBundle(userId, sessionId));
+      bundle = await phase('loadBundle', () => loadBundle(userId, sessionId));
+
+      try {
+        saved = await phase('appendMessage.user', () => onboarding.appendMessage({
+          sessionId,
+          userId,
+          role: 'user',
+          content: text,
+          clientMessageId,
+          intent: intent || null,
+          extractedFields: {}
+        }));
+      } catch (error) {
+        if (error && (error.code === 'CONFLICT' || error.code === 'IDEMPOTENCY_CONFLICT')) {
+          const prior = await phase('idempotency.get', () => lookupIdempotent(userId, clientMessageId, requestHash));
+          if (prior) { emitTiming(); return { ...prior, replayed: true }; }
+        }
+        throw wrapError(error, 'UPSTREAM_DB');
+      }
+      void saved;
+
+      draft = await loadDraft(userId, sessionId);
+      draftVersion = draft.versionNo + 1;
+    }
+
     const effective = effectiveState(bundle.session);
 
     if (stateMachine.isTerminal(effective.state)) {
@@ -716,28 +766,6 @@ function createOnboardingEngine(options = {}) {
       bundle.messages.filter(message => message.role === 'user').length
     );
     const turnCount = priorTurns + 1;
-
-    let saved;
-    try {
-      saved = await phase('appendMessage.user', () => onboarding.appendMessage({
-        sessionId,
-        userId,
-        role: 'user',
-        content: text,
-        clientMessageId,
-        intent: intent || null,
-        extractedFields: {}
-      }));
-    } catch (error) {
-      if (error && (error.code === 'CONFLICT' || error.code === 'IDEMPOTENCY_CONFLICT')) {
-        const prior = await phase('idempotency.get', () => lookupIdempotent(userId, clientMessageId, requestHash));
-        if (prior) { emitTiming(); return { ...prior, replayed: true }; }
-      }
-      throw wrapError(error, 'UPSTREAM_DB');
-    }
-
-    const draft = await loadDraft(userId, sessionId);
-    const draftVersion = draft.versionNo + 1;
 
     const boundary = detectBoundary(text);
     const skipped = detectSkip(text);
@@ -877,21 +905,23 @@ function createOnboardingEngine(options = {}) {
       overrides.set(sessionId, { ...(overrideOf(sessionId) || {}), sensitiveNotified: true });
     }
 
-    const savedDraftVersion = await phase('saveDraft', () => saveDraft(userId, sessionId, draftVersion, mergedFields, openQuestions));
-
-    let agentMessage;
-    try {
-      agentMessage = await phase('appendMessage.agent', () => onboarding.appendMessage({
-        sessionId,
-        userId,
-        role: 'agent',
-        content: finalReply,
-        clientMessageId: null,
-        intent: transition.forced ? 'forced_confirm' : 'onboarding_reply',
-        extractedFields: {}
-      }));
-    } catch (error) {
-      throw wrapError(error, 'UPSTREAM_DB');
+    let savedDraftVersion = draftVersion;
+    let agentMessage = null;
+    if (!fastPath) {
+      savedDraftVersion = await phase('saveDraft', () => saveDraft(userId, sessionId, draftVersion, mergedFields, openQuestions));
+      try {
+        agentMessage = await phase('appendMessage.agent', () => onboarding.appendMessage({
+          sessionId,
+          userId,
+          role: 'agent',
+          content: finalReply,
+          clientMessageId: null,
+          intent: transition.forced ? 'forced_confirm' : 'onboarding_reply',
+          extractedFields: {}
+        }));
+      } catch (error) {
+        throw wrapError(error, 'UPSTREAM_DB');
+      }
     }
 
     // 只回传本次变化过的字段（附带 quote 作为证据；这是本人会话，允许）
@@ -911,7 +941,7 @@ function createOnboardingEngine(options = {}) {
 
     const view = buildSessionView(bundle.session, { state: nextState, turnCount }, mergedFields, modes.get(sessionId));
     const result = {
-      message: mapMessage(agentMessage),
+      message: agentMessage ? mapMessage(agentMessage) : null,
       reply: finalReply,
       session: view,
       state: view.state,
@@ -938,7 +968,32 @@ function createOnboardingEngine(options = {}) {
       replayed: false
     };
 
-    await phase('idempotency.put', () => storeIdempotent(userId, clientMessageId, requestHash, result));
+    if (fastPath) {
+      let fin;
+      try {
+        fin = await phase('finishTurn', () => onboarding.finishTurn({
+          userId,
+          sessionId,
+          clientMessageId,
+          requestHash,
+          versionNo: draft.versionNo,
+          fields: fieldsUtil.buildConfirmPayload(mergedFields),
+          openQuestions,
+          agentContent: finalReply,
+          result
+        }));
+      } catch (error) {
+        throw wrapError(error, 'UPSTREAM_DB');
+      }
+      result.message = fin && fin.agentMessage ? fin.agentMessage : result.message;
+      const finVersion = fin && (typeof fin.draftVersion === 'number' ? fin.draftVersion : (fin.draftVersion && fin.draftVersion.versionNo));
+      if (Number.isFinite(finVersion) && finVersion > 0) {
+        result.draftVersion = finVersion;
+        result.draft.versionNo = finVersion;
+      }
+    } else {
+      await phase('idempotency.put', () => storeIdempotent(userId, clientMessageId, requestHash, result));
+    }
     emitTiming();
     return result;
   }

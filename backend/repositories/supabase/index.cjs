@@ -769,8 +769,19 @@ function createSupabaseRepositories(deps) {
   };
 
   // ---------------- onboarding ----------------
-  function sessionBundle(sessionRow, messageRows, draftRow) {
-    return {
+  /* 把 p4_onboarding_* RPC 抛出的业务异常（P0001 + 消息标记）映射成仓储错误码 */
+  function mapTurnError(err) {
+    if (!(err instanceof shared.RepositoryError)) return err;
+    const msg = String((err.details && err.details.message) || err.message || '');
+    if (/idempotency_conflict/.test(msg)) return repoError('IDEMPOTENCY_CONFLICT', '幂等键被用于不同请求', err.details);
+    if (/draft_version_conflict/.test(msg)) return repoError('CONFLICT', '草稿版本冲突', err.details);
+    if (/state_invalid/.test(msg)) return repoError('CONFLICT', '会话已结束', err.details);
+    if (/not_found/.test(msg)) return repoError('NOT_FOUND', '会话不存在', err.details);
+    if (/forbidden/.test(msg)) return repoError('FORBIDDEN', '无权访问该会话', err.details);
+    return err;
+  }
+
+  function sessionBundle(sessionRow, messageRows, draftRow) {    return {
       session: map.session(sessionRow),
       messages: (messageRows || []).map(map.message),
       draft: map.draft(draftRow)
@@ -806,6 +817,63 @@ function createSupabaseRepositories(deps) {
         selectOne('onboarding_profile_draft', { user_id: `eq.${userId}`, select: '*' })
       ]);
       return sessionBundle(session, messages || [], draft);
+    },
+
+    /* 单轮合并：begin（幂等+读+写用户消息）→ 引擎调 LLM → finish（写草稿+分身消息+幂等） */
+    async beginTurn({ userId, sessionId, clientMessageId, content, intent, requestHash } = {}) {
+      requireUuid(userId, 'userId');
+      requireUuid(sessionId, 'sessionId');
+      requireUuid(clientMessageId, 'clientMessageId');
+      requireString(content, 'content', { min: 1, max: constants.LIMITS.DB_MESSAGE_MAX_CHARS });
+      requireString(requestHash, 'requestHash', { min: 1, max: 128 });
+      let payload;
+      try {
+        payload = await rpc('p4_onboarding_begin_turn', {
+          p_user_id: userId,
+          p_session_id: sessionId,
+          p_client_message_id: clientMessageId,
+          p_content: content,
+          p_intent: optionalString(intent, 'intent', { max: 120 }) || null,
+          p_request_hash: requestHash
+        });
+      } catch (err) {
+        throw mapTurnError(err);
+      }
+      const out = Array.isArray(payload) ? payload[0] : payload;
+      if (!out) throw repoError('UPSTREAM_DB', '单轮开始返回为空');
+      if (out.replay) return { replay: out.replay };
+      return {
+        session: map.session(out.session),
+        messages: (out.messages || []).map(map.message),
+        draft: map.draft(out.draft),
+        userMessage: map.message(out.userMessage)
+      };
+    },
+
+    async finishTurn({ userId, sessionId, clientMessageId, requestHash, versionNo, fields, openQuestions, agentContent, result } = {}) {
+      requireUuid(userId, 'userId');
+      requireUuid(sessionId, 'sessionId');
+      requireUuid(clientMessageId, 'clientMessageId');
+      requireString(requestHash, 'requestHash', { min: 1, max: 128 });
+      requireString(agentContent, 'agentContent', { min: 1, max: constants.LIMITS.DB_MESSAGE_MAX_CHARS });
+      let payload;
+      try {
+        payload = await rpc('p4_onboarding_finish_turn', {
+          p_user_id: userId,
+          p_session_id: sessionId,
+          p_client_message_id: clientMessageId,
+          p_request_hash: requestHash,
+          p_version_no: versionNo === undefined || versionNo === null ? null : Number(versionNo),
+          p_fields: isPlainObject(fields) ? fields : {},
+          p_open_questions: Array.isArray(openQuestions) ? openQuestions : [],
+          p_agent_content: agentContent,
+          p_result: result
+        });
+      } catch (err) {
+        throw mapTurnError(err);
+      }
+      const out = Array.isArray(payload) ? payload[0] : payload;
+      return { draftVersion: out && out.draftVersion, agentMessage: out && map.message(out.agentMessage) };
     },
 
     async listMessages({ sessionId, afterMessageId, limit } = {}) {
