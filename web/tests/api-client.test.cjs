@@ -192,6 +192,29 @@ test('createDatingApi 收敛路径与 consent 别名（ai_agent → ai_dialogue�
   assert.deepEqual(JSON.parse(fetchFn.calls[2].body), { clientMessageId: 'c-1', content: '你好', intent: 'self_intro' });
 });
 
+test('per-request timeoutMs 真正生效：慢请求按请求级预算，不被客户端默认超时打断', async () => {
+  const fetchFn = recorder(() => new Promise(resolve => {
+    setTimeout(() => resolve(jsonResponse(200, envelope({ ok: 1 }))), 90);
+  }));
+  /* 客户端默认 20ms，请求级 400ms：只有请求级预算生效才能成功 */
+  const client = makeClient(fetchFn, { timeoutMs: 20 });
+  const data = await client.get('/api/home', { timeoutMs: 400 });
+  assert.deepEqual(data, { ok: 1 });
+});
+
+test('AI 分身对话两个接口用 45s 预算（不被 15s 默认值中断）', async () => {
+  const fetchFn = recorder(() => new Promise(resolve => {
+    setTimeout(() => resolve(jsonResponse(200, envelope({ message: { id: 'm-1' } }))), 90);
+  }));
+  const client = makeClient(fetchFn, { timeoutMs: 20 });
+  const api = createDatingApi(client);
+  const sent = await api.sendMessage('s1', '你好', { clientMessageId: 'c-1' });
+  const confirmed = await api.confirmOnboarding('s1', { draftVersion: 1 });
+  assert.deepEqual(sent, { message: { id: 'm-1' } });
+  assert.deepEqual(confirmed, { message: { id: 'm-1' } });
+  assert.equal(fetchFn.calls.length, 2);
+});
+
 test('默认 base 为 127.0.0.1:8787（无窗口环境）', async () => {
   const fetchFn = recorder(() => jsonResponse(200, envelope({})));
   const api = createApiClient({ fetch: fetchFn, token: null });

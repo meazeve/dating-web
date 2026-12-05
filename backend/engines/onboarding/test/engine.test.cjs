@@ -117,6 +117,25 @@ test('重复 clientMessageId：重放上次结果，不重复写用户消息', a
   assert.equal(h.repos.debug.userMessages(started.session.id).length, 1);
 });
 
+test('同一 clientMessageId 换内容：409 IDEMPOTENCY_CONFLICT（请求指纹不同）', async () => {
+  const h = createHarness();
+  const started = await h.engine.startSession({ userId: USER });
+  const id = h.nextId();
+
+  await h.send(started.session.id, '我叫阿岚', { clientMessageId: id });
+  await assert.rejects(
+    () => h.send(started.session.id, '我叫阿岚，住杭州', { clientMessageId: id }),
+    err => err.code === 'IDEMPOTENCY_CONFLICT' && err.http === 409
+  );
+
+  /* 落库的幂等行必须是 64 位 hex 指纹 + int 状态（mvp_idempotency.status 是 int） */
+  const row = h.repos.debug.state.idempotency.get(`onboarding_message:${id}:${USER}`);
+  assert.ok(row, '幂等行必须真的写进仓储');
+  assert.match(row.requestHash, /^[0-9a-f]{64}$/);
+  assert.equal(row.status, 1);
+  assert.equal(h.repos.debug.userMessages(started.session.id).length, 1, '冲突不能写入第二条用户消息');
+});
+
 test('终态与确认页拒绝新消息', async () => {
   const h = createHarness();
   const started = await h.engine.startSession({ userId: USER });

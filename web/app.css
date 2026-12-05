@@ -38,6 +38,8 @@ html,body{margin:0;height:100%;background:#eef3f9;font-family:-apple-system,Blin
 .notice{border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.75;background:#edf6ff;color:#2c5f9b}
 .notice.warn{background:#fff7e8;color:#8a5a12}
 .notice.ok{background:#eaf7ef;color:#1d6b3a}
+/* 对话页（AI 分身）的行内状态条：出现在对话外壳里，不打断对话 */
+.chat-inline{margin:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .toast{position:fixed;left:50%;top:12%;transform:translateX(-50%);background:#1e2f47e8;color:#fff;padding:11px 18px;border-radius:10px;font-size:13px;z-index:99;max-width:80%;text-align:center}
 
 /* 登录 */

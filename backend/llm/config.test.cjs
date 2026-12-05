@@ -7,17 +7,23 @@ const {
   toPublicView,
   DEFAULT_ZHIPU_BASE_URL,
   DEFAULT_DEEPSEEK_BASE_URL,
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_TOTAL_TIMEOUT_MS,
 } = require('./config.cjs');
 const { isRegistered } = require('./models.cjs');
 
 const KEY = 'test-key-not-real';
 const KEY2 = 'test-key-not-real-2';
 
-test('defaults to zhipu with official base url, 8s timeouts and no budget cap', () => {
+test('defaults to zhipu with official base url, default timeouts and no budget cap', () => {
   const config = loadConfig({ ZHIPU_API_KEY: KEY });
   assert.equal(config.provider, 'zhipu');
-  assert.equal(config.timeoutMs, 8000, 'per-attempt timeout');
-  assert.equal(config.totalTimeoutMs, 8000, 'total wall clock must default to the documented 8s');
+  assert.equal(config.timeoutMs, DEFAULT_TIMEOUT_MS, 'per-attempt timeout must use the exported default');
+  assert.equal(config.totalTimeoutMs, DEFAULT_TOTAL_TIMEOUT_MS, 'total wall clock must use the exported default');
+  assert.ok(
+    config.totalTimeoutMs >= config.timeoutMs,
+    'total budget must cover at least one full attempt'
+  );
   assert.equal(config.maxRetries, 2);
   assert.equal(config.budgetCny, null, 'budget must default to unlimited');
   assert.equal(config.allowUnregisteredModels, false);
@@ -126,7 +132,7 @@ test('timeout and retry knobs are validated', () => {
   assert.throws(() => loadConfig({ ZHIPU_API_KEY: KEY, LLM_TIMEOUT_MS: '0' }), /positive integer/);
   assert.throws(() => loadConfig({ ZHIPU_API_KEY: KEY, LLM_TIMEOUT_MS: '8s' }), /positive integer/);
 
-  assert.equal(loadConfig({ ZHIPU_API_KEY: KEY }).totalTimeoutMs, 8000);
+  assert.equal(loadConfig({ ZHIPU_API_KEY: KEY }).totalTimeoutMs, DEFAULT_TOTAL_TIMEOUT_MS);
   assert.equal(
     loadConfig({ ZHIPU_API_KEY: KEY, LLM_TOTAL_TIMEOUT_MS: '2500' }).totalTimeoutMs,
     2500

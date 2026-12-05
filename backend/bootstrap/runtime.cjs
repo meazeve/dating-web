@@ -165,7 +165,7 @@ function withLlmGuard(engine, llm) {
   if (!engine || llm) return engine;
   const wrapped = Object.assign({}, engine);
   wrapped.postMessage = async () => {
-    const error = new Error('资料收集需要 LLM：请设置 LLM_PROVIDER=mock（或接入真实模型）');
+    const error = new Error('AI 分身需要 LLM：请设置 LLM_PROVIDER=mock（或接入真实模型）');
     error.code = 'NOT_IMPLEMENTED';
     throw error;
   };

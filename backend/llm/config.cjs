@@ -32,8 +32,13 @@ const DEFAULT_DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 // 北京地域；新加坡用 https://dashscope-intl.aliyuncs.com/compatible-mode/v1，
 // 各地域 API Key 不能混用，需要时用 DASHSCOPE_BASE_URL 覆盖。
 const DEFAULT_QWEN_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
-const DEFAULT_TIMEOUT_MS = 8000; // 单次 HTTP 尝试超时
-const DEFAULT_TOTAL_TIMEOUT_MS = 8000; // 首次尝试 + 全部重试的总墙钟上限（项目文档：单轮 8s）
+// 单次 HTTP 尝试超时。真实中文长回答（glm-4-air）常见 8~15s，8s 会让每一轮都
+// 在生成中途被 abort；20s 覆盖绝大多数长回答，同时仍给客户端 45s 留出余量。
+const DEFAULT_TIMEOUT_MS = 20000;
+// 首次尝试 + 全部重试 + 退避的总墙钟上限。必须 ≥ 单次超时，否则第一次尝试都跑不满。
+// 注意：超时本身不重试（client.cjs 的 isRetryable 不含 timeout），所以只有 429/5xx/
+// 网络等「快速失败」才会走到重试，30s 足够一次完整尝试 + 若干次快速重试。
+const DEFAULT_TOTAL_TIMEOUT_MS = 30000;
 const DEFAULT_MAX_RETRIES = 2;
 const MAX_ALLOWED_RETRIES = 5;
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
@@ -176,7 +181,7 @@ function parseTimeoutMs(env) {
 
 /**
  * 总墙钟上限（首次尝试 + 全部重试 + 退避等待）。
- * 项目文档要求「单轮 LLM 调用超时 8s」，所以默认值也是 8000。
+ * 必须 ≥ 单次超时，否则第一次尝试都跑不满；默认 30s 覆盖一次完整长回答 + 若干次快速重试。
  */
 function parseTotalTimeoutMs(env) {
   const raw = readString(env, 'LLM_TOTAL_TIMEOUT_MS');

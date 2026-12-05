@@ -1686,11 +1686,110 @@
     });
   };
 
-  /* ---------- 对话式资料收集 ---------- */
+  /* ---------- 对话页（AI 分身）通用：错误只进 console，用户侧只留一行不打断对话的提示 ----------
+     AI 分身对话页永远渲染对话外壳，任何失败（断网 / 超时 / 401 / 服务端错误）都不换成整页错误界面，
+     也不把用户弹到别的界面；跳登录必须由用户自己点。 */
+
+  const CHAT_COPY = {
+    network: 'AI 分身暂时没接上，正在重试…',
+    server: 'AI 分身刚刚没回复，消息已保留，可以重试',
+    auth: '登录状态需要确认，点「重新登录」再继续，对话内容不会丢。',
+    consent: '需要先同意 AI 对话授权，分身才能继续。',
+    rate: '消息发得有点快，稍等几秒再试。'
+  };
+  function isAuthError(err) {
+    return !!err && (err.status === 401 || err.code === 'AUTH_REQUIRED' || err.code === 'AUTH_INVALID');
+  }
+  function chatErrorCopy(err) {
+    if (!err) return '';
+    if (isAuthError(err)) return CHAT_COPY.auth;
+    if (err.network || err.code === 'NETWORK') return CHAT_COPY.network;
+    if (err.code === 'CONSENT_REQUIRED') return CHAT_COPY.consent;
+    if (err.code === 'RATE_LIMITED') return CHAT_COPY.rate;
+    return CHAT_COPY.server;
+  }
+  /* code / status / requestId 只出现在 console，不给用户看 */
+  function logChatError(tag, err, note) {
+    const error = err || {};
+    try {
+      console.warn('[' + tag + '] ' + (note || '请求失败'), {
+        code: error.code || null,
+        status: error.status || null,
+        requestId: error.requestId || null,
+        message: error.message || ''
+      });
+    } catch (_) { /* console 不可用不影响主流程 */ }
+  }
+  function chatInline(text, action, kind) {
+    if (!text) return '';
+    return `<div class="notice ${kind || 'warn'} chat-inline" role="status" aria-live="polite">${esc(text)}${action ? ' ' + action : ''}</div>`;
+  }
+  /* 401 时只给按钮，沿用 app.js 已有的 data-auth-return，不重做登录逻辑 */
+  function chatAuthAction() {
+    return '<button class="btn btn-outline btn-sm" data-auth-return type="button">重新登录</button>';
+  }
+
+  /* ---------- 对话式 AI 分身建档 ---------- */
 
   function onboardState() {
-    if (!RS.onboard) RS.onboard = { session: null, messages: [], fields: {}, openQuestions: [], progress: null, admission: null, draftVersion: null, draft: '', sending: false, consented: false, error: null, loaded: false, confirmResult: null };
+    if (!RS.onboard) {
+      RS.onboard = {
+        session: null,
+        messages: [],
+        fields: {},
+        openQuestions: [],
+        progress: null,
+        admission: null,
+        draftVersion: null,
+        draft: '',
+        sending: false,
+        starting: false,
+        consented: false,
+        error: null,
+        loaded: false,
+        confirmResult: null,
+        lastContent: null,
+        lastClientMessageId: null,
+        pendingClientId: null
+      };
+    }
     return RS.onboard;
+  }
+
+  /* 建立会话失败后的自动重试：2s → 4s → 8s → 15s 封顶，最多 6 次。
+     重试期间对话外壳始终在，用户看得见「正在重试…」，不需要自己点按钮。 */
+  const ONBOARD_RETRY_STEPS = [2000, 4000, 8000, 15000, 15000, 15000];
+  let onboardRetryTimer = null;
+  let onboardRetryCount = 0;
+
+  function clearOnboardRetry() {
+    if (onboardRetryTimer) { clearTimeout(onboardRetryTimer); onboardRetryTimer = null; }
+  }
+  function scheduleOnboardRetry() {
+    const ob = onboardState();
+    if (onboardRetryTimer || ob.session || onboardRetryCount >= ONBOARD_RETRY_STEPS.length) return;
+    const delay = ONBOARD_RETRY_STEPS[onboardRetryCount];
+    onboardRetryCount += 1;
+    onboardRetryTimer = setTimeout(() => {
+      onboardRetryTimer = null;
+      /* 用户已经离开这一页就不再自动请求，回来后由 hook 重新排 */
+      if (state.active !== 'onboard-chat') return;
+      startOnboarding(false).catch(err => logChatError('onboard', err, '自动重试失败'));
+    }, delay);
+  }
+
+  function onboardInlineStatus(ob) {
+    if (ob.session && ob.session.id) return '';
+    if (ob.error) {
+      if (isAuthError(ob.error)) return chatInline(CHAT_COPY.auth, chatAuthAction());
+      const retrying = !!onboardRetryTimer;
+      const text = retrying
+        ? (ob.error.network || ob.error.code === 'NETWORK' ? CHAT_COPY.network : 'AI 分身刚刚没回复，正在重试…')
+        : chatErrorCopy(ob.error);
+      return chatInline(text, '<button class="btn btn-outline btn-sm" id="onboard-inline-retry" type="button">重试</button>');
+    }
+    if (ob.starting) return chatInline('正在连接 AI 分身…', '', '');
+    return chatInline('正在准备你的 AI 分身对话…', '', '');
   }
 
   function fieldChip(key, field) {
@@ -1703,11 +1802,6 @@
 
   function onboardHtml() {
     const ob = onboardState();
-    if (ob.loaded === false && !ob.error) return `<div class="stack">${D.head('资料收集', '像聊天一样回答，分身会帮你整理。')}${loadingBlock('正在准备你的资料收集…')}</div>`;
-    if (ob.error && ob.error.network) return offlineBlock('onboard');
-    if (ob.error) {
-      return errorBlock(ob.error, 'onboard', '<p class="tiny muted" style="text-align:center">资料收集会保存在服务端，断线后可以接着聊。</p>');
-    }
     const session = ob.session || {};
     const fields = ob.fields || {};
     const answered = Object.keys(FIELD_LABELS).filter(key => fields[key] && fields[key].status === 'answered').length;
@@ -1717,12 +1811,17 @@
     const chat = messages.map(m => {
       const mine = m.role === 'user';
       return `<div class="chat-message${mine ? ' right' : ''}">
-        <p class="speaker">${mine ? '我' : '资料分身'}</p>
+        <p class="speaker">${mine ? '我' : 'AI 分身'}</p>
         <div class="chat-bubble"><p>${esc(m.content || '')}</p></div>
       </div>`;
     }).join('');
     const missing = Object.keys(FIELD_LABELS).filter(key => !(fields[key] && fields[key].status === 'answered'));
     return `<div class="onboard-messenger">
+      <div class="onboard-head" style="display:flex;flex-direction:column;gap:2px;padding:12px 16px;background:#fff;border-bottom:1px solid #e5ebf3">
+        <strong>AI 分身</strong>
+        <span class="tiny muted">像聊天一样回答，分身会帮你整理 · 断线会自动重试，不会把你带到别的页面</span>
+      </div>
+      ${onboardInlineStatus(ob)}
       <details class="onboard-details">
         <summary>资料进度 · ${progress.answered ?? answered}/${progress.total ?? 12}</summary>
         <div class="soft-card stack-sm">
@@ -1742,8 +1841,8 @@
         </div>
       </details>
       ${ob.confirmResult ? `<div class="notice ${ob.confirmResult.admitted ? 'ok' : 'warn'}">${ob.confirmResult.admitted ? '已入池，可以去心动看看匹配。' : `还不能入池：${esc(ADMISSION_TEXT[ob.confirmResult.admissionReason] || ob.confirmResult.admissionReason || '资料不足')}`}</div>` : ''}
-      <div class="onboard-chat" role="log" aria-label="资料收集对话">${chat || '<p class="small muted">开始聊聊你自己吧。</p>'}</div>
-      ${ob.error ? `<div class="notice warn">${esc(errText(ob.error))}</div>` : ''}
+      <div class="onboard-chat" role="log" aria-label="AI 分身对话">${chat || '<p class="small muted">开始聊聊你自己吧。</p>'}</div>
+      ${ob.error && ob.session ? chatInline(chatErrorCopy(ob.error)) : ''}
       <div class="onboard-composer">
         <textarea class="textarea" id="onboard-input" maxlength="2000" rows="1" aria-label="输入消息" placeholder="输入消息…">${esc(ob.draft || '')}</textarea>
         <div class="row" style="gap:10px">
@@ -1752,6 +1851,14 @@
         </div>
       </div>
     </div>`;
+  }
+
+  function applyOnboardStart(data) {
+    const ob = onboardState();
+    ob.session = (data && data.session) || null;
+    ob.messages = Array.isArray(data && data.messages) ? data.messages : ob.messages;
+    if (data && data.nextQuestion !== undefined) ob.nextQuestion = data.nextQuestion;
+    ob.loaded = true;
   }
 
   async function startOnboarding(forceNew) {
@@ -1763,20 +1870,53 @@
     render();
     try {
       const data = await API.startOnboarding(!!forceNew);
-      ob.session = data.session || null;
-      ob.messages = Array.isArray(data.messages) ? data.messages : [];
-      ob.loaded = true;
+      applyOnboardStart(data);
       if (ob.session && ob.session.id) {
         const detail = await API.getOnboarding(ob.session.id);
         applyOnboardDetail(detail);
       }
+      onboardRetryCount = 0;
+      clearOnboardRetry();
+      flushOnboardPending();
     } catch (err) {
       ob.error = err;
       ob.loaded = true;
+      logChatError('onboard', err, ob.session ? '读取会话详情失败' : '建立会话失败');
+      /* 401 不自动重试（会打成死循环），改为行内提示 + 用户主动重新登录 */
+      if (!ob.session && !isAuthError(err)) scheduleOnboardRetry();
     } finally {
       ob.starting = false;
     }
     render();
+  }
+
+  /* 没会话时先把用户这条消息留住，会话建立后自动补发（clientMessageId 保证幂等） */
+  function flushOnboardPending() {
+    const ob = onboardState();
+    if (!ob.pendingClientId || !ob.session || ob.sending) return;
+    const clientMessageId = ob.pendingClientId;
+    ob.pendingClientId = null;
+    sendOnboardMessage(clientMessageId).catch(err => logChatError('onboard', err, '补发待发消息失败'));
+  }
+
+  async function ensureOnboardSession() {
+    const ob = onboardState();
+    if (ob.session && ob.session.id) return ob.session;
+    if (ob.starting) return null;
+    ob.starting = true;
+    try {
+      const data = await API.startOnboarding(false);
+      applyOnboardStart(data);
+      if (ob.session && ob.session.id) {
+        const detail = await API.getOnboarding(ob.session.id);
+        applyOnboardDetail(detail);
+      }
+      onboardRetryCount = 0;
+      clearOnboardRetry();
+      return ob.session;
+    } finally {
+      ob.starting = false;
+    }
   }
 
   function applyOnboardDetail(detail) {
@@ -1807,19 +1947,42 @@
     ob.error = null;
     render();
     try {
-      const result = await API.sendMessage(ob.session.id, content, { clientMessageId });
+      /* 会话还没建立（首次进入失败 / 断线后重进）：先建会话，再用同一个
+         clientMessageId 把这条补发出去，用户不用重打一遍 */
+      let session = ob.session;
+      if (!session || !session.id) {
+        session = await ensureOnboardSession();
+        if (!session || !session.id) {
+          ob.pendingClientId = clientMessageId;
+          ob.error = { code: 'NETWORK', network: true, message: '会话尚未建立' };
+          logChatError('onboard', ob.error, '会话未建立，消息先留在输入框');
+          scheduleOnboardRetry();
+          return;
+        }
+      }
+      const result = await API.sendMessage(session.id, content, { clientMessageId });
       ob.messages.push({ id: 'local-' + clientMessageId, role: 'user', content });
       if (result && result.message) ob.messages.push(result.message);
       if (result && result.extracted) ob.fields = Object.assign({}, ob.fields, result.extracted);
       if (result && result.session) ob.session = result.session;
+      if (result && result.nextQuestion !== undefined) ob.nextQuestion = result.nextQuestion;
+      if (result && Array.isArray(result.openQuestions)) ob.openQuestions = result.openQuestions;
+      if (result && result.progress) ob.progress = result.progress;
       if (typeof result?.draftVersion === 'number') ob.draftVersion = result.draftVersion;
+      ob.pendingClientId = null;
       ob.lastClientMessageId = null;
       ob.lastContent = null;
       ob.draft = '';
       ob.error = null;
     } catch (err) {
       ob.error = err;
-      if (err.code === 'UPSTREAM_LLM') toast('模型暂时失败，消息已保存，可以重试');
+      logChatError('onboard', err, '发送消息失败');
+      if (!ob.session && !isAuthError(err)) {
+        /* 会话没建立起来：这条先挂起，等自动重试建好会话后补发 */
+        ob.pendingClientId = clientMessageId;
+        scheduleOnboardRetry();
+      }
+      if (err.code === 'UPSTREAM_LLM') toast('AI 分身暂时没回复，消息已保留，可以重试');
     } finally {
       ob.sending = false;
       render();
@@ -1857,6 +2020,7 @@
       });
       ob.confirmResult = { admitted: !!result.admitted, admissionReason: result.admissionReason };
       ob.session = Object.assign({}, ob.session, { state: result.state || ob.session.state });
+      ob.error = null;
       toast(result.admitted ? '资料已确认，已进入匹配池' : '资料已保存，但还不能入池');
       RS.status.home = 'idle';
       if (result.admitted) openScreen('home');
@@ -1871,11 +2035,21 @@
 
   window.ScreenHooks['onboard-chat'] = () => {
     const ob = onboardState();
-    if (!ob.loaded && !ob.error) { startOnboarding(false); return; }
-    if (ob.error) {
-      document.querySelectorAll('[data-retry]').forEach(btn => { btn.onclick = () => startOnboarding(false); });
-      return;
+    const hasSession = !!(ob.session && ob.session.id);
+    if (!hasSession) {
+      if (ob.error) {
+        /* 断网/超时/服务端错误都自动重试；401 等用户主动点「重新登录」 */
+        if (!isAuthError(ob.error)) scheduleOnboardRetry();
+      } else if (!ob.starting) {
+        if (!ob.loaded) startOnboarding(false).catch(err => logChatError('onboard', err, '首次建立会话失败'));
+        else scheduleOnboardRetry();
+      }
     }
+    document.getElementById('onboard-inline-retry')?.addEventListener('click', () => {
+      onboardRetryCount = 0;
+      clearOnboardRetry();
+      startOnboarding(false).catch(err => logChatError('onboard', err, '手动重试失败'));
+    });
     const input = document.getElementById('onboard-input');
     if (input) {
       input.oninput = () => { ob.draft = input.value; };
@@ -1890,6 +2064,8 @@
     document.getElementById('onboard-restart')?.addEventListener('click', async () => {
       if (!confirm('重新开始会作废当前草稿，确定吗？')) return;
       ob.messages = []; ob.fields = {}; ob.draftVersion = null; ob.confirmResult = null;
+      onboardRetryCount = 0;
+      clearOnboardRetry();
       await startOnboarding(true);
     });
     const chat = document.querySelector('.onboard-chat');
@@ -2101,7 +2277,7 @@
     if (screen) screen.html = SCREEN_HTML[id];
   });
 
-  /* 新增页面：通知、安全中心、对话式资料收集 */
+  /* 新增页面：通知、安全中心、对话式 AI 分身建档 */
   if (!(window.SCREENS || []).some(s => s.id === 'notifications')) {
     window.SCREENS.push({ id: 'notifications', group: 'account', title: '通知', route: 'notifications', nav: '通知', back: true, tab: null, html: notificationsHtml });
   }
@@ -2109,7 +2285,7 @@
     window.SCREENS.push({ id: 'safety', group: 'account', title: '安全中心', route: 'safety', nav: '安全中心', back: true, tab: null, html: safetyHtml });
   }
   if (!(window.SCREENS || []).some(s => s.id === 'onboard-chat')) {
-    window.SCREENS.push({ id: 'onboard-chat', group: 'onboarding', title: '资料收集', route: 'onboard-chat', nav: '资料收集', back: true, tab: null, html: onboardHtml });
+    window.SCREENS.push({ id: 'onboard-chat', group: 'onboarding', title: 'AI 分身', route: 'onboard-chat', nav: 'AI 分身', back: true, tab: null, html: onboardHtml });
   }
   /* 已在产品 API 上有真实实现的页面，去掉「演示数据」角标 */
   Object.keys(SCREEN_HTML).forEach(id => window.REAL_SCREENS.add(id));
@@ -2123,8 +2299,17 @@
     };
   }
 
-  /* 401：游客态弹登录（用户主动触发），已登录过期先清会话再弹登录 */
-  window.onApiUnauthorized = async () => {
+  /* 401：游客态弹登录（用户主动触发），已登录过期先清会话再弹登录。
+     例外：AI 分身对话页内不自动跳登录，否则用户正聊着就被弹走；
+     这一页把 401 显示成行内提示，跳转由用户点击「重新登录」决定。 */
+  window.onApiUnauthorized = async error => {
+    if (state.active === 'onboard-chat') {
+      const reason = error || { code: 'AUTH_REQUIRED', status: 401, message: '业务服务暂时无法验证登录状态' };
+      logChatError('onboard', reason, '401 未自动跳转，改为行内提示');
+      onboardState().error = reason;
+      render();
+      return;
+    }
     const guest = KB.guestMode;
     toast(guest ? '请先登录或注册' : '登录已过期，请重新登录');
     if (!guest) { try { await KB.signOut(); } catch (_) {} }

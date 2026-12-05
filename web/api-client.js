@@ -215,8 +215,9 @@
       return err;
     }
 
-    async function fetchWithTimeout(url, init) {
+    async function fetchWithTimeout(url, init, requestTimeoutMs) {
       if (!fetchImpl) throw new ApiError({ code: 'NETWORK', message: '当前环境没有可用的 fetch', network: true });
+      var effectiveTimeoutMs = Number(requestTimeoutMs) > 0 ? Number(requestTimeoutMs) : timeoutMs;
       var controller = typeof AbortController === 'function' ? new AbortController() : null;
       if (controller) init.signal = controller.signal;
       var settled = false;
@@ -226,7 +227,7 @@
           settled = true;
           if (controller) { try { controller.abort(); } catch (_) {} }
           reject(networkError(null, true));
-        }, timeoutMs);
+        }, effectiveTimeoutMs);
         Promise.resolve()
           .then(function () { return fetchImpl(url, init); })
           .then(function (res) {
@@ -291,7 +292,7 @@
 
         var res;
         try {
-          res = await fetchWithTimeout(url, init);
+          res = await fetchWithTimeout(url, init, opts2.timeoutMs);
         } catch (err) {
           if (attempt < retries && err.network) {
             attempt += 1;
@@ -421,10 +422,10 @@
           clientMessageId: o.clientMessageId || uuid(),
           content: content,
           intent: o.intent || 'self_intro'
-        }, { idempotencyKey: o.idempotencyKey });
+        }, { idempotencyKey: o.idempotencyKey, timeoutMs: 45000 });
       },
       confirmOnboarding: function (sessionId, payload) {
-        return client.post('/api/onboarding/sessions/' + encodeURIComponent(sessionId) + '/confirm', payload);
+        return client.post('/api/onboarding/sessions/' + encodeURIComponent(sessionId) + '/confirm', payload, { timeoutMs: 45000 });
       },
 
       home: function () { return client.get('/api/home'); },

@@ -19,6 +19,7 @@
 
 const constants = require('../../core/constants.cjs');
 const prompts = require('../../prompts/onboarding/manifest.cjs');
+const { createHash } = require('node:crypto');
 const { OnboardingError, wrapError } = require('./errors.cjs');
 const { POLICY } = require('./policy.cjs');
 const fieldsUtil = require('./fields.cjs');
@@ -41,6 +42,22 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 
 function isUuid(value) {
   return typeof value === 'string' && UUID_RE.test(value);
+}
+
+/**
+ * 幂等请求指纹：userId + 路由（method+path+scope）+ 规范化请求体（content+intent）。
+ * 同一个 clientMessageId 下，内容相同 → 同一 hash（重放）；内容不同 → 不同 hash（409）。
+ * clientMessageId 本身不进 hash —— 它已是 (scope,key,user_id) 主键的一部分，hash 只描述内容。
+ */
+function messageRequestHash({ userId, sessionId, content, intent }) {
+  const canonical = JSON.stringify({
+    scope: 'onboarding_message',
+    method: 'POST',
+    path: `/api/onboarding/sessions/${sessionId}/messages`,
+    userId,
+    body: { content, intent: intent || null }
+  });
+  return createHash('sha256').update(canonical).digest('hex');
 }
 
 function iso(value, fallback) {
@@ -469,26 +486,39 @@ function createOnboardingEngine(options = {}) {
     return `${userId}|${clientMessageId}`;
   }
 
-  async function lookupIdempotent(userId, clientMessageId) {
-    const local = localIdempotency.get(idemKey(userId, clientMessageId));
-    if (local) return local;
+  async function lookupIdempotent(userId, clientMessageId, requestHash) {
+    const key = idemKey(userId, clientMessageId);
+    const local = localIdempotency.get(key);
+    if (local) {
+      const storedHash = local.requestHash || null;
+      if (storedHash && requestHash && storedHash !== requestHash) {
+        throw new OnboardingError('IDEMPOTENCY_CONFLICT', '幂等键被用于不同请求', { field: 'clientMessageId' });
+      }
+      return local.response === undefined ? local : local.response;
+    }
     if (repos.idempotency && typeof repos.idempotency.get === 'function') {
+      let row = null;
       try {
-        const row = await repos.idempotency.get({ scope: 'onboarding_message', key: clientMessageId, userId });
-        const stored = row && (row.response || row.response_json);
-        if (stored && typeof stored === 'object') {
-          localIdempotency.set(idemKey(userId, clientMessageId), stored);
-          return stored;
-        }
+        row = await repos.idempotency.get({ scope: 'onboarding_message', key: clientMessageId, userId });
       } catch (error) {
         logWarn('onboarding.idempotency_read_failed', { code: error && error.code });
+        return null;
+      }
+      const stored = row && (row.response || row.response_json);
+      if (stored && typeof stored === 'object') {
+        const storedHash = row.requestHash || row.request_hash || null;
+        localIdempotency.set(key, { requestHash: storedHash, response: stored });
+        if (storedHash && requestHash && storedHash !== requestHash) {
+          throw new OnboardingError('IDEMPOTENCY_CONFLICT', '幂等键被用于不同请求', { field: 'clientMessageId' });
+        }
+        return stored;
       }
     }
     return null;
   }
 
-  async function storeIdempotent(userId, clientMessageId, result) {
-    localIdempotency.set(idemKey(userId, clientMessageId), result);
+  async function storeIdempotent(userId, clientMessageId, requestHash, result) {
+    const key = idemKey(userId, clientMessageId);
     if (repos.idempotency && typeof repos.idempotency.put === 'function') {
       try {
         await repos.idempotency.put({
@@ -497,15 +527,21 @@ function createOnboardingEngine(options = {}) {
           userId,
           method: 'POST',
           path: `/api/onboarding/sessions/${result.session.id}/messages`,
-          requestHash: null,
+          requestHash,
           response: result,
-          status: 'done',
+          // mvp_idempotency.status 是 int（建表即如此）；1 = 已完成。
+          status: 1,
           expiresAt: new Date(now().getTime() + constants.LIMITS.IDEMPOTENCY_TTL_HOURS * 3600 * 1000)
         });
       } catch (error) {
+        if (error && error.code === 'IDEMPOTENCY_CONFLICT') {
+          throw wrapError(error, 'IDEMPOTENCY_CONFLICT');
+        }
         logWarn('onboarding.idempotency_write_failed', { code: error && error.code });
       }
     }
+    // 进程内兜底缓存：仓储不可用时同进程重放仍成立（与请求指纹一起存，保证冲突语义一致）
+    localIdempotency.set(key, { requestHash, response: result });
   }
 
   // ---------------- 校验 ----------------
@@ -645,7 +681,9 @@ function createOnboardingEngine(options = {}) {
       throw new OnboardingError('VALIDATION_ERROR', `content 长度需在 1-${constants.LIMITS.MESSAGE_MAX_CHARS} 字`, { field: 'content' });
     }
 
-    const replay = await lookupIdempotent(userId, clientMessageId);
+    const requestHash = messageRequestHash({ userId, sessionId, content: text, intent: intent || null });
+
+    const replay = await lookupIdempotent(userId, clientMessageId, requestHash);
     if (replay) return { ...replay, replayed: true };
 
     const bundle = await loadBundle(userId, sessionId);
@@ -680,7 +718,7 @@ function createOnboardingEngine(options = {}) {
       });
     } catch (error) {
       if (error && (error.code === 'CONFLICT' || error.code === 'IDEMPOTENCY_CONFLICT')) {
-        const prior = await lookupIdempotent(userId, clientMessageId);
+        const prior = await lookupIdempotent(userId, clientMessageId, requestHash);
         if (prior) return { ...prior, replayed: true };
       }
       throw wrapError(error, 'UPSTREAM_DB');
@@ -888,7 +926,7 @@ function createOnboardingEngine(options = {}) {
       replayed: false
     };
 
-    await storeIdempotent(userId, clientMessageId, result);
+    await storeIdempotent(userId, clientMessageId, requestHash, result);
     return result;
   }
 
