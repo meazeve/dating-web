@@ -666,6 +666,18 @@ function createOnboardingEngine(options = {}) {
 
   async function postMessage(input = {}) {
     const { userId, sessionId, clientMessageId, intent } = input;
+    const t0 = Date.now();
+    const timings = {};
+    const mark = (name) => { timings[name] = Date.now() - t0; };
+    const phase = async (name, fn) => { const p = Date.now(); try { return await fn(); } finally { timings[name] = (timings[name] || 0) + (Date.now() - p); } };
+    const emitTiming = () => {
+      if (!logger || typeof logger.info !== 'function') return;
+      const total = Date.now() - t0;
+      logger.info('onboarding.turn_timing', {
+        requestId, sessionId, clientMessageId,
+        timings: Object.assign({ total }, timings)
+      });
+    };
     // 契约 §9.5 用 content；本 lane 任务书用 text，两个都接受
     const content = input.content !== undefined ? input.content : input.text;
     assertUserId(userId);
@@ -683,10 +695,10 @@ function createOnboardingEngine(options = {}) {
 
     const requestHash = messageRequestHash({ userId, sessionId, content: text, intent: intent || null });
 
-    const replay = await lookupIdempotent(userId, clientMessageId, requestHash);
-    if (replay) return { ...replay, replayed: true };
+    const replay = await phase('idempotency.get', () => lookupIdempotent(userId, clientMessageId, requestHash));
+    if (replay) { emitTiming(); return { ...replay, replayed: true }; }
 
-    const bundle = await loadBundle(userId, sessionId);
+    const bundle = await phase('loadBundle', () => loadBundle(userId, sessionId));
     const effective = effectiveState(bundle.session);
 
     if (stateMachine.isTerminal(effective.state)) {
@@ -707,7 +719,7 @@ function createOnboardingEngine(options = {}) {
 
     let saved;
     try {
-      saved = await onboarding.appendMessage({
+      saved = await phase('appendMessage.user', () => onboarding.appendMessage({
         sessionId,
         userId,
         role: 'user',
@@ -715,11 +727,11 @@ function createOnboardingEngine(options = {}) {
         clientMessageId,
         intent: intent || null,
         extractedFields: {}
-      });
+      }));
     } catch (error) {
       if (error && (error.code === 'CONFLICT' || error.code === 'IDEMPOTENCY_CONFLICT')) {
-        const prior = await lookupIdempotent(userId, clientMessageId, requestHash);
-        if (prior) return { ...prior, replayed: true };
+        const prior = await phase('idempotency.get', () => lookupIdempotent(userId, clientMessageId, requestHash));
+        if (prior) { emitTiming(); return { ...prior, replayed: true }; }
       }
       throw wrapError(error, 'UPSTREAM_DB');
     }
@@ -756,13 +768,13 @@ function createOnboardingEngine(options = {}) {
       degraded = 'boundary_redirect';
     } else {
       try {
-        llmOut = await callLlm({
+        llmOut = await phase('llm', () => callLlm({
           history,
           content: text,
           state: effective.state,
           fields: fieldsUtil.applyPatch(draft.fields, ruleFields),
           requestId: options.requestId
-        });
+        }));
       } catch (error) {
         const reason = error && (error.kind || error.code) ? (error.kind || error.code) : 'llm_error';
         const hasRuleSignal = Object.keys(ruleFields).length > 0;
@@ -865,11 +877,11 @@ function createOnboardingEngine(options = {}) {
       overrides.set(sessionId, { ...(overrideOf(sessionId) || {}), sensitiveNotified: true });
     }
 
-    const savedDraftVersion = await saveDraft(userId, sessionId, draftVersion, mergedFields, openQuestions);
+    const savedDraftVersion = await phase('saveDraft', () => saveDraft(userId, sessionId, draftVersion, mergedFields, openQuestions));
 
     let agentMessage;
     try {
-      agentMessage = await onboarding.appendMessage({
+      agentMessage = await phase('appendMessage.agent', () => onboarding.appendMessage({
         sessionId,
         userId,
         role: 'agent',
@@ -877,7 +889,7 @@ function createOnboardingEngine(options = {}) {
         clientMessageId: null,
         intent: transition.forced ? 'forced_confirm' : 'onboarding_reply',
         extractedFields: {}
-      });
+      }));
     } catch (error) {
       throw wrapError(error, 'UPSTREAM_DB');
     }
@@ -926,7 +938,8 @@ function createOnboardingEngine(options = {}) {
       replayed: false
     };
 
-    await storeIdempotent(userId, clientMessageId, requestHash, result);
+    await phase('idempotency.put', () => storeIdempotent(userId, clientMessageId, requestHash, result));
+    emitTiming();
     return result;
   }
 
