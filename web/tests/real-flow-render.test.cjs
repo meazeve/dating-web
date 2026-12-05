@@ -52,6 +52,7 @@ function loadRealFlow(options = {}) {
     ScreenHooks: {},
     REAL_SCREENS: new Set(),
     crypto: { randomUUID: () => 'uuid-fixed-1' },
+    localStorage: options.localStorage || null,
     SCREENS: options.screens || [
       { id: 'home', html: () => 'home' },
       { id: 'onboard-chat', html: () => 'onboard' }
@@ -78,8 +79,8 @@ function loadRealFlow(options = {}) {
       if (selector === '.onboard-chat') return { scrollTop: 0, scrollHeight: 100 };
       return null;
     },
-    querySelectorAll() {
-      return [];
+    querySelectorAll(selector) {
+      return options.querySelectorAll ? (options.querySelectorAll(selector) || []) : [];
     }
   };
   const intervals = new Map();
@@ -298,4 +299,204 @@ test('匹配等待页：状态文案轮换，离开页面时清掉定时器', ()
   /* 离开匹配页（openScreen 会调 ScreenRuntime.leave）→ interval 必须被清掉 */
   window.ScreenRuntime.leave();
   assert.equal(harness.intervals.size, 0);
+});
+
+/* ---------- 注册引导（性别 / 关于我 / 我想认识的人 / 头像）接真实 API ----------
+ * 产品决策：三步都可跳过、不强制 12 项资料；引导只需完成一次（做过就不再弹），
+ * 完成标记 = localStorage `dating.onboarded`，资料里已有 gender 也视为完成。 */
+
+function fakeStorage(initial) {
+  const store = Object.assign({}, initial);
+  return {
+    store,
+    getItem: key => (key in store ? store[key] : null),
+    setItem: (key, value) => { store[key] = String(value); },
+    removeItem: key => { delete store[key]; }
+  };
+}
+
+const ONBOARD_SCREENS = [
+  { id: 'home', html: () => 'home' },
+  { id: 'gender', html: () => 'gender' },
+  { id: 'profile-input', html: () => 'profile-input' },
+  { id: 'photos', html: () => 'photos' }
+];
+
+test('注册引导：无 dating.onboarded 标记且资料无 gender → 启动落点是「我是」', async () => {
+  const harness = loadRealFlow({
+    localStorage: fakeStorage(),
+    api: {
+      me: async () => ({ id: 'user-1' }),
+      getProfile: async () => ({ fields: {}, version: 1, tags: [] })
+    }
+  });
+  const result = await harness.window.RealFlow.bootstrap();
+  assert.equal(result.entry, 'gender');
+});
+
+test('注册引导：localStorage 已有 dating.onboarded 标记 → 直接进心动，不再弹引导', async () => {
+  const harness = loadRealFlow({
+    localStorage: fakeStorage({ 'dating.onboarded': '1' }),
+    api: {
+      me: async () => ({ id: 'user-1' }),
+      getProfile: async () => ({ fields: {}, version: 1, tags: [] })
+    }
+  });
+  const result = await harness.window.RealFlow.bootstrap();
+  assert.equal(result.entry, 'home');
+});
+
+test('注册引导：资料已有 gender 视为已完成，落点心动并补写 dating.onboarded 标记', async () => {
+  const storage = fakeStorage();
+  const harness = loadRealFlow({
+    localStorage: storage,
+    api: {
+      me: async () => ({ id: 'user-1' }),
+      getProfile: async () => ({ fields: { gender: { status: 'answered', value: 'female' } }, version: 3, tags: [] })
+    }
+  });
+  const result = await harness.window.RealFlow.bootstrap();
+  assert.equal(result.entry, 'home');
+  assert.equal(storage.store['dating.onboarded'], '1');
+});
+
+test('注册引导：性别选择后 PUT /api/profile 保存成功才进入资料填写', async () => {
+  const puts = [];
+  const maleBtn = element({ dataset: { obGender: 'male' } });
+  const elements = {
+    'ob-gender-continue': element({ disabled: false, textContent: '' }),
+    'ob-gender-skip': element()
+  };
+  const harness = loadRealFlow({
+    elements,
+    screens: ONBOARD_SCREENS,
+    localStorage: fakeStorage(),
+    querySelectorAll: selector => (selector === '[data-ob-gender]' ? [maleBtn] : []),
+    state: { profile: { _version: 1, gender: null, intro: '', expect: '' }, active: 'gender', banner: null },
+    api: {
+      putProfile: async (version, fields) => {
+        puts.push({ version, fields });
+        return { fields: { gender: fields.gender }, version: version + 1, tags: [] };
+      }
+    }
+  });
+  harness.window.ScreenHooks.gender();
+  maleBtn.listeners.click();
+  await elements['ob-gender-continue'].listeners.click();
+
+  assert.equal(puts.length, 1);
+  assert.equal(puts[0].version, 1, '要带当前版本号（乐观锁）');
+  /* patch 只带 gender，不碰其它字段（vm 里建的对象原型不同，逐属性断言） */
+  assert.deepEqual(Object.keys(puts[0].fields), ['gender']);
+  assert.equal(puts[0].fields.gender.status, 'answered');
+  assert.equal(puts[0].fields.gender.value, 'male');
+  assert.equal(harness.state.active, 'profile-input');
+  assert.equal(harness.state.profile.gender, 'male', '保存成功后本地资料同步回显');
+});
+
+test('注册引导：性别保存失败不进入下一步，留在本页且「先跳过」仍可用', async () => {
+  const femaleBtn = element({ dataset: { obGender: 'female' } });
+  const elements = { 'ob-gender-continue': element(), 'ob-gender-skip': element() };
+  const harness = loadRealFlow({
+    elements,
+    screens: ONBOARD_SCREENS,
+    localStorage: fakeStorage(),
+    querySelectorAll: selector => (selector === '[data-ob-gender]' ? [femaleBtn] : []),
+    state: { profile: { _version: 1, gender: null }, active: 'gender', banner: null },
+    kb: { guestMode: false, session: null },
+    api: {
+      putProfile: async () => { throw Object.assign(new Error('网络不可用'), { network: true }); }
+    }
+  });
+  harness.window.ScreenHooks.gender();
+  femaleBtn.listeners.click();
+  await elements['ob-gender-continue'].listeners.click();
+
+  assert.equal(harness.state.active, 'gender');
+  assert.deepEqual(harness.state.openScreenCalls, []);
+
+  elements['ob-gender-skip'].listeners.click();
+  assert.equal(harness.state.active, 'profile-input');
+});
+
+test('注册引导：资料页回显 bio/expect，「先跳过」不调任何保存接口直接进头像', () => {
+  const puts = [];
+  const elements = {
+    'ob-bio': element({ value: '' }),
+    'ob-expect': element({ value: '' }),
+    'ob-profile-continue': element(),
+    'ob-profile-skip': element()
+  };
+  const harness = loadRealFlow({
+    elements,
+    screens: ONBOARD_SCREENS,
+    state: { profile: { _version: 1, intro: '喜欢散步和展览', expect: '想认识认真沟通的人' }, active: 'profile-input', banner: null },
+    api: { putProfile: async (...args) => { puts.push(args); return {}; } }
+  });
+
+  /* 回显：两段已存文本都出现在 textarea 里 */
+  const html = harness.getScreen('profile-input').html();
+  assert.match(html, /id="ob-expect"[^>]*>想认识认真沟通的人<\/textarea>/);
+  assert.match(html, /id="ob-bio"[^>]*>喜欢散步和展览<\/textarea>/);
+
+  harness.window.ScreenHooks['profile-input']();
+  elements['ob-profile-skip'].listeners.click();
+  assert.equal(harness.state.active, 'photos');
+  assert.equal(puts.length, 0, '跳过不产生写请求');
+});
+
+test('注册引导：资料页两段文本可留空保存（patch 带 unknown 状态清空）', async () => {
+  const puts = [];
+  const elements = {
+    'ob-bio': element({ value: '' }),
+    'ob-expect': element({ value: '' }),
+    'ob-profile-continue': element(),
+    'ob-profile-skip': element()
+  };
+  const harness = loadRealFlow({
+    elements,
+    screens: ONBOARD_SCREENS,
+    state: { profile: { _version: 2, intro: '旧内容', expect: '' }, active: 'profile-input', banner: null },
+    api: {
+      putProfile: async (version, fields) => {
+        puts.push({ version, fields });
+        return { fields: {}, version: version + 1, tags: [] };
+      }
+    }
+  });
+  harness.window.ScreenHooks['profile-input']();
+  await elements['ob-profile-continue'].listeners.click();
+
+  assert.equal(puts.length, 1);
+  assert.deepEqual(Object.keys(puts[0].fields), ['bio_text'], 'expect 没变不传');
+  assert.equal(puts[0].fields.bio_text.status, 'unknown', '清空 bio 用 unknown 状态');
+  assert.equal(harness.state.active, 'photos');
+});
+
+test('注册引导：头像步「完成」与「跳过」都写 dating.onboarded 并回心动', () => {
+  const storage = fakeStorage();
+  const elements = {
+    'ob-photo-file': element(),
+    'ob-photos-continue': element(),
+    'ob-photos-skip': element()
+  };
+  const harness = loadRealFlow({
+    elements,
+    screens: ONBOARD_SCREENS,
+    localStorage: storage,
+    kb: { guestMode: false, session: null },
+    state: { profile: {}, active: 'photos', banner: null }
+  });
+
+  /* 0 张照片也允许直接完成（可跳过，不强制上传） */
+  harness.window.ScreenHooks.photos();
+  elements['ob-photos-skip'].listeners.click();
+  assert.equal(harness.state.active, 'home');
+  assert.equal(storage.store['dating.onboarded'], '1');
+
+  /* 再来一次（完成按钮路径）：标记保持，仍回心动 */
+  harness.state.active = 'photos';
+  elements['ob-photos-continue'].listeners.click();
+  assert.equal(harness.state.active, 'home');
+  assert.equal(storage.store['dating.onboarded'], '1');
 });

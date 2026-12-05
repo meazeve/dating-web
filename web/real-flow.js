@@ -2110,8 +2110,21 @@
   /* ---------- 注册引导：性别 → 关于我/我想认识的人 → 头像 ----------
    * 产品决策：注册后的基础步骤由用户手动完成（不交给 AI 分身），也不强制 12 项资料：
    * 三步都能跳过，资料随时可以在「我的资料」继续补。
-   * 写资料优先 PUT /api/profile（乐观锁）；产品 API 不可达时退回 Supabase 直写
-   * p1_profiles（与「我的资料」同一张表）；头像复用「我的照片库」的 KB 上传链路。 */
+   * 引导只需完成一次（做过就不再弹）：完成标记写 localStorage `dating.onboarded`；
+   * 资料里已有 gender 也视为完成（启动时补写标记）。
+   * 写资料优先 PUT /api/profile（乐观锁，patch 语义：只更新传入的白名单字段）；
+   * 产品 API 不可达时退回 Supabase 直写 p1_profiles（与「我的资料」同一张表）；
+   * 头像复用「我的照片库」的 KB 上传链路。 */
+
+  /* 「引导已完成」只存浏览器 localStorage，不占用后端字段：
+     p1_profiles.onboarding_completed 的语义是「12 项资料已确认入池」，不能滥用。 */
+  const ONBOARDED_KEY = 'dating.onboarded';
+  function isOnboarded() {
+    try { return window.localStorage.getItem(ONBOARDED_KEY) === '1'; } catch (_) { return false; }
+  }
+  function markOnboarded() {
+    try { window.localStorage.setItem(ONBOARDED_KEY, '1'); } catch (_) { /* 禁用本地存储时靠 gender 判定兜底 */ }
+  }
 
   const OB = {
     genderDraft: null,      // null = 没选过；'male' / 'female'
@@ -2222,11 +2235,8 @@
       toast('已保存性别');
       openScreen('profile-input');
     } catch (err) {
+      /* 保存成功才进入下一步；失败留在本页重试，或点「先跳过」稍后再填 */
       toast('保存失败：' + onboardErrText(err));
-      if (err && err.network) {
-        toast('网络不可用，性别先记在本机，稍后可在「我的资料」补充');
-        openScreen('profile-input');
-      }
     } finally {
       OB.saving = false;
       if (btn) { btn.disabled = false; btn.textContent = '确认并继续'; }
@@ -2287,11 +2297,8 @@
       toast('已保存');
       openScreen('photos');
     } catch (err) {
+      /* 保存成功才进入下一步；失败时内容仍在输入框，可重试或点「先跳过」 */
       toast('保存失败：' + onboardErrText(err));
-      if (err && err.network) {
-        toast('网络不可用，内容先保留在输入框，之后在「我的资料」补充');
-        openScreen('photos');
-      }
     } finally {
       OB.saving = false;
       if (btn) { btn.disabled = false; btn.textContent = '下一步'; }
@@ -2394,6 +2401,8 @@
   }
 
   function finishOnboarding() {
+    /* 走到头像步的「完成/跳过」都算引导做过一次：写标记，之后登录不再弹 */
+    markOnboarded();
     RS.status.home = 'idle';
     RS.error.home = null;
     openScreen('home');
@@ -2581,9 +2590,12 @@
       RS.status.profile = err.network ? 'offline' : 'error';
     }
     RS.status.home = 'idle';
-    /* 登录/注册后的落点：资料里还没有性别（=没走过注册引导）先进「我是」，
-       已经填过的直接回心动。引导不强制 12 项资料，gender 是唯一的分流依据。 */
-    return { entry: hasAnsweredGender() ? 'home' : 'gender' };
+    /* 登录/注册后的落点：引导只需完成一次，做过就不再弹。
+       完成判定 = localStorage 有 dating.onboarded 标记，或资料里已有 gender
+       （视为已完成，顺手补写标记）；两者都没有才进「我是」开始引导。 */
+    const onboarded = isOnboarded() || hasAnsweredGender();
+    if (onboarded) markOnboarded();
+    return { entry: onboarded ? 'home' : 'gender' };
   }
 
   /* ---------- 注册页面与挂载 ---------- */
