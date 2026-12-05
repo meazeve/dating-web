@@ -149,6 +149,13 @@
   const inflight = {};
 
   async function load(key, fetcher, options = {}) {
+    /* 游客态：不请求需要登录的产品 API，页面直接显示「还没有…」空态。
+       否则 401 会把首页打成「暂时无法加载」并反复弹登录。 */
+    if (KB.guestMode) {
+      RS.status[key] = 'idle';
+      RS.error[key] = null;
+      return { ok: false, guest: true };
+    }
     if (inflight[key] && !options.force) return inflight[key];
     if (!options.silent) { RS.status[key] = 'loading'; render(); }
     const task = (async () => {
@@ -258,6 +265,19 @@
   }
 
   function homeHtml() {
+    /* 游客态：不显示"一直在读取"的假加载，直接给空态与登录入口 */
+    if (KB.guestMode) {
+      return `<section class="stack home-real">
+        <header class="row between">
+          <div><p class="tiny muted">我的分身</p><h1 class="page-title">欢迎来到 Match</h1></div>
+        </header>
+        <div class="records-empty-state">
+          <h2>还没有匹配，快来开启你的心动吧</h2>
+          <p class="muted">登录后即可报名本周匹配，让 AI 分身先替你去聊。</p>
+          <button class="btn btn-primary" data-auth-return type="button" style="width:auto">登录 / 注册</button>
+        </div>
+      </section>`;
+    }
     const status = RS.status.home;
     if (status === 'offline') return offlineBlock('home');
     if (status === 'error') return errorBlock(RS.error.home, 'home');

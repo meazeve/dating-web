@@ -66,7 +66,14 @@ function searchKnowledge(question) {
 
 const appEl = document.getElementById('app');
 ProfileForm.toast = toast;
-KB.onIdentityChange = () => { setTimeout(() => window.location.reload(), 0); };
+KB.onIdentityChange = () => {
+  /* 登录/退出不再整页刷新：刷新会中断登录请求、闪回登录页。
+     交给 boot()/renderAuth() 平滑切换；登录表单提交期间由表单自己 boot()。 */
+  if (window.__authSubmitting) return;
+  if (document.querySelector('.auth-shell')) return;
+  if (window.KB && window.KB.session) boot();
+  else if (!window.DEMO_MODE) renderAuth();
+};
 const navTabs = [
   ['home', '心动', 'heart'], ['dates', '约会', 'calendar'],
   ['records', '记录', 'message'], ['me', '我的', 'person']
@@ -197,6 +204,7 @@ function renderAuth(initialStatus) {
       return;
     }
     submit.disabled = true;
+    window.__authSubmitting = true;
     status.textContent = '正在连接登录服务…';
     try {
       const ready = await withTimeout(KB.ready(), 8000, '登录服务加载超时');
@@ -218,7 +226,7 @@ function renderAuth(initialStatus) {
       toast(mode === 'login' ? '登录成功' : '注册成功');
       await boot();
     } catch (err) { status.textContent = err.message || '请求失败，请检查网络并重试。'; }
-    finally { submit.disabled = false; }
+    finally { window.__authSubmitting = false; submit.disabled = false; }
   };
   authNotice();
   document.getElementById('auth-demo')?.addEventListener('click', () => enterDemoMode('login-page-link'));
@@ -618,7 +626,7 @@ async function loadData() {
     try { f._url = await KB.signedUrl(f); } catch (_) { f._url = null; }
   }));
 }
-async function boot() {
+async function bootOnce() {
   /* 1) 强制演示（?demo=1）：不发任何请求 */
   if (window.APP_MODE === 'demo') {
     enterDemoMode('离线演示模式（?demo=1）：未连接 Supabase / 产品 API，页面为样例数据。');
@@ -673,6 +681,15 @@ async function boot() {
   openScreen(entry, false);
   /* 照片库仍走 Supabase Storage：登录态存在时后台补一次，不阻塞首屏 */
   if (KB.session) refreshFiles();
+}
+
+/* 单飞：登录表单、身份变化、手动重试可能同时触发 boot，
+   复用同一个进行中的启动流程，避免重复请求与状态互相覆盖。 */
+let bootPromise = null;
+function boot() {
+  if (bootPromise) return bootPromise;
+  bootPromise = bootOnce().finally(() => { bootPromise = null; });
+  return bootPromise;
 }
 
 /* 照片库（Storage）后台刷新：只在「我的」页停留时重绘，避免打断其它页面 */
