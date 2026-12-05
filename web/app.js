@@ -526,7 +526,7 @@ function render() {
 
 document.addEventListener('click', e => {
   if (e.target.closest('[data-guest-demo]')) {
-    window.enterDemoLogin?.();
+    enterDemoMode('guest-chip-click');
     state.banner = null;
     return;
   }
