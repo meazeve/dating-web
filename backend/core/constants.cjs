@@ -461,6 +461,7 @@ const API_ERRORS = Object.freeze({
   PAYLOAD_TOO_LARGE: Object.freeze({ http: 413, message: '请求体过大' }),
   RATE_LIMITED: Object.freeze({ http: 429, message: '请求过于频繁' }),
   UPSTREAM_LLM: Object.freeze({ http: 502, message: '模型服务暂不可用' }),
+  UPSTREAM_AUTH: Object.freeze({ http: 502, message: '账号服务暂不可用' }),
   UPSTREAM_DB: Object.freeze({ http: 503, message: '数据服务暂不可用' }),
   NOT_IMPLEMENTED: Object.freeze({ http: 501, message: '该能力尚未实现' }),
   INTERNAL: Object.freeze({ http: 500, message: '服务内部错误' })

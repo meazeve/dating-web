@@ -24,7 +24,7 @@ function serviceRoleConfigured(env) {
 }
 
 function upstreamUnavailable() {
-  return new ApiError('UPSTREAM_LLM', '账号确认服务暂不可用');
+  return new ApiError('UPSTREAM_AUTH', '账号确认服务暂不可用');
 }
 
 async function confirmSignup(ctx) {

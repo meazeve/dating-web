@@ -350,6 +350,7 @@
         DECISION_CLOSED: '该匹配已结束或已表态',
         RATE_LIMITED: '操作太频繁，请稍后再试',
         UPSTREAM_LLM: '模型服务暂不可用，请重试',
+        UPSTREAM_AUTH: '账号服务暂不可用，请重试',
         UPSTREAM_DB: '数据服务暂不可用，请重试',
         NOT_IMPLEMENTED: '该能力尚未实现',
         NETWORK: '无法连接服务',

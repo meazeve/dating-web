@@ -67,7 +67,7 @@ test('上游失败：返回 502，且不回传上游细节', async () => {
   await withApi({ env: enabledEnv(), fetch: fetchFn }, async api => {
     const res = await api.request('POST', '/api/auth/confirm-signup', { body: { userId: USER_ID } });
     assert.equal(res.status, 502);
-    assert.equal(res.body.error.code, 'UPSTREAM_LLM');
+    assert.equal(res.body.error.code, 'UPSTREAM_AUTH');
     assert.doesNotMatch(res.text, /boom|service-role-test-key/);
   });
 });
