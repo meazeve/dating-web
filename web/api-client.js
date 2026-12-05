@@ -474,7 +474,11 @@
       markNotifications: function (ids, markAll) {
         return client.post('/api/notifications', { ids: ids || [], markAll: !!markAll });
       },
-      config: function () { return client.get('/api/config'); }
+      config: function () { return client.get('/api/config'); },
+      /* 模式 B：注册后由后端（service_role）标记邮箱已确认；开关关闭时后端返回 404。 */
+      confirmSignup: function (userId) {
+        return client.post('/api/auth/confirm-signup', { userId: userId });
+      }
     };
   }
 

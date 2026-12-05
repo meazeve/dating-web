@@ -342,3 +342,13 @@ test('statusToCode 覆盖契约里的错误码映射', () => {
   assert.equal(statusToCode(418), 'VALIDATION_ERROR');
 });
 
+test('confirmSignup 调用 /api/auth/confirm-signup 并带 userId', async () => {
+  const fetchFn = recorder(() => jsonResponse(200, envelope({ userId: UUID(), confirmed: true })));
+  const api = createDatingApi(makeClient(fetchFn));
+  const data = await api.confirmSignup(UUID());
+  assert.equal(data.confirmed, true);
+  assert.equal(fetchFn.calls[0].url, 'http://api.test/api/auth/confirm-signup');
+  assert.equal(fetchFn.calls[0].init.method, 'POST');
+  assert.deepEqual(JSON.parse(fetchFn.calls[0].body), { userId: UUID() });
+});
+

@@ -197,6 +197,35 @@ function renderAuth(initialStatus) {
   }
   login.onclick = () => selectMode('login');
   register.onclick = () => selectMode('register');
+  /* 注册后需要邮箱确认：明确告知 + 给一个可操作的重发按钮（不自动轮询）。 */
+  function showConfirmNotice(email, text) {
+    status.innerHTML = `<span>${esc(text)}</span> <button class="text-link" id="auth-resend" type="button">重新发送确认邮件</button>`;
+    const resend = document.getElementById('auth-resend');
+    if (!resend) return;
+    resend.addEventListener('click', async event => {
+      const button = event && event.target ? event.target : resend;
+      if (button) button.disabled = true;
+      try {
+        const sent = await KB.resendConfirmation(email);
+        if (sent && sent.error) toast(sent.error.message || '发送失败，请稍后重试');
+        else toast('已重新发送');
+      } catch (_) {
+        toast('发送失败，请稍后重试');
+      } finally {
+        if (button) button.disabled = false;
+      }
+    });
+  }
+  /* 模式 B：读一次公开配置，决定注册成功后是否由后端自动确认邮箱。 */
+  async function authAutoConfirmEnabled() {
+    try {
+      if (!window.API || typeof window.API.config !== 'function') return false;
+      const config = await withTimeout(window.API.config(), 8000, '读取配置超时');
+      return Boolean(config && config.auth && config.auth.autoConfirm === true);
+    } catch (_) {
+      return false;
+    }
+  }
   document.getElementById('auth-form').onsubmit = async event => {
     event.preventDefault();
     if (!KB.configured) {
@@ -215,13 +244,50 @@ function renderAuth(initialStatus) {
       }
       const email = document.getElementById('auth-account').value.trim();
       const password = document.getElementById('auth-pass').value;
-      const result = await withTimeout(
+      let result = await withTimeout(
         mode === 'login' ? KB.signInWithPassword(email, password) : KB.signUp(email, password),
         15000,
         '登录请求超时，请检查 Supabase 地址和网络'
       );
-      if (result.error) { status.textContent = result.error.message || '请求失败，请重试'; return; }
-      if (result.needsConfirmation) { status.textContent = '如果邮箱可注册，请查收确认邮件并按邮件提示操作。'; return; }
+      if (result.error) {
+        if (result.needsConfirmation) {
+          showConfirmNotice(email, '这个邮箱还没完成确认，请查收确认邮件');
+          return;
+        }
+        status.textContent = result.error.message || '请求失败，请重试';
+        return;
+      }
+      if (result.needsConfirmation) {
+        if (mode === 'register' && await authAutoConfirmEnabled()) {
+          /* 模式 B：注册拿不到 session，先让后端标记已确认，再自动登录。 */
+          const userId = (result.user && result.user.id)
+            || (result.data && result.data.user && result.data.user.id)
+            || null;
+          if (!userId) {
+            status.textContent = '注册成功，但账号确认失败，请稍后直接登录。';
+            return;
+          }
+          try {
+            await withTimeout(window.API.confirmSignup(userId), 15000, '账号确认超时，请稍后重试');
+          } catch (_) {
+            status.textContent = '注册成功，但账号确认失败，请稍后直接登录。';
+            return;
+          }
+          result = await withTimeout(
+            KB.signInWithPassword(email, password),
+            15000,
+            '登录请求超时，请稍后重试'
+          );
+          if (result.error) {
+            if (result.needsConfirmation) showConfirmNotice(email, '邮箱还没完成确认，请查收确认邮件');
+            else status.textContent = result.error.message || '登录失败，请重试';
+            return;
+          }
+        } else {
+          showConfirmNotice(email, `确认邮件已发送到 ${email}，请点邮件里的链接完成注册`);
+          return;
+        }
+      }
       status.textContent = mode === 'login' ? '登录成功，正在进入…' : '注册成功，正在进入…';
       toast(mode === 'login' ? '登录成功' : '注册成功');
       await boot();

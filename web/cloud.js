@@ -91,6 +91,13 @@ const unavailable = () => ({
   }
 });
 
+/* 识别「邮箱未确认」：不同 SDK 版本分别给 code=email_not_confirmed 或英文 message。 */
+function isEmailNotConfirmed(error) {
+  if (!error) return false;
+  const code = String(error.code || error.status || '').toLowerCase();
+  const message = String(error.message || '').toLowerCase();
+  return code.includes('email_not_confirmed') || message.includes('email not confirmed');
+}
 const PHOTO_BUCKET = 'photos';
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const MAX_TAGS = 12;
@@ -153,15 +160,28 @@ window.KB = {
     const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
     if (error) return { error };
     this.session = data.session || null;
-    return { data, needsConfirmation: !data.session };
+    /* user 一并返回：需要确认邮箱时调用方拿不到 session，只能靠 user.id 走自动确认。 */
+    return { data, user: data.user || null, needsConfirmation: !data.session };
   },
   async signInWithPassword(email, password) {
     const supabase = getClient() || await readyClient();
     if (!supabase) return unavailable();
     if (!this.isEmailAccount(email)) return { error: { message: '请输入有效的邮箱地址。' } };
     const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-    if (error) return { error };
+    if (error) {
+      /* 未确认邮箱时 Supabase 返回 400 email_not_confirmed / "Email not confirmed"，
+         上层要能给出「去查收邮件 + 重发」的可操作提示，而不是一句泛化的登录失败。 */
+      return { error, needsConfirmation: isEmailNotConfirmed(error) };
+    }
     this.session = data.session || null;
+    return { data };
+  },
+  async resendConfirmation(email) {
+    const supabase = getClient() || await readyClient();
+    if (!supabase) return unavailable();
+    if (!this.isEmailAccount(email)) return { error: { message: '请输入有效的邮箱地址。' } };
+    const { data, error } = await supabase.auth.resend({ type: 'signup', email: email.trim() });
+    if (error) return { error };
     return { data };
   },
   async restore() {

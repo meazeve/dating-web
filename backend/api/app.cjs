@@ -30,6 +30,7 @@ const {
 } = require('./http.cjs');
 const { LIMITS } = require('../core/constants.cjs');
 const coreRoutes = require('./routes/core.cjs');
+const authRoutes = require('./routes/auth.cjs');
 const onboardingRoutes = require('./routes/onboarding.cjs');
 const homeRoutes = require('./routes/home.cjs');
 const matchesRoutes = require('./routes/matches.cjs');
@@ -42,7 +43,15 @@ const ROUTES = Object.freeze([
   { method: 'GET', path: '/healthz', public: true, handler: coreRoutes.healthz },
   { method: 'GET', path: '/api/capabilities', public: true, handler: coreRoutes.capabilities },
 
-  { method: 'GET', path: '/api/config', handler: coreRoutes.getConfig },
+  /* 公开配置：注册页在拿到 session 之前需要知道 auth.autoConfirm（模式 B）。 */
+  { method: 'GET', path: '/api/config', public: true, handler: coreRoutes.getConfig },
+  {
+    method: 'POST',
+    path: '/api/auth/confirm-signup',
+    public: true,
+    rateLimit: 'auth_confirm',
+    handler: authRoutes.confirmSignup
+  },
   { method: 'GET', path: '/api/me', handler: coreRoutes.getMe },
   { method: 'DELETE', path: '/api/me', write: true, idempotent: true, handler: coreRoutes.deleteMe },
   { method: 'GET', path: '/api/profile', handler: coreRoutes.getProfile },
@@ -229,6 +238,7 @@ function createApp(opts) {
   });
   const limiter = options.limiter || createRateLimiter({ clock });
   const rateRules = Object.assign({}, RATE_RULES, options.rateLimits || {});
+  const fetchImpl = options.fetch || (typeof fetch === 'function' ? fetch : null);
   const idempotency = options.idempotency || createIdempotencyStore({ repos, clock });
   const corsOrigins = parseCorsOrigins(env.CORS_ORIGINS || options.corsOrigins);
   const maxBodyBytes = Number.isFinite(options.maxBodyBytes)
@@ -373,9 +383,24 @@ function createApp(opts) {
       moderation,
       providers,
       env,
+      fetch: fetchImpl,
       authConfigured: auth.configured,
       devAuthEnabled: auth.devAuthEnabled
     };
+
+    /* 公开接口也要限流：自动确认按来源 IP，开关关闭时不消耗桶。 */
+    if (route.rateLimit === 'auth_confirm' && env.AUTH_AUTO_CONFIRM === '1') {
+      const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+      const gate = limiter.hit('auth_confirm', ip, rateRules.AUTH_CONFIRM);
+      if (!gate.allowed) {
+        return sendFailure(res, requestId, {
+          code: 'RATE_LIMITED',
+          status: 429,
+          message: '请求过于频繁',
+          details: null
+        }, { 'Retry-After': String(Math.ceil(gate.retryAfterMs / 1000)) });
+      }
+    }
 
     if (!route.public) {
       const verified = await auth.verify({ headers: req.headers, remoteAddress: req.socket && req.socket.remoteAddress, requestId });

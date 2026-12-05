@@ -33,6 +33,42 @@ test('registration without session requires confirmation', async () => {
   assert.equal(kb.session, null);
 });
 
+test('registration returns the user even without a session (auto-confirm needs id)', async () => {
+  const user = { id: 'user-1', email: 'a@example.com' };
+  const kb = setup({ auth: { signUp: async () => ({ data: { user, session: null }, error: null }) } });
+  const result = await kb.signUp('a@example.com', 'password123');
+  assert.equal(result.needsConfirmation, true);
+  assert.deepEqual(result.user, user);
+});
+
+test('resend confirmation uses the signup email type', async () => {
+  const calls = [];
+  const kb = setup({
+    auth: {
+      resend: async payload => { calls.push(payload); return { data: {}, error: null }; }
+    }
+  });
+  const result = await kb.resendConfirmation(' a@example.com ');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].type, 'signup');
+  assert.equal(calls[0].email, 'a@example.com');
+  assert.equal(result.error, undefined);
+});
+
+test('login surfaces email_not_confirmed as needsConfirmation', async () => {
+  const kb = setup({
+    auth: {
+      signInWithPassword: async () => ({
+        data: { session: null },
+        error: { code: 'email_not_confirmed', message: 'Email not confirmed', status: 400 }
+      })
+    }
+  });
+  const result = await kb.signInWithPassword('a@example.com', 'password123');
+  assert.equal(result.needsConfirmation, true);
+  assert.equal(result.error.code, 'email_not_confirmed');
+});
+
 test('login restores and logout clears the session', async () => {
   const session = { user: { id: 'abc', email: 'a@example.com' } };
   const kb = setup({ auth: { signInWithPassword: async () => ({ data: { session }, error: null }), getSession: async () => ({ data: { session }, error: null }), signOut: async () => ({ error: null }) } });

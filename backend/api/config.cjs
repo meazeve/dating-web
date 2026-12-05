@@ -78,6 +78,10 @@ function createConfigAccessor(opts) {
     const date = source.date || {};
     const safety = source.safety || {};
     const privacy = source.privacy || {};
+    /* 注册/邮箱验证模式：只暴露布尔与模式名，不暴露任何密钥。
+       auto-confirm = 后端自动确认（模式 B）；email-confirm = 需要点确认邮件（模式 C）。
+       模式 A（Dashboard 关闭 Confirm email）同样落到 email-confirm，前端无需分支。 */
+    const autoConfirm = Boolean(env) && env.AUTH_AUTO_CONFIRM === '1';
     return {
       onboarding: {
         maxTurns: numberOr(onboarding.maxTurns, LIMITS.ONBOARDING_MAX_TURNS),
@@ -85,6 +89,10 @@ function createConfigAccessor(opts) {
         minConfidence: numberOr(onboarding.minConfidence, LIMITS.HARD_GATE_MIN_CONFIDENCE),
         criteriaMin: numberOr(onboarding.criteriaMin, LIMITS.ONBOARDING_CRITERIA_MIN),
         criteriaMax: numberOr(onboarding.criteriaMax, LIMITS.ONBOARDING_CRITERIA_MAX)
+      },
+      auth: {
+        autoConfirm,
+        mode: autoConfirm ? 'auto-confirm' : 'email-confirm'
       },
       matching: {
         cadence: matching.cadence || { kind: 'weekly', dayOfWeek: 1, hour: 9, timezone: 'Asia/Shanghai' },

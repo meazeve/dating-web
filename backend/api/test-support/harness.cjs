@@ -209,6 +209,7 @@ async function startApi(opts) {
     clock,
     logger: silentLogger,
     env,
+    fetch: options.fetch,
     rateLimits: options.rateLimits,
     maxBodyBytes: options.maxBodyBytes
   });
