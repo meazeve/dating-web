@@ -55,6 +55,8 @@ const GROUP_FALLBACK = Object.freeze({
  * @param {string|null} [input.uncertainty]
  * @param {string[]} [input.risks]
  * @param {string|null} [input.summary]
+ * @param {string} [input.recommendation] LLM 三选一：invest | pass | conditional
+ * @param {string[]} [input.conditions] conditional 时「满足什么才考虑」的具体条件
  * @param {{interventions?:Array, promptVersions?:object, rounds?:number, tokens?:object}} [input.meta]
  */
 function buildVerdict(input) {
@@ -105,8 +107,33 @@ function buildVerdict(input) {
   const summary = sanitizeText(input.summary, SUMMARY_MAX_CHARS) ||
     `${passCount}/${criteria.length} 条判据谈清楚，${unknownCount} 条还待确认`;
 
+  /* 结论三选一：LLM 给了合法值就用；没给就按证据推——硬门挂了=pass，unknown 多=conditional，其余=invest。 */
+  const RECOMMENDATIONS = ['invest', 'pass', 'conditional'];
+  const llmRecommendation = RECOMMENDATIONS.includes(input.recommendation) ? input.recommendation : null;
+  let recommendation = llmRecommendation;
+  if (!recommendation) {
+    recommendation = gateFailed ? 'pass'
+      : (unknownCount >= 3 || criteriaScore < 0.5 ? 'conditional' : 'invest');
+  }
+  /* 证据不足以支持 invest 时降级为 conditional，不许硬投。 */
+  if (recommendation === 'invest' && (gateFailed || unknownCount >= 3)) recommendation = 'conditional';
+  /* conditions 只在 LLM 的 recommendation 合法且是 conditional 时采纳；否则清空（确定性兜底自己补）。 */
+  const conditions = llmRecommendation === 'conditional'
+    ? (input.conditions || []).map(item => sanitizeText(item, 60)).filter(Boolean).slice(0, 3)
+    : [];
+  if (recommendation === 'conditional' && conditions.length === 0) {
+    const unknownLabels = criteria
+      .filter(item => item.result === CRITERION_RESULT.UNKNOWN || item.result === null || item.result === undefined)
+      .map(item => item.group || item.question || item.id)
+      .filter(Boolean);
+    if (unknownLabels.length) conditions.push(`把「${unknownLabels[0]}」聊出明确说法`);
+    else conditions.push('再聊一两轮，把没说清的事说清');
+  }
+
   return Object.freeze({
     score,
+    recommendation,
+    conditions: Object.freeze(conditions),
     reasons: Object.freeze(reasons),
     risks: Object.freeze(risks),
     criteria: Object.freeze(criteria.map(item => Object.freeze({

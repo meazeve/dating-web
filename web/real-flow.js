@@ -647,6 +647,20 @@
     </section>`;
   }
 
+  /* ---------- 结论三选一（verdict.recommendation / conditions） ---------- */
+
+  const VERDICT_LABELS = { invest: '投：可以见', pass: '不投：关键处不合', conditional: '满足条件再考虑' };
+
+  function dialogueVerdictHtml(dialogue) {
+    const rec = dialogue && dialogue.recommendation;
+    if (!VERDICT_LABELS[rec]) return '';
+    const conditions = Array.isArray(dialogue.conditions) ? dialogue.conditions.filter(Boolean) : [];
+    const condHtml = rec === 'conditional' && conditions.length
+      ? `<ul class="verdict-conditions">${conditions.map(c => `<li>${esc(c)}</li>`).join('')}</ul>`
+      : '';
+    return `<p class="verdict-call">${esc(VERDICT_LABELS[rec])}</p>${condHtml}`;
+  }
+
   /* ---------- 决策辅助面板（dialogue.decisionSupport，追加信息） ---------- */
 
   /* 归一化后的中文档位（低/中/高）→ 徽标配色用的小写档位 */
@@ -747,7 +761,7 @@
           ${match.score ? `<p class="tiny muted">匹配度 ${Math.round(Number(match.score) * 100)}%</p>` : ''}
           ${reasonsList(match.reasons)}
           ${decisionSupportHtml(detail.dialogue && detail.dialogue.decisionSupport)}
-          ${detail.dialogue && detail.dialogue.summary ? `<aside class="attention"><div class="attention-title">${ICON('message', 15)}<strong>分身对话的结论</strong></div><p>${esc(detail.dialogue.summary)}</p></aside>` : ''}
+          ${detail.dialogue && detail.dialogue.summary ? `<aside class="attention"><div class="attention-title">${ICON('message', 15)}<strong>分身对话的结论</strong></div>${dialogueVerdictHtml(detail.dialogue)}<p>${esc(detail.dialogue.summary)}</p></aside>` : ''}
           ${decisionBlock(detail)}
         </div>
       </article>
@@ -831,7 +845,7 @@
       <div class="dialogue-controls"><div class="dialogue-state"><i></i><span>${esc(dialogue.status === 'done' ? '对话结束' : (dialogue.status || '准备中'))}</span></div></div>
       ${mySide ? '' : '<p class="tiny muted">A / B 是两个 AI 分身的代号，顺序不对外暴露。</p>'}
       <div class="dialogue-chat" role="log" aria-label="AI 分身对话">${body}${decisionSupportHtml(dialogue.decisionSupport)}</div>
-      ${dialogue.summary ? `<aside class="attention"><strong>结论</strong><p>${esc(dialogue.summary)}</p></aside>` : ''}
+      ${dialogue.summary ? `<aside class="attention"><strong>结论</strong>${dialogueVerdictHtml(dialogue)}<p>${esc(dialogue.summary)}</p></aside>` : ''}
       <div class="dialogue-footer"><button class="btn btn-primary" data-go="recommendation">认识真实的对方</button></div>
       <button class="btn btn-ghost" data-go="safety" style="margin-top:10px">举报 / 拉黑</button>
     </div>`;

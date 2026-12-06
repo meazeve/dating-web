@@ -498,3 +498,27 @@
     padding: 10px;
   }
 }
+
+/* 结论三选一（verdict.recommendation / conditions）：跟在「分身对话的结论」标题下。 */
+.verdict-call {
+  display: inline-block;
+  margin: 0 0 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #eef3f9;
+  color: #5d7391;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.verdict-call:first-child {
+  margin-top: 2px;
+}
+
+.verdict-conditions {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  color: #7a8ba2;
+  font-size: 12px;
+  line-height: 1.8;
+}

@@ -231,6 +231,11 @@ async function dialogueSummary(repos, matchId, options = {}) {
     status: pick(session, 'status') || 'pending',
     rounds: pick(session, 'roundCount', 'round_count') || 0,
     summary: verdict && typeof verdict.summary === 'string' ? verdict.summary : null,
+    // 结论三选一（invest=投 / pass=不投 / conditional=满足条件才考虑）；旧会话没有该字段时是 null。
+    recommendation: verdict && typeof verdict.recommendation === 'string' ? verdict.recommendation : null,
+    conditions: verdict && Array.isArray(verdict.conditions)
+      ? verdict.conditions.filter(item => typeof item === 'string' && item.trim()).slice(0, 3)
+      : [],
     // 理由卡 / 判据结论（只暴露结论，不暴露对话原始打分与内部权重）。
     reasons: verdict && Array.isArray(verdict.reasons)
       ? verdict.reasons.map(item => ({

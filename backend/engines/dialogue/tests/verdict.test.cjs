@@ -114,3 +114,71 @@ test('criteria 为空时不崩，分数 0 且仍给 3 条可追溯理由', () =>
   assert.ok(verdict.reasons.length >= 3);
   assert.ok(verdict.reasons.every(item => item.text.length > 0));
 });
+
+test('结论三选一：LLM 给了合法值就采纳，conditions 原样保留', () => {
+  const verdict = buildVerdict({
+    criteria: [
+      { id: 'C01', type: 'gate', weight: 3, result: 'pass' },
+      { id: 'C04', type: 'resolvable', weight: 2, result: 'unknown' }
+    ],
+    willingness: { a: 0.8, b: 0.7 },
+    recommendation: 'conditional',
+    conditions: ['把孩子的事聊出明确说法', '把异地怎么安排聊出计划']
+  });
+  assert.equal(verdict.recommendation, 'conditional');
+  assert.deepEqual([...verdict.conditions], ['把孩子的事聊出明确说法', '把异地怎么安排聊出计划']);
+});
+
+test('结论三选一：没给 recommendation 时按证据推（gate fail → pass）', () => {
+  const verdict = buildVerdict({
+    criteria: [
+      { id: 'C01', type: 'gate', weight: 3, result: 'fail' },
+      { id: 'C04', type: 'resolvable', weight: 2, result: 'pass' }
+    ],
+    willingness: { a: 0.5, b: 0.5 }
+  });
+  assert.equal(verdict.recommendation, 'pass');
+  assert.deepEqual([...verdict.conditions], []);
+});
+
+test('结论三选一：unknown 多 → conditional，且自动补一条用 group/question 的条件', () => {
+  const verdict = buildVerdict({
+    criteria: [
+      { id: 'C01', type: 'gate', weight: 3, group: '底线', question: '是否希望要孩子', result: 'unknown' },
+      { id: 'C04', type: 'resolvable', weight: 2, result: 'unknown' },
+      { id: 'C09', type: 'permanent', weight: 1, result: 'unknown' }
+    ],
+    willingness: { a: 0.5, b: 0.5 }
+  });
+  assert.equal(verdict.recommendation, 'conditional');
+  assert.equal(verdict.conditions.length, 1);
+  assert.ok(verdict.conditions[0].includes('底线'), verdict.conditions[0]);
+  assert.ok(!/C\d/.test(verdict.conditions[0]), '条件里不许出现字段 id');
+});
+
+test('结论三选一：LLM 给 invest 但证据不足（unknown≥3）→ 降级 conditional', () => {
+  const verdict = buildVerdict({
+    criteria: [
+      { id: 'C01', type: 'gate', weight: 3, result: 'unknown' },
+      { id: 'C04', type: 'resolvable', weight: 2, result: 'unknown' },
+      { id: 'C09', type: 'permanent', weight: 1, result: 'unknown' },
+      { id: 'C12', type: 'resolvable', weight: 2, result: 'pass' }
+    ],
+    willingness: { a: 0.9, b: 0.9 },
+    recommendation: 'invest',
+    conditions: []
+  });
+  assert.equal(verdict.recommendation, 'conditional');
+  assert.ok(verdict.conditions.length >= 1);
+});
+
+test('结论三选一：非法值忽略，走确定性推断', () => {
+  const verdict = buildVerdict({
+    criteria: [{ id: 'C01', type: 'gate', weight: 3, result: 'pass' }],
+    willingness: { a: 0.9, b: 0.9 },
+    recommendation: 'maybe',
+    conditions: ['x']
+  });
+  assert.equal(verdict.recommendation, 'invest');
+  assert.deepEqual([...verdict.conditions], []);
+});

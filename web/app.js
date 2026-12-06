@@ -448,7 +448,7 @@ function renderAuth(initialStatus) {
         if (forgotStatus) forgotStatus.textContent = result.error.message || '发送失败，请稍后重试。';
         return;
       }
-      if (forgotStatus) forgotStatus.textContent = '如果这个邮箱注册过，重置链接已发送，请查收邮件。';
+      if (forgotStatus) forgotStatus.textContent = '如果这个邮箱注册过，重置链接已发送，请查收邮件（收件箱没有时请看垃圾箱）。';
     } catch (err) {
       if (forgotStatus) forgotStatus.textContent = err.message || '发送失败，请稍后重试。';
     } finally {

@@ -237,7 +237,7 @@ test('忘记密码：合法邮箱调用 resetPassword，文案不暴露邮箱是
   assert.deepEqual(calls, ['me@example.com']);
   assert.equal(
     app.document.getElementById('auth-forgot-status').textContent,
-    '如果这个邮箱注册过，重置链接已发送，请查收邮件。'
+    '如果这个邮箱注册过，重置链接已发送，请查收邮件（收件箱没有时请看垃圾箱）。'
   );
 });
 

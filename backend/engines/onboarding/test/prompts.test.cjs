@@ -102,5 +102,5 @@ test('确定性：同一 seed 的 ack 稳定，schema 可直接给适配器', ()
   assert.equal(typeof schema, 'object');
   assert.equal(typeof schema.properties, 'object');
   assert.equal(schema.properties.extractedFields === undefined ? false : true, true);
-  assert.equal(prompts.PROMPT_VERSION, 'onboarding-prompts-2.0.1');
+  assert.equal(prompts.PROMPT_VERSION, 'onboarding-prompts-2.1.0');
 });

@@ -10,7 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PROMPT_VERSION = 'onboarding-prompts-2.0.1';
+const PROMPT_VERSION = 'onboarding-prompts-2.1.0';
 
 const TEMPLATE_FILES = Object.freeze({
   system: '00_system.md',
@@ -19,7 +19,6 @@ const TEMPLATE_FILES = Object.freeze({
   converge: 'converge.md',
   confirmSummary: 'confirm_summary.md',
   boundary: 'boundary.md',
-  sensitiveConsent: 'sensitive_consent.md',
   extractSystem: 'extract.system.md'
 });
 

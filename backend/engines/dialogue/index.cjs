@@ -748,6 +748,8 @@ function createDialogueEngine(options = {}) {
       commonGrounds,
       uncertainty: parsedVerdict ? parsedVerdict.uncertainty : null,
       risks: parsedVerdict && Array.isArray(parsedVerdict.risks) ? parsedVerdict.risks : [],
+      recommendation: parsedVerdict ? parsedVerdict.recommendation : null,
+      conditions: parsedVerdict && Array.isArray(parsedVerdict.conditions) ? parsedVerdict.conditions : [],
       // 理由卡 LLM 失败（verdictSource=template）时用亲友口吻的确定性兜底，不让 summary 变成空模板。
       summary: parsedVerdict && typeof parsedVerdict.summary === 'string' && parsedVerdict.summary.trim()
         ? parsedVerdict.summary
