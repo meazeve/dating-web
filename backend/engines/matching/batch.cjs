@@ -18,6 +18,7 @@
 
 const { readConfig } = require('./constants.cjs');
 const { normalizeCity } = require('./profile.cjs');
+const { provinceOf } = require('../../core/constants.cjs');
 
 /** 运营池规模（任务书：30-150 人/池）。仅做上限切分与下限告警，不补假人。 */
 const POOL_MIN_SIZE = 30;
@@ -77,10 +78,12 @@ function clusterPools(profiles, options = {}) {
  * @returns {Map<string, object[]>}
  */
 function splitPools(profiles, config = {}) {
-  const mode = String(readConfig(config, 'matching.pool_split', 'city'));
+  const mode = String(readConfig(config, 'matching.pool_split', 'province'));
   const pools = new Map();
   for (const profile of profiles) {
-    const rawKey = mode === 'city' ? profile.city : profile.userId;
+    const rawKey = mode === 'province'
+      ? provinceOf(profile.city)
+      : (mode === 'city' ? profile.city : profile.userId);
     const key = mode === 'city' ? (normalizeCity(rawKey) || '__unknown_city__') : String(rawKey);
     if (!pools.has(key)) pools.set(key, []);
     pools.get(key).push(profile);

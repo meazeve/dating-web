@@ -15,6 +15,7 @@
  */
 
 const { GATE_RESULT, GATE_CHECK, ACCOUNT_CHECK, SKIP_REASON } = require('./constants.cjs');
+const { provinceOf } = require('../../core/constants.cjs');
 const { gateConfidence } = require('./profile.cjs');
 
 /** wants_kids 归为三态：明确要 / 明确不要 / 开放（可谈）。 */
@@ -81,14 +82,15 @@ function evaluateDirection(from, to, options = {}) {
     checks.push(check(GATE_RESULT.PASS, GATE_CHECK.AGE_PREFERENCE, 'age_in_range'));
   }
 
-  // 4) 城市 / 池（同城才在同一候选池；缺城市 = unknown）
+  // 4) 省份 / 池（产品确认 2026-12-06：省份是硬门槛，同城加分但不强制；
+  //    缺城市 = unknown；未收录城市回退为「市名即省名」，即退化为同城硬门）
   const expectedCity = from.cityPreference || from.city;
   if (!expectedCity || !to.city) {
     checks.push(check(GATE_RESULT.UNKNOWN, GATE_CHECK.CITY, 'city_missing', { field: 'city' }));
-  } else if (expectedCity !== to.city) {
-    checks.push(check(GATE_RESULT.FAIL, GATE_CHECK.CITY, 'city_mismatch', { field: 'city' }));
+  } else if (provinceOf(expectedCity) !== provinceOf(to.city)) {
+    checks.push(check(GATE_RESULT.FAIL, GATE_CHECK.CITY, 'province_mismatch', { field: 'city' }));
   } else {
-    checks.push(check(GATE_RESULT.PASS, GATE_CHECK.CITY, 'city_same'));
+    checks.push(check(GATE_RESULT.PASS, GATE_CHECK.CITY, expectedCity === to.city ? 'city_same' : 'province_same'));
   }
 
   // 5) 关系期待（都写了才谈得上兼容；没写 = unknown，不默认通过）

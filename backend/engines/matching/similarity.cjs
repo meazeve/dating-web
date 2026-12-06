@@ -17,7 +17,7 @@
  * 单调、值域仍是 [0,1]，且「同等相似度下答得少的人分数一定更低」，符合文档的验收意图。
  */
 
-const { EDUCATION_LEVELS, DERIVED_FIELDS } = require('../../core/constants.cjs');
+const { EDUCATION_LEVELS, DERIVED_FIELDS, provinceOf } = require('../../core/constants.cjs');
 const { readConfig } = require('./constants.cjs');
 
 const AGE_BANDS = DERIVED_FIELDS[0].examples;
@@ -110,7 +110,9 @@ function ageBandSimilarity(a, b) {
 
 function citySimilarity(a, b) {
   if (!a || !b) return null;
-  return a === b ? 1 : 0;
+  if (a === b) return 1;
+  /* 产品确认 2026-12-06：城市只是软打分；同省给中间值，跨省 0。 */
+  return provinceOf(a) === provinceOf(b) ? 0.6 : 0;
 }
 
 /**
