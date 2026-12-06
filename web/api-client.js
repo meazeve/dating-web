@@ -39,6 +39,9 @@
   function uuid() {
     var c = typeof crypto !== 'undefined' ? crypto : null;
     if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+    /* 裸 HTTP 下没有 randomUUID：交给 KB 的 getRandomValues 实现，避免退化成弱随机 */
+    var w = getWindow();
+    if (w && w.KB && typeof w.KB.uniqueId === 'function') return w.KB.uniqueId();
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (ch) {
       var r = (Math.random() * 16) | 0;
       var v = ch === 'x' ? r : (r & 0x3) | 0x8;

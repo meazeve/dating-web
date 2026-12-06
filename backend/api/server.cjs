@@ -149,7 +149,7 @@ async function main() {
     logger.warn('SUPABASE_URL / SUPABASE_ANON_KEY 缺失：受保护接口将 401（云端阻塞）');
   }
   if (env.ALLOW_DEV_AUTH === '1') logger.warn('ALLOW_DEV_AUTH=1：仅允许回环地址的调试身份');
-  if (runtime.llm) logger.info('LLM provider=mock（确定性，不联网）');
+  if (runtime.llm) logger.info(`LLM provider=${String(env.LLM_PROVIDER || 'unknown').toLowerCase()}（${String(env.LLM_PROVIDER || '').toLowerCase() === 'mock' ? '确定性，不联网' : '真实模型'}）`);
 
   if (runtime.driver === 'memory' && env.SEED_DEMO !== '0') {
     try {
@@ -197,7 +197,7 @@ async function main() {
     logger.info(
       'listening on http://' + host + ':' + port
       + ' driver=' + runtime.driver
-      + ' llm=' + (runtime.llm ? 'mock' : 'off')
+      + ' llm=' + (runtime.llm ? String(env.LLM_PROVIDER || 'configured').toLowerCase() : 'off')
       + ' devAuth=' + (runtime.auth.devAuthEnabled ? 'on' : 'off')
     );
   });

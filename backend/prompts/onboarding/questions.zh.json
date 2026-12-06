@@ -2,73 +2,120 @@
   "$comment": "prompt: onboarding.questions@1.0.0 —— 字段追问话术 + 状态推进顺序。sensitive=true 的字段只用于硬门，问题本身不得要求用户在公开场合回答。",
   "version": "1.0.0",
   "order": {
-    "S0_opening": ["display_name", "gender"],
-    "S1_self": ["city", "occupation", "birth_date", "height_cm", "education_level", "bio_text"],
-    "S2_expect": ["gender_preference", "relationship_status", "wants_kids", "expect_text"],
-    "S3_gaps": ["birth_date", "gender_preference", "height_cm", "education_level", "wants_kids", "relationship_status", "expect_text", "bio_text", "occupation", "city"]
+    "S0_opening": [
+      "display_name",
+      "gender"
+    ],
+    "S1_self": [
+      "city",
+      "occupation",
+      "birth_date",
+      "height_cm",
+      "education_level",
+      "bio_text"
+    ],
+    "S2_expect": [
+      "gender_preference",
+      "relationship_status",
+      "wants_kids",
+      "expect_text"
+    ],
+    "S3_gaps": [
+      "birth_date",
+      "gender_preference",
+      "height_cm",
+      "education_level",
+      "wants_kids",
+      "relationship_status",
+      "expect_text",
+      "bio_text",
+      "occupation",
+      "city"
+    ]
   },
   "fields": {
     "display_name": {
-      "question": "怎么称呼你？",
+      "question": "怎么称呼你？我先自报一下，我叫小屿。",
       "sensitive": false
     },
     "gender": {
-      "question": "你的性别是？这一项只用于双向匹配，不会展示给对方。",
+      "question": "我是男生。你是女生吧？",
       "sensitive": true
     },
     "birth_date": {
-      "question": "你的出生年月日是？例如 1996-05-12，对外只会显示年龄段。",
+      "question": "我是 1997 年的。你呢，哪年哪月生的？",
       "sensitive": true
     },
     "city": {
-      "question": "你现在常住哪个城市？",
+      "question": "我常住上海，你呢？",
       "sensitive": false
     },
     "height_cm": {
-      "question": "方便说下身高吗？厘米就行。",
+      "question": "我 178，方便说下你多高吗？",
       "sensitive": false
     },
     "education_level": {
-      "question": "你的最高学历是？",
+      "question": "我本科毕业，你是什么学历？",
       "sensitive": false
     },
     "occupation": {
-      "question": "你平时做什么工作？",
+      "question": "我在互联网公司上班，你平时做什么工作？",
       "sensitive": false
     },
     "relationship_status": {
-      "question": "你期待的是哪种关系？长期稳定、奔着结婚，还是先轻松认识？",
+      "question": "我想找长期稳定的关系，你期待的是哪种？",
       "sensitive": false
     },
     "wants_kids": {
-      "question": "关于孩子，你是怎么想的？",
+      "question": "关于孩子，我想要一个，你怎么想？",
       "sensitive": false
     },
     "bio_text": {
-      "question": "说点关于你自己的吧，比如平时怎么过周末。",
+      "question": "周末我一般听听音乐、逛逛街。你平时怎么过周末？",
       "sensitive": false
     },
     "expect_text": {
-      "question": "你想认识什么样的人？",
+      "question": "我挺看重聊得来和情绪稳定。你想认识什么样的人？",
       "sensitive": false
     },
     "gender_preference": {
-      "question": "你想认识的另一半是什么性别？这一项也只用于匹配。",
+      "question": "我想认识女生。你呢，想认识男生还是女生？",
       "sensitive": true
     }
   },
   "labels": {
-    "gender": { "female": "女生", "male": "男生", "nonbinary": "非二元", "undisclosed": "暂不透露" },
+    "gender": {
+      "female": "女生",
+      "male": "男生",
+      "nonbinary": "非二元",
+      "undisclosed": "暂不透露"
+    },
     "education_level": {
-      "doctorate": "博士", "master": "硕士", "bachelor": "本科", "associate": "大专",
-      "high_school": "高中/中专", "prefer_not_to_say": "暂不填写"
+      "doctorate": "博士",
+      "master": "硕士",
+      "bachelor": "本科",
+      "associate": "大专",
+      "high_school": "高中/中专",
+      "prefer_not_to_say": "暂不填写"
     },
     "relationship_status": {
-      "long_term": "长期稳定", "marriage": "奔着结婚", "short_term": "先轻松认识",
-      "casual": "随便聊聊", "open": "开放关系"
+      "long_term": "长期稳定",
+      "marriage": "奔着结婚",
+      "short_term": "先轻松认识",
+      "casual": "随便聊聊",
+      "open": "开放关系"
     },
-    "wants_kids": { "yes": "想要", "no": "不想要", "maybe": "看情况", "undecided": "还没想好" },
-    "gender_preference": { "female": "女生", "male": "男生", "nonbinary": "非二元" }
+    "wants_kids": {
+      "yes": "想要",
+      "no": "不想要",
+      "maybe": "看情况",
+      "undecided": "还没想好"
+    },
+    "gender_preference": {
+      "female": "女生",
+      "male": "男生",
+      "nonbinary": "非二元"
+    }
   },
   "acks": [
     "好，记下了。",

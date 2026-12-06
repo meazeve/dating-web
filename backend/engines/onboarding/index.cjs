@@ -40,6 +40,10 @@ const STATUS = constants.FIELD_STATUSES;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/* 分任务温度：对话采集偏"像人"，抽取类偏"稳定"。 */
+const TURN_TEMPERATURE = 0.7;
+const EXTRACT_TEMPERATURE = 0.2;
+
 function isUuid(value) {
   return typeof value === 'string' && UUID_RE.test(value);
 }
@@ -253,6 +257,63 @@ function createOnboardingEngine(options = {}) {
     }
   }
 
+  /* 注册引导写入 p1_profiles 的基础资料只有这里才有，草稿表不会自带。
+     不回填的话收集对话会把"注册时已经填过的性别/城市"再问一遍。 */
+  const PROFILE_SEED_MAP = Object.freeze({
+    display_name: p => p.displayName,
+    gender: p => p.gender,
+    birth_date: p => p.birthDate,
+    city: p => p.city,
+    height_cm: p => p.heightCm,
+    education_level: p => p.educationLevel,
+    occupation: p => p.occupation,
+    relationship_status: p => (Array.isArray(p.relationshipStatus) && p.relationshipStatus.length ? p.relationshipStatus : null),
+    wants_kids: p => p.wantsKids,
+    bio_text: p => p.bioText,
+    expect_text: p => p.expectText,
+    gender_preference: p => (Array.isArray(p.genderPreference) && p.genderPreference.length ? p.genderPreference : null)
+  });
+
+  async function readProfileSeed(userId) {
+    const profiles = repos.profiles;
+    if (!profiles || typeof profiles.getOwn !== 'function') return null;
+    try {
+      return await profiles.getOwn(userId);
+    } catch (error) {
+      /* 回填失败不能挡住收集流程：退化为只用草稿。 */
+      logWarn('onboarding.profile_seed_failed', { code: error && error.code });
+      return null;
+    }
+  }
+
+  /** 只补草稿里没有答案的字段；对话里抓到的答案永远优先。 */
+  function seedFieldsFromProfile(fields, profile) {
+    if (!profile) return fields;
+    for (const [key, pick] of Object.entries(PROFILE_SEED_MAP)) {
+      const current = fields[key];
+      if (current && current.status === STATUS.ANSWERED) continue;
+      let raw = pick(profile);
+      if (raw === undefined || raw === null || raw === '') continue;
+      /* pg numeric 走 REST 会以字符串返回；milestone 字段按整数收。 */
+      if (key === 'height_cm') {
+        const n = Number(raw);
+        if (!Number.isFinite(n)) continue;
+        raw = n;
+      }
+      const checked = fieldsUtil.validateValue(key, raw);
+      if (!checked.ok) continue;
+      fields[key] = {
+        status: STATUS.ANSWERED,
+        type: (fields[key] && fields[key].type) || (fieldsUtil.def(key) || {}).type,
+        sensitivity: (fields[key] && fields[key].sensitivity) || (fieldsUtil.def(key) || {}).sensitivity,
+        value: checked.value,
+        confidence: 1,
+        source: constants.FIELD_SOURCES.P1_IMPORT
+      };
+    }
+    return fields;
+  }
+
   async function loadDraft(userId, sessionId) {
     let draft = null;
     if (typeof onboarding.getDraft === 'function') {
@@ -267,9 +328,10 @@ function createOnboardingEngine(options = {}) {
     }
     const rawFields = (draft && (draft.fields || draft.fields_jsonb)) || null;
     const rawQuestions = (draft && (draft.openQuestions || draft.open_questions)) || [];
+    const fields = fieldsUtil.normalizeFields(rawFields);
     return {
       versionNo: Number(draft && (draft.versionNo ?? draft.version_no)) || 0,
-      fields: fieldsUtil.normalizeFields(rawFields),
+      fields: seedFieldsFromProfile(fields, await readProfileSeed(userId)),
       openQuestions: Array.isArray(rawQuestions) ? rawQuestions.filter(item => typeof item === 'string') : []
     };
   }
@@ -413,6 +475,46 @@ function createOnboardingEngine(options = {}) {
   }
 
   // ---------------- LLM 调用（只用适配器，绝不直接 fetch） ----------------
+  /* 人设默认值：取自用户「我想认识的人」中的性别偏好时再按此反选，缺省为男生人设。 */
+  const DEFAULT_PERSONA = Object.freeze({
+    gender: 'male',
+    age: 28,
+    hometown: '安徽',
+    city: '上海',
+    job: '做互联网',
+    hobbies: '听音乐、逛街'
+  });
+
+  function personaVars(fields) {
+    const pref = fields && fields.gender_preference;
+    const want = pref && Array.isArray(pref.value) && pref.value.length ? pref.value[0] : null;
+    const gender = want === 'female' ? 'male' : (want === 'male' ? 'female' : DEFAULT_PERSONA.gender);
+    const p = Object.assign({}, DEFAULT_PERSONA, { gender });
+    return {
+      persona_intro: `${p.gender === 'female' ? '女生' : '男生'}，${p.age} 岁，老家${p.hometown}，在${p.city}${p.job}，平时喜欢${p.hobbies}。`,
+      persona_gender: p.gender,
+      persona_age: p.age,
+      persona_city: p.city,
+      persona_job: p.job,
+      persona_hobbies: p.hobbies
+    };
+  }
+
+  /** 已答字段的简表：只给字段名与值，让模型知道"别再问了"。 */
+  function knownFieldLines(fields) {
+    const lines = [];
+    for (const key of constants.FIELD_KEYS) {
+      const entry = fields[key];
+      if (!entry || entry.status !== STATUS.ANSWERED) continue;
+      const label = labelOf(key);
+      /* 敏感字段不回原值，只标"已填"，避免提示词/日志出现敏感值。 */
+      if (fieldsUtil.HIGH_SENSITIVE.includes(key)) { lines.push(`${label}：已填`); continue; }
+      const value = Array.isArray(entry.value) ? prompts.labelValues(key, entry.value) : prompts.labelValue(key, entry.value);
+      lines.push(`${label}：${value}`);
+    }
+    return lines.length ? lines.join('；') : '无';
+  }
+
   async function callLlm({ history, content, state, fields, requestId: rid }) {
     if (!llm || typeof llm.complete !== 'function') {
       throw new OnboardingError('UPSTREAM_LLM', '未注入 LLM 适配器');
@@ -425,8 +527,10 @@ function createOnboardingEngine(options = {}) {
       answered: fieldsUtil.answeredCount(fields),
       total: constants.FIELD_KEYS.length,
       focus_fields: focusLabels,
+      known_fields: knownFieldLines(fields),
       kb_criteria: refs.criteria,
-      kb_topics: refs.topics
+      kb_topics: refs.topics,
+      ...personaVars(fields)
     });
     const extractSystem = prompts.render('extractSystem', { state, focus_fields: focusLabels });
     const messages = [
@@ -444,7 +548,8 @@ function createOnboardingEngine(options = {}) {
       responseFormat: 'json',
       jsonSchema: prompts.schema(),
       maxTokens: 700,
-      temperature: 0.4,
+      /* 采集话术要像人说话，0.4 太板正；抽取仍走 0.2（见 extract 调用）。 */
+      temperature: TURN_TEMPERATURE,
       requestId: rid || requestId || undefined
     });
     const json = coerceJson(response);
@@ -898,12 +1003,7 @@ function createOnboardingEngine(options = {}) {
       nextQuestion.sensitive = fieldsUtil.HIGH_SENSITIVE.includes(llmNext.fieldKey);
     }
 
-    // 敏感字段单独同意提示：第一次问到硬门字段时补一句（每会话最多一次）
-    if (nextQuestion && nextQuestion.sensitive && !(overrideOf(sessionId) || {}).sensitiveNotified) {
-      const notice = prompts.render('sensitiveConsent', { field_label: labelOf(nextQuestion.fieldKey) });
-      finalReply = `${finalReply}\n\n${notice}`;
-      overrides.set(sessionId, { ...(overrideOf(sessionId) || {}), sensitiveNotified: true });
-    }
+    // 敏感字段不再追加声明式提示：由系统提示词要求模型用"我先说…"自然带出。
 
     let savedDraftVersion = draftVersion;
     let agentMessage = null;

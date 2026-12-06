@@ -824,10 +824,13 @@ function createAdminServer(options = {}) {
       });
     }
     const perPage = Math.min(100, Math.max(1, Number(url.searchParams.get('per_page') || 50) || 50));
-    // 按平台 ID 搜索（?q=LP-000123）：先反查 user_id，再取单个用户。platform_id 唯一，最多一条。
+    // 搜索：平台 ID（LP-000123）或 user UUID。两者都唯一，最多一条。
     const q = (url.searchParams.get('q') || '').trim();
     if (q) {
-      const found = await store.users.findByPlatformId(q).catch(() => null);
+      const isUuid = UUID_PATTERN.test(q);
+      const found = isUuid
+        ? { user_id: q, platform_id: null }
+        : await store.users.findByPlatformId(q).catch(() => null);
       const auditedQ = await recordEvent(session, 'ops_user_list', 'user', found ? found.user_id : null, { q });
       const auditedNote = auditedQ ? 'p3_audit_event（服务端事件审计）' : '仅服务端 stderr 日志';
       if (!found) {
@@ -838,10 +841,15 @@ function createAdminServer(options = {}) {
       }
       const authUser = await store.users.get(found.user_id).catch(() => null);
       const masked = authUser ? maskAuthUser(authUser) : null;
-      const users = masked ? [{ ...masked, platform_id: found.platform_id }] : [];
+      const platformMap = masked ? await safePlatformIds([found.user_id]) : {};
+      const users = masked
+        ? [{ ...masked, platform_id: found.platform_id || platformMap[found.user_id] || null }]
+        : [];
       return json(res, 200, {
         page: 1, per_page: perPage, total: users.length, users, audited: auditedNote,
-        note: '按平台 ID 精确搜索；邮箱与手机号已掩码。',
+        note: users.length
+          ? `${isUuid ? '按用户 UUID' : '按平台 ID'}精确搜索；邮箱与手机号已掩码。`
+          : (isUuid ? `没有找到用户「${q}」。` : `未找到平台 ID「${q}」对应的用户。`),
       });
     }
     const page = Math.max(1, Number(url.searchParams.get('page') || 1) || 1);

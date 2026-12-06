@@ -153,7 +153,7 @@ html,body{margin:0;height:100%;background:#eef3f9;font-family:-apple-system,Blin
 
 .field-chips{display:flex;flex-wrap:wrap;gap:6px}
 .field-chip{display:inline-flex;padding:5px 9px;border-radius:7px;background:#f2f5f9;color:#8b99ac;font-size:11px;line-height:1.5}
-.field-chip.on{background:#edf6ff;color:#2c5f9b}
+.field-chip.on{background:#e9f7ef;color:#1d6b3a}
 
 .onboard-chat{display:flex;flex-direction:column;gap:14px;max-height:46vh;overflow:auto;padding:6px 2px}
 .onboard-chat .chat-message{margin-bottom:0}

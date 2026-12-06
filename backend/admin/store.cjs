@@ -124,6 +124,24 @@ function createStore({ supabaseUrl, secretKey, anonKey, contract, fetchImpl = fe
     return payload;
   }
 
+  /* PostgREST 精确计数：请求 1 行 + Prefer: count=exact，从 Content-Range 读总数。
+     Auth Admin 列表接口在该实例不返回 total，只能走产品表。 */
+  async function countUsers() {
+    const url = new URL('/rest/v1/mvp_app_user', base);
+    url.searchParams.set('select', 'user_id');
+    const headers = Object.assign({}, serviceHeaders, { Prefer: 'count=exact', Range: '0-0' });
+    let response;
+    try {
+      response = await fetchImpl(url, { headers });
+    } catch {
+      return null;
+    }
+    if (!response.ok) return null;
+    const range = response.headers.get('content-range') || '';
+    const m = /\/(\d+)$/.exec(range);
+    return m ? Number(m[1]) : null;
+  }
+
   return {
     // 登录时确认角色。service_role 对 admin_roles 有 SELECT 授权。
     roles: {
@@ -281,10 +299,11 @@ function createStore({ supabaseUrl, secretKey, anonKey, contract, fetchImpl = fe
     users: {
       async list(page = 1, perPage = 50) {
         const payload = await serviceGet('/auth/v1/admin/users', { page, per_page: perPage }, 'users');
-        return {
-          users: (payload && payload.users) || [],
-          total: payload && typeof payload.total === 'number' ? payload.total : null,
-        };
+        const users = (payload && payload.users) || [];
+        let total = payload && typeof payload.total === 'number' ? payload.total : null;
+        /* 该 RDS 实例的 Auth Admin 列表不带 total；改为从产品用户表取精确计数。 */
+        if (total === null) total = await countUsers();
+        return { users, total };
       },
       async get(id) {
         return serviceGet(`/auth/v1/admin/users/${encodeURIComponent(id)}`, {}, 'users');

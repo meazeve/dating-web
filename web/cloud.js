@@ -11,6 +11,26 @@ function validApiUrl(value) {
   } catch (_) { return false; }
 }
 const configured = validApiUrl(config.url || '') && !!config.publishableKey && !config.publishableKey.includes('YOUR_');
+/* H5 部署在裸 HTTP 上不是安全上下文，crypto.randomUUID 在那里是 undefined：
+   用 getRandomValues 自己拼 v4 UUID（它不受安全上下文限制），都不可用时才退回 Math.random。 */
+function uniqueId() {
+  const c = typeof crypto !== 'undefined' ? crypto : null;
+  let bytes = null;
+  try {
+    if (c && typeof c.randomUUID === 'function') return String(c.randomUUID()).toLowerCase();
+    bytes = new Uint8Array(16);
+    if (c && typeof c.getRandomValues === 'function') c.getRandomValues(bytes);
+  } catch (_) { bytes = null; }
+  if (!bytes) {
+    bytes = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; /* version 4 */
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; /* variant 10xx */
+  let hex = '';
+  for (let i = 0; i < 16; i++) hex += (bytes[i] + 0x100).toString(16).slice(1);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 const SDK_URL = (() => {
   const host = (typeof window !== 'undefined' && window.location?.hostname) || '';
   /* 生产环境优先本地 vendor（服务器已预装，绕过本机代理拦 CDN）
@@ -274,6 +294,7 @@ window.KB = {
   session: null,
   mode: 'cloud',
   configured,
+  uniqueId,
   /* 真实登录/注册会用到这里；SDK 未就绪时按需加载，不阻塞首屏 */
   async ready() { return Boolean(await readyClient()); },
   sdkState() { return sdkState; },
@@ -427,7 +448,7 @@ window.KB = {
       if (file.size > MAX_PHOTO_BYTES) { results.push({ name: file.name, error: '超过 10MB，未上传' }); continue; }
       if (!/^image\//.test(file.type || '')) { results.push({ name: file.name, error: '只支持图片格式' }); continue; }
       const ext = (String(file.name || '').split('.').pop() || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toLowerCase();
-      const path = `${uid}/${crypto.randomUUID()}${ext ? '.' + ext : ''}`;
+      const path = `${uid}/${uniqueId()}${ext ? '.' + ext : ''}`;
       const up = await sb().storage.from(PHOTO_BUCKET).upload(path, file, {
         contentType: file.type, cacheControl: '3600', upsert: false
       });

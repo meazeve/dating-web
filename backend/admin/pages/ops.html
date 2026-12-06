@@ -153,7 +153,7 @@
       <p class="hint">默认关闭。开启后运维可以看到用户的邮箱、自我介绍和择偶偏好，每次查看都会自动留痕。</p>
       <details class="hint"><summary>技术详情</summary>详情走 <code>p3_ops_user_snapshot</code>（同事务写 <code>profile_view</code> 审计）；列表无对应 RPC，只有服务端事件审计。</details>
       <form class="row" id="users-form">
-        <label>平台 ID 搜索<input id="users-search" placeholder="LP-000123（留空则按页码浏览）" autocomplete="off"></label>
+        <label>平台 ID 搜索<input id="users-search" placeholder="LP-000123 或用户 UUID（留空则按页码浏览）" autocomplete="off"></label>
         <label>页码<input id="users-page" type="number" min="1" value="1"></label>
         <button type="submit">加载</button>
       </form>

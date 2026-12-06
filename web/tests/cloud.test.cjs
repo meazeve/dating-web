@@ -364,3 +364,55 @@ test('cloud.js 不再调用 createSignedUrl，也不拼 /object/sign 请求', as
   assert.match(source, /storage\/v1\/object\/authenticated\//);
   assert.match(source, /URL\.createObjectURL/);
 });
+
+/* ===================================================================
+ * 裸 HTTP 部署（非安全上下文）：crypto.randomUUID 不存在，只剩 getRandomValues
+ * =================================================================== */
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+let randomCalls = 0;
+const onlyGetRandomValues = {
+  getRandomValues: a => { for (let i = 0; i < a.length; i++) a[i] = (i * 37 + 11 + ++randomCalls) & 0xff; return a; }
+};
+
+function uploadHarness(globals) {
+  const paths = [];
+  const kb = setup({
+    auth: { getSession: async () => ({ data: { session: { user: { id: 'abc' } } }, error: null }) },
+    from: () => ({
+      select: () => chain({ data: [], error: null }),
+      insert: () => chain({ data: { id: 'row-1' }, error: null })
+    }),
+    storage: { from: () => ({ upload: async path => { paths.push(path); return { error: null }; } }) }
+  }, {}, globals);
+  return { kb, paths };
+}
+
+test('只有 getRandomValues 时上传不抛错，对象路径为 <uid>/<v4 uuid>.<ext>', async () => {
+  const { kb, paths } = uploadHarness({ crypto: onlyGetRandomValues });
+  await kb.restore();
+  const rs = await kb.uploadFiles([{ name: 'A.JPG', type: 'image/jpeg', size: 2048 }]);
+  assert.equal(rs[0].ok, true);
+  assert.equal(paths.length, 1);
+  assert.match(paths[0], /^abc\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.jpg$/);
+});
+
+test('uniqueId 在只有 getRandomValues 时给出 RFC-4122 v4 形状的字符串', () => {
+  const kb = setup({}, {}, { crypto: onlyGetRandomValues });
+  const first = kb.uniqueId();
+  assert.match(first, UUID_V4);
+  assert.notEqual(first, kb.uniqueId(), '两次取值不能重复');
+});
+
+test('uniqueId 在 crypto 完全缺失时仍给出 RFC-4122 v4 形状的字符串', () => {
+  const kb = setup({}, {}, { crypto: undefined });
+  assert.match(kb.uniqueId(), UUID_V4);
+});
+
+test('randomUUID 可用时上传路径仍然走原生实现（无回归）', async () => {
+  const { kb, paths } = uploadHarness();
+  await kb.restore();
+  const rs = await kb.uploadFiles([{ name: 'b.png', type: 'image/png', size: 10 }]);
+  assert.equal(rs[0].ok, true);
+  assert.deepEqual(paths, ['abc/uuid-test.png']);
+  assert.equal(kb.uniqueId(), 'uuid-test');
+});

@@ -13,7 +13,10 @@ function resolveDevUserId() {
   let id = null;
   try { id = localStorage.getItem('match.devUserId'); } catch (_) { id = null; }
   if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
-    try { id = crypto.randomUUID(); } catch (_) { id = '11111111-1111-4111-8111-111111111111'; }
+    /* 裸 HTTP 下 crypto.randomUUID 不存在，优先用 KB 里带 getRandomValues 兜底的实现 */
+    try {
+      id = window.KB && typeof window.KB.uniqueId === 'function' ? window.KB.uniqueId() : crypto.randomUUID();
+    } catch (_) { id = '11111111-1111-4111-8111-111111111111'; }
     try { localStorage.setItem('match.devUserId', id); } catch (_) {}
   }
   return id;
@@ -432,7 +435,7 @@ function profileContent() {
         <div class="completeness" role="group" aria-label="资料完整度">
           <div class="completeness-head"><span>资料完整度</span><strong>${comp.percent}%</strong></div>
           <div class="completeness-bar"><i style="width:${comp.percent}%"></i></div>
-          ${comp.missing.length ? `<p class="tiny muted">还缺：${esc(comp.missing.join('、'))}。<button class="text-link" id="pf-edit-inline">去补充</button></p>` : '<p class="tiny muted">资料已完整，可以开始匹配了。</p>'}
+          ${comp.missing.length ? '<p class="tiny muted">有些资料可以补充，方便推荐更合适的人。<button class="text-link" id="pf-edit-inline">去补充</button></p>' : '<p class="tiny muted">资料已完整，可以开始匹配了。</p>'}
         </div>
 
         ${chips ? `<div class="section-title">兴趣标签</div><div class="tag-list static">${chips}</div>` : ''}

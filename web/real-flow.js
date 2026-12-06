@@ -55,6 +55,7 @@
   }
   function newUuid() {
     if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+    if (window.KB && typeof window.KB.uniqueId === 'function') return window.KB.uniqueId();
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
       const r = (Math.random() * 16) | 0;
       return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
@@ -322,8 +323,8 @@
 
     let onboardingCard = '';
     if (!onboarding.completed) {
-      onboardingCard = `<div class="notice warn">
-        资料还没收集完，补齐后才能进入匹配池。
+      onboardingCard = `<div class="notice">
+        资料还不多，随时可以继续补充；填写的内容用于推荐和 AI 分身对话时的引导。
         <button class="text-link" data-go="onboard-chat">继续资料收集</button>
       </div>`;
     } else if (!onboarding.eligible) {
@@ -1826,9 +1827,9 @@
   function fieldChip(key, field) {
     const label = FIELD_LABELS[key] || key;
     const answered = field && field.status === 'answered' && field.value !== undefined && field.value !== null && field.value !== '';
-    const value = answered ? (Array.isArray(field.value) ? field.value.join('、') : String(field.value)) : '';
-    const confidence = answered && typeof field.confidence === 'number' ? ` · ${Math.round(field.confidence * 100)}%` : '';
-    return `<span class="field-chip ${answered ? 'on' : ''}">${esc(label)}${answered ? `：${esc(value)}${confidence}` : '：未填写'}</span>`;
+    /* 这里只做进度指示：填了变绿、没填灰色，不展示具体内容也不出现「未填写」；
+       具体值统一到「我的 → 我的资料」查看和修改，或让 AI 分身代改。 */
+    return `<span class="field-chip ${answered ? 'on' : ''}">${esc(label)}</span>`;
   }
 
   function onboardHtml() {
@@ -1859,7 +1860,7 @@
         <div class="row between"><span class="small">已填 ${progress.answered ?? answered}/${progress.total ?? 12}</span><span class="tiny muted">达到 ${progress.minAnswered ?? 9} 项可确认</span></div>
         <div class="completeness-bar"><i style="width:${Math.round(((progress.answered ?? answered) / (progress.total || 12)) * 100)}%"></i></div>
         <div class="field-chips">${Object.keys(FIELD_LABELS).map(key => fieldChip(key, fields[key])).join('')}</div>
-        ${missing.length ? `<p class="tiny muted">还缺：${esc(missing.map(key => FIELD_LABELS[key]).join('、'))}</p>` : '<p class="tiny muted">12 项都齐了，可以确认。</p>'}
+        ${missing.length ? '' : '<p class="tiny muted">12 项都齐了，可以确认。</p>'}
         </div>
         <div class="onboard-actions stack-sm">
           <button class="btn ${canConfirm ? 'btn-primary' : 'btn-outline'}" id="onboard-confirm" ${canConfirm ? '' : 'disabled'}>确认资料并进入匹配池</button>
@@ -2222,6 +2223,15 @@
     </section>`;
   }
 
+  /* 保存期间页面可能被重渲染（鉴权刷新、loadData 等），旧按钮已从 DOM 移除；
+     按 id 找当前挂载的那个，避免 finally 改到脱落节点、界面永远停在「正在保存…」。 */
+  function syncSaveButton(id, saving, idleText) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.disabled = !!saving;
+    el.textContent = saving ? '正在保存…' : idleText;
+  }
+
   async function saveGenderAndContinue(btn) {
     if (OB.saving) return;
     /* 没点过选项时沿用回显的已存性别，避免「看到已选中却提示请选择」 */
@@ -2229,7 +2239,7 @@
     if (!chosen) return toast('请先选择性别，或点「先跳过」稍后再填');
     if (chosen === currentGender()) { openScreen('profile-input'); return; }
     OB.saving = true;
-    if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
+    syncSaveButton('ob-gender-continue', true, '确认并继续');
     try {
       await persistOnboardingProfile({ gender: chosen });
       toast('已保存性别');
@@ -2239,7 +2249,7 @@
       toast('保存失败：' + onboardErrText(err));
     } finally {
       OB.saving = false;
-      if (btn) { btn.disabled = false; btn.textContent = '确认并继续'; }
+      syncSaveButton('ob-gender-continue', false, '确认并继续');
     }
   }
 
@@ -2269,7 +2279,7 @@
         <textarea class="textarea profile-text" id="ob-bio" maxlength="2000" aria-label="关于我" placeholder="简单介绍一下自己（可留空）">${esc(bio)}</textarea>
         <p class="field-count">${bio.length}/2000</p>
       </div>
-      <p class="tiny muted">两项都可以留空，之后在「我的资料」随时补充；匹配不要求填满 12 项资料。</p>
+      <p class="tiny muted">两项都可以留空，之后在「我的资料」随时补充。</p>
       <div class="profile-footer stack-sm">
         <button class="btn btn-primary" id="ob-profile-continue" ${OB.saving ? 'disabled' : ''}>${OB.saving ? '正在保存…' : '下一步'}</button>
         <button class="text-link" id="ob-profile-skip" style="width:100%">先跳过</button>
@@ -2289,7 +2299,7 @@
     if (expect !== (profile.expect || '')) patch.expect_text = expect;
     if (!Object.keys(patch).length) { openScreen('photos'); return; }
     OB.saving = true;
-    if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
+    syncSaveButton('ob-profile-continue', true, '下一步');
     try {
       await persistOnboardingProfile(patch);
       OB.bioDraft = bio;
@@ -2301,7 +2311,7 @@
       toast('保存失败：' + onboardErrText(err));
     } finally {
       OB.saving = false;
-      if (btn) { btn.disabled = false; btn.textContent = '下一步'; }
+      syncSaveButton('ob-profile-continue', false, '下一步');
     }
   }
 

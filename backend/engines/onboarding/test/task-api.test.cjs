@@ -76,7 +76,7 @@ test('handleMessage：中文口语「95 年、杭州、做产品、想找认真�
   assert.equal(Array.isArray(r.openQuestions), true);
 
   const system = h.llm.calls[0].system;
-  assert.match(system, /不替用户编造/);
+  assert.match(system, /不猜、不补、不编/);
   assert.match(system, /不替用户表态/);
   assert.match(system, /可参考的判据/);
   assert.match(system, /可参考的话题/);
@@ -254,23 +254,22 @@ test('LLM 的 stateHint 不能推进状态：一轮对话后仍在 S0，confirm 
   );
 });
 
-test('敏感字段单独同意提示：第一次问到硬门字段时补一句，之后不再重复', async () => {
+test('敏感字段不再附声明式提示，改由人设自报家门带出', async () => {
   const h = createHarness();
   const started = await h.engine.startSession({ userId: USER });
 
   const r1 = await h.engine.handleMessage({ userId: USER, sessionId: started.session.id, text: '我叫阿岚', clientMessageId: h.nextId() });
-  assert.match(r1.reply, /只用于双向匹配/);
-  assert.match(r1.reply, /不会写进日志/);
+  assert.doesNotMatch(r1.reply, /只用于双向匹配|不会写进日志|补充说明/, '不应出现声明式话术');
 
   const r2 = await h.engine.handleMessage({ userId: USER, sessionId: started.session.id, text: '我是女生', clientMessageId: h.nextId() });
-  assert.doesNotMatch(r2.reply, /只用于双向匹配/, '下一问不是敏感字段');
+  assert.doesNotMatch(r2.reply, /只用于双向匹配|不会写进日志|补充说明/);
 
   const r3 = await h.engine.handleMessage({ userId: USER, sessionId: started.session.id, text: '我在杭州', clientMessageId: h.nextId() });
-  assert.doesNotMatch(r3.reply, /只用于双向匹配/);
+  assert.doesNotMatch(r3.reply, /补充说明/);
 
   const r4 = await h.engine.handleMessage({ userId: USER, sessionId: started.session.id, text: '我做产品经理', clientMessageId: h.nextId() });
   assert.equal(r4.nextQuestion.sensitive, true);
-  assert.doesNotMatch(r4.reply, /只用于双向匹配/, '同一会话只提示一次');
+  assert.doesNotMatch(r4.reply, /只用于双向匹配|补充说明/);
   assert.equal(r4.state, S.S1_SELF);
 });
 

@@ -730,17 +730,34 @@
     }
     var q = $('users-search') ? $('users-search').value.trim() : '';
     var page = Number($('users-page').value || 1);
+    if (!(page >= 1)) page = 1;
     var url = q ? '/api/users?q=' + encodeURIComponent(q) : '/api/users?page=' + encodeURIComponent(page);
     api(url).then(function (data) {
-      var html = '<table><thead><tr><th>平台ID</th><th>id</th><th>邮箱</th><th>手机</th><th>注册时间</th><th>最近登录</th><th>已验证</th><th>封禁</th><th></th></tr></thead><tbody>';
-      (data.users || []).forEach(function (user) {
-        html += '<tr><td><code>' + esc(user.platform_id || '—') + '</code></td><td><code>' + esc(user.id) + '</code></td><td>' + esc(user.email) + '</td><td>' + esc(user.phone)
-          + '</td><td>' + esc(fmtTime(user.created_at)) + '</td><td>' + esc(fmtTime(user.last_sign_in_at))
-          + '</td><td>' + (user.email_confirmed ? '是' : '否') + '</td><td>' + (user.banned ? '是' : '否') + '</td>'
-          + '<td><button class="ghost" data-user="' + esc(user.id) + '">详情</button></td></tr>';
-      });
-      html += '</tbody></table>';
-      if (!data.users || !data.users.length) html = '<div class="empty">没有用户。</div>';
+      var total = Number(data.total || 0);
+      var perPage = Number(data.per_page || 50) || 50;
+      var pages = Math.max(1, Math.ceil(total / perPage));
+      var summary = q
+        ? '搜索「' + esc(q) + '」：共 ' + total + ' 条'
+        : '共 ' + total + ' 个账号';
+      var pager = q ? '' : ('第 ' + Math.min(page, pages) + ' / ' + pages + ' 页'
+        + '<span style="margin-left:12px">'
+        + '<button type="button" class="ghost" data-page="' + Math.max(1, page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>上一页</button> '
+        + '<button type="button" class="ghost" data-page="' + Math.min(pages, page + 1) + '"' + (page >= pages ? ' disabled' : '') + '>下一页</button>'
+        + '</span>');
+      var html = '<p class="hint" style="margin:10px 0"><strong>' + summary + '</strong>'
+        + (pager ? '｜' + pager : '') + '</p>';
+      if (data.users && data.users.length) {
+        html += '<table><thead><tr><th>平台ID</th><th>id</th><th>邮箱</th><th>手机</th><th>注册时间</th><th>最近登录</th><th>已验证</th><th>封禁</th><th></th></tr></thead><tbody>';
+        data.users.forEach(function (user) {
+          html += '<tr><td><code>' + esc(user.platform_id || '—') + '</code></td><td><code>' + esc(user.id) + '</code></td><td>' + esc(user.email) + '</td><td>' + esc(user.phone)
+            + '</td><td>' + esc(fmtTime(user.created_at)) + '</td><td>' + esc(fmtTime(user.last_sign_in_at))
+            + '</td><td>' + (user.email_confirmed ? '是' : '否') + '</td><td>' + (user.banned ? '是' : '否') + '</td>'
+            + '<td><button class="ghost" data-user="' + esc(user.id) + '">详情</button></td></tr>';
+        });
+        html += '</tbody></table>';
+      } else {
+        html += '<div class="empty">' + (q ? '没有找到匹配「' + esc(q) + '」的账号。' : '还没有注册用户。') + '</div>';
+      }
       $('users-body').innerHTML = html;
       notice('users-notice', '列表审计：' + data.audited + (data.note ? '｜' + data.note : ''), 'warn');
     }).catch(function (error) {
@@ -753,7 +770,12 @@
   if (usersBody) {
     usersBody.addEventListener('click', function (event) {
       var id = event.target.dataset.user;
-      if (id) loadUserDetail(id);
+      if (id) { loadUserDetail(id); return; }
+      var to = event.target.dataset.page;
+      if (to) {
+        $('users-page').value = to;
+        loadUsers();
+      }
     });
   }
 
