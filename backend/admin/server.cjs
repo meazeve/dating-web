@@ -31,6 +31,9 @@ const REPORT_STATUSES = ['open', 'reviewing', 'actioned', 'dismissed'];
 // 注意：这是「建议」不是「处置」，不会改 mvp_report.status。
 const SUGGESTED_ACTIONS = ['warn', 'suspend', 'ban', 'dismiss'];
 const REVIEW_STATUSES = ['pending', 'reviewed', 'dismissed', 'escalated'];
+// 约会反馈的安全标记（mvp_feedback.safety 的 check 一致）；反馈建议不接受 dismiss。
+const FEEDBACK_SAFETIES = ['safe', 'unsafe'];
+const FEEDBACK_SUGGESTED_ACTIONS = ['warn', 'suspend', 'ban'];
 
 // 所有响应都带这些头。noindex 是防收录，不是安全边界。
 const BASE_HEADERS = {
@@ -389,6 +392,8 @@ function createAdminServer(options = {}) {
       ticket_priorities: PRIORITIES,
       report_statuses: REPORT_STATUSES,
       suggested_actions: SUGGESTED_ACTIONS,
+      feedback_safeties: FEEDBACK_SAFETIES,
+      feedback_suggested_actions: FEEDBACK_SUGGESTED_ACTIONS,
       review_statuses: REVIEW_STATUSES,
       purposes: PURPOSES,
       known_roles: ROLES,
@@ -989,6 +994,52 @@ function createAdminServer(options = {}) {
     });
   }
 
+  // 约会反馈队列：只读 + 审计，字段与举报队列同款最小集。
+  async function handleFeedbackList(ctx) {
+    const { res, session, url } = ctx;
+    const safety = url.searchParams.get('safety');
+    if (safety && !FEEDBACK_SAFETIES.includes(safety)) {
+      return json(res, 400, { error: 'bad_request', message: '未知反馈安全标记' });
+    }
+    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50) || 50));
+    const rows = await store.feedback.queue(session.accessToken, { safety: safety || null, limit });
+    return json(res, 200, {
+      feedback: Array.isArray(rows) ? rows : [],
+      audited: '数据库已写 feedback_queue_view 审计',
+      readonly: true,
+    });
+  }
+
+  // 客服对反馈提交封号建议：只写 mvp_review_item(source=feedback)，被建议对象是约会对方。
+  async function handleFeedbackSuggest(ctx) {
+    const { res, session, params, body } = ctx;
+    if (!UUID_PATTERN.test(params.id)) {
+      return json(res, 400, { error: 'bad_request', message: 'id 格式不合法' });
+    }
+    const action = body && body.suggestedAction;
+    if (!FEEDBACK_SUGGESTED_ACTIONS.includes(action)) {
+      return json(res, 400, {
+        error: 'bad_request',
+        message: '未知建议动作',
+        allowed: FEEDBACK_SUGGESTED_ACTIONS,
+      });
+    }
+    const note = typeof (body && body.note) === 'string' ? body.note.trim() : '';
+    if (!note || note.length > 500) {
+      return json(res, 400, { error: 'bad_request', message: '建议内容需 1-500 字' });
+    }
+    const result = await store.feedback.suggest(session.accessToken, {
+      feedbackId: params.id,
+      suggestedAction: action,
+      note,
+    });
+    return json(res, 200, {
+      suggestion: result || null,
+      audited: '数据库已写 feedback_suggest_create / update 审计',
+      readonly: false,
+    });
+  }
+
   // ops 复核队列：读客服建议 + 举报当前处置状态（同一份事实，无搬运）。
   async function handleReviewQueue(ctx) {
     const { res, session, url } = ctx;
@@ -1075,6 +1126,8 @@ function createAdminServer(options = {}) {
 
   route('GET', '/api/reports', 'report.read', handleReportsList);
   route('POST', '/api/reports/:id/suggest', 'report.suggest', handleReportsSuggest);
+  route('GET', '/api/feedback-queue', 'report.read', handleFeedbackList);
+  route('POST', '/api/feedback-queue/:id/suggest', 'report.suggest', handleFeedbackSuggest);
   route('GET', '/api/reviews', 'review.read', handleReviewQueue);
 
   route('GET', '/api/tickets', 'ticket.read', handleTicketsList);

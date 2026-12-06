@@ -201,6 +201,24 @@ function createStore({ supabaseUrl, secretKey, anonKey, contract, fetchImpl = fe
       },
     },
 
+    // 约会反馈队列：只读。RPC 内校验 support / super_admin，每次调用写 feedback_queue_view 审计。
+    // 客服同样没有处置权：warn / suspend / ban 由超管执行，建议写进 ops 复核队列。
+    feedback: {
+      async queue(accessToken, { safety, limit } = {}) {
+        return rpc(contract.rpc.supportFeedbackQueue, {
+          p_safety: safety || null,
+          p_limit: limit,
+        }, accessToken);
+      },
+      async suggest(accessToken, { feedbackId, suggestedAction, note }) {
+        return rpc(contract.rpc.supportFeedbackSuggest, {
+          p_feedback_id: feedbackId,
+          p_suggested_action: suggestedAction,
+          p_note: note,
+        }, accessToken);
+      },
+    },
+
     // ops 复核队列：读客服建议 + 举报处置状态，无处置权。
     reviews: {
       async queue(accessToken, { status, limit } = {}) {

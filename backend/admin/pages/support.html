@@ -68,6 +68,26 @@
       <div id="suggest-notice" class="notice err"></div>
     </section>
 
+    <section class="panel">
+      <h2>约会反馈（可提交封号建议）</h2>
+      <form class="row" id="feedback-form">
+        <label>安全标记<select id="feedback-safety"></select></label>
+        <button type="submit">刷新</button>
+      </form>
+      <div class="notice warn">反馈只有在约会完成后才产生，来自约会双方各自填写。你可以提交警告、临时停权、封禁建议；处置仍由超管执行。被建议处理的是这条约会里的「对方」。每条反馈同时生成一张工单，两处看到的是同一条记录。每次查看与提交都会留痕。</div>
+      <div id="feedback-notice" class="notice err"></div>
+      <div id="feedback-body"></div>
+      <form class="row" id="fb-suggest-form" hidden>
+        <label>针对反馈 <code id="fb-suggest-id"></code></label>
+        <label>建议动作<select id="fb-suggest-action" required><option value="">请选择</option>
+          <option value="warn">警告</option><option value="suspend">临时停权</option>
+          <option value="ban">封禁</option></select></label>
+        <label>建议理由（1-500 字）<textarea id="fb-suggest-note" required maxlength="500"></textarea></label>
+        <button type="submit">提交建议</button>
+      </form>
+      <div id="fb-suggest-notice" class="notice err"></div>
+    </section>
+
     <section class="panel" id="ticket-detail-panel" hidden>
       <h2>工单详情</h2>
       <div id="ticket-detail"></div>

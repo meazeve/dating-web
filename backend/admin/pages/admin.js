@@ -137,6 +137,7 @@
     $('who').textContent = '角色：' + session.role;
     fillSelect($('tickets-status'), session.ticket_states, '全部');
     fillSelect($('reports-status'), session.report_statuses, '全部');
+    fillSelect($('feedback-safety'), session.feedback_safeties, '全部');
     fillSelect($('reviews-status'), session.review_statuses, '全部');
     fillSelect($('reply-priority'), session.ticket_priorities, '不修改');
     setupTabs();
@@ -216,8 +217,10 @@
   function setupTabs() {
     var tabs = $('tabs');
     if (!tabs) {
-      // 客服后台没有标签页，直接加载工单。
+      // 客服后台没有标签页，直接加载工单、举报与约会反馈。
       loadTickets();
+      loadReports();
+      loadFeedback();
       return;
     }
     tabs.innerHTML = '';
@@ -911,6 +914,90 @@
       }).catch(function (error) {
         notice('suggest-notice', notConnected(error, '建议写入失败'), 'err');
       });
+    });
+  }
+
+  // ---- 约会反馈（只读 + 建议）----
+
+  function loadFeedback() {
+    notice('feedback-notice', '');
+    var safety = $('feedback-safety') ? $('feedback-safety').value : '';
+    var query = safety ? '?safety=' + encodeURIComponent(safety) : '';
+    api('/api/feedback-queue' + query).then(function (data) {
+      var html = '<table><thead><tr><th>id</th><th>安全</th><th>再次见面</th><th>评分</th>'
+        + '<th>被反馈方</th><th>备注</th><th>我的建议</th><th>复核结果</th><th>时间</th><th>操作</th></tr></thead><tbody>';
+      (data.feedback || []).forEach(function (row) {
+        var suggestion = row.suggestion_status
+          ? esc(row.suggestion_status) + (row.suggestion_note ? ' · ' + esc(row.suggestion_note) : '')
+          : '<span class="hint">未提交</span>';
+        var review = row.review_decision
+          ? esc(row.review_decision) + (row.review_decision_reason ? ' · ' + esc(row.review_decision_reason) : '')
+          : '<span class="hint">待复核</span>';
+        var unsafe = row.safety === 'unsafe';
+        html += '<tr><td><code>' + esc(row.id) + '</code></td>'
+          + '<td><span class="badge ' + (unsafe ? 'open' : 'ok') + '">' + esc(row.safety) + '</span></td>'
+          + '<td>' + esc(row.would_meet_again || '—') + '</td><td>' + esc(row.rating == null ? '—' : row.rating) + '</td>'
+          + '<td><code>' + esc(row.peer_user_id || '—') + '</code></td>'
+          + '<td>' + (row.note ? esc(row.note) : '<span class="hint">无</span>') + '</td>'
+          + '<td>' + suggestion + '</td><td>' + review + '</td>'
+          + '<td>' + esc(fmtTime(row.created_at)) + '</td>'
+          + '<td><button type="button" class="ghost" data-fb-suggest="' + esc(row.id) + '">写建议</button></td></tr>';
+      });
+      html += '</tbody></table>';
+      if (!data.feedback || !data.feedback.length) html = '<div class="empty">没有约会反馈。</div>';
+      $('feedback-body').innerHTML = html;
+    }).catch(function (error) {
+      $('feedback-body').innerHTML = '';
+      notice('feedback-notice', notConnected(error, '反馈队列未接入'));
+    });
+  }
+
+  var feedbackBody = $('feedback-body');
+  if (feedbackBody) {
+    feedbackBody.addEventListener('click', function (event) {
+      var id = event.target && event.target.dataset ? event.target.dataset.fbSuggest : null;
+      if (!id) return;
+      var form = $('fb-suggest-form');
+      if (!form) return;
+      form.hidden = false;
+      $('fb-suggest-id').textContent = id;
+      $('fb-suggest-action').value = '';
+      $('fb-suggest-note').value = '';
+      notice('fb-suggest-notice', '');
+      $('fb-suggest-note').focus();
+      form.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  var fbSuggestForm = $('fb-suggest-form');
+  if (fbSuggestForm) {
+    fbSuggestForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var id = $('fb-suggest-id').textContent;
+      var action = $('fb-suggest-action').value;
+      var note = $('fb-suggest-note').value.trim();
+      if (!id || !action || !note) {
+        notice('fb-suggest-notice', '请选择建议动作并填写内容', 'err');
+        return;
+      }
+      notice('fb-suggest-notice', '提交中…', 'warn');
+      api('/api/feedback-queue/' + encodeURIComponent(id) + '/suggest', {
+        method: 'POST', body: { suggestedAction: action, note: note }
+      }).then(function () {
+        notice('fb-suggest-notice', '建议已写入复核队列，运维端现在可以看到。', 'ok');
+        $('fb-suggest-form').hidden = true;
+        loadFeedback();
+      }).catch(function (error) {
+        notice('fb-suggest-notice', notConnected(error, '建议写入失败'), 'err');
+      });
+    });
+  }
+
+  var feedbackForm = $('feedback-form');
+  if (feedbackForm) {
+    feedbackForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      loadFeedback();
     });
   }
 
