@@ -4,12 +4,16 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../cloud.js'), 'utf8');
 
-function setup(client, extra) {
+function setup(client, extra, globals) {
   const window = Object.assign(
     { SUPABASE_CONFIG: { url: 'https://example.supabase.co', publishableKey: 'sb_publishable_test' }, supabase: { createClient: () => client } },
     extra || {}
   );
-  vm.runInNewContext(source, { window, URL, crypto: { randomUUID: () => 'uuid-test' } });
+  const context = Object.assign(
+    { window, URL, crypto: { randomUUID: () => 'uuid-test' }, console: { warn() {}, info() {}, error() {} } },
+    globals || {}
+  );
+  vm.runInNewContext(source, context);
   return window.KB;
 }
 /* 链式 mock：模拟 supabase-js 的 from().select().eq().maybeSingle() 等调用链 */
@@ -216,4 +220,147 @@ test('忘记密码带上 redirectTo，非法邮箱不发请求', async () => {
   assert.equal(calls[0].email, 'a@example.com');
   assert.equal(calls[0].options.redirectTo, 'https://app.example.com');
   assert.equal(ok.error, undefined);
+});
+
+/* ===================================================================
+ * 照片字节：带会话鉴权的对象下载（取代裸签名 URL）
+ * 北京 RDS Supabase 网关对 /storage/v1/object/sign/...?token= 一律 401，
+ * 只有 /storage/v1/object/authenticated/... + Authorization: Bearer 才 200。
+ * =================================================================== */
+function storageHarness(options = {}) {
+  const RealURL = URL;
+  const calls = [];
+  const revoked = [];
+  let created = 0;
+  const responses = options.responses || [{ status: 200, blob: { size: 1024 } }];
+  const removed = [];
+  const auth = {
+    getSession: async () => ({ data: { session: options.sdkSession || null }, error: null }),
+    signOut: async () => ({ error: null })
+  };
+  if (options.refreshToken) {
+    auth.refreshSession = async () => ({ data: { session: { user: { id: 'abc' }, access_token: options.refreshToken } }, error: null });
+  }
+  const client = {
+    auth,
+    from: () => ({ delete: () => chain({ data: null, error: null }) }),
+    storage: {
+      from: () => ({
+        remove: async paths => { removed.push(...paths); return { data: [], error: null }; },
+        createSignedUrl: async () => { throw new Error('不应再向网关请求裸签名 URL'); }
+      })
+    }
+  };
+  /* URL 既要能 new（validApiUrl 用），也要带 objectURL 两个静态方法 */
+  const UrlStub = function (input, base) { return new RealURL(input, base); };
+  UrlStub.createObjectURL = () => `blob:photo-${++created}`;
+  UrlStub.revokeObjectURL = url => revoked.push(url);
+  const kb = setup(client, {}, {
+    URL: UrlStub,
+    fetch: async (url, init) => {
+      const response = responses[Math.min(calls.length, responses.length - 1)];
+      calls.push({ url, init });
+      return { status: response.status, blob: async () => response.blob || null };
+    }
+  });
+  kb.session = 'session' in options ? options.session : { user: { id: 'abc' }, access_token: 'jwt-1' };
+  return { kb, calls, revoked, removed, client };
+}
+
+test('signedUrl 走带鉴权的对象下载，Authorization 与 apikey 同时带上', async () => {
+  const h = storageHarness();
+  const url = await h.kb.signedUrl({ storage_path: 'abc/1.jpg' }, 60);
+  assert.equal(url, 'blob:photo-1');
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].url, 'https://example.supabase.co/storage/v1/object/authenticated/photos/abc/1.jpg');
+  assert.equal(h.calls[0].init.method, 'GET');
+  assert.equal(h.calls[0].init.headers.Authorization, 'Bearer jwt-1');
+  assert.equal(h.calls[0].init.headers.apikey, 'sb_publishable_test');
+  assert.doesNotMatch(h.calls[0].url, /[?&]token=/);
+  assert.equal(h.revoked.length, 0);
+});
+
+test('同一路径命中缓存：不再下载，也不产生第二个 blob', async () => {
+  const h = storageHarness();
+  const row = { storage_path: 'abc/2.jpg' };
+  const first = await h.kb.signedUrl(row);
+  const second = await h.kb.photoUrl(row);
+  assert.equal(first, 'blob:photo-1');
+  assert.equal(second, first);
+  assert.equal(h.calls.length, 1);
+});
+
+test('强制刷新会先撤掉旧 blob 再换新 blob 进缓存', async () => {
+  const h = storageHarness({ responses: [{ status: 200, blob: { size: 10 } }, { status: 200, blob: { size: 20 } }] });
+  const row = { storage_path: 'abc/3.jpg' };
+  const first = await h.kb.signedUrl(row);
+  const next = await h.kb.refreshPhotoUrl(row);
+  assert.equal(next, 'blob:photo-2');
+  assert.deepEqual(h.revoked, [first], '旧 object URL 必须 revoke，否则漏内存');
+  assert.equal(h.calls.length, 2);
+  assert.equal(await h.kb.signedUrl(row), next, '新 blob 已进缓存，不再发第三次请求');
+  assert.equal(h.calls.length, 2);
+});
+
+test('网关 401 时返回 null：不抛异常，也不把签名 URL 交给调用方', async () => {
+  const h = storageHarness({ responses: [{ status: 401 }] });
+  const row = { storage_path: 'abc/4.jpg' };
+  assert.equal(await h.kb.signedUrl(row), null);
+  assert.equal(h.calls.length, 1, '没有可刷新的会话时不再打第二枪');
+  assert.equal(h.revoked.length, 0);
+});
+
+test('token 过期：刷新会话后自动重试一次并成功', async () => {
+  const h = storageHarness({ responses: [{ status: 401 }, { status: 200, blob: { size: 9 } }], refreshToken: 'jwt-2' });
+  const url = await h.kb.signedUrl({ storage_path: 'abc/5.jpg' });
+  assert.equal(url, 'blob:photo-1');
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.calls[1].init.headers.Authorization, 'Bearer jwt-2');
+});
+
+test('游客态不发任何存储请求，直接返回占位 null', async () => {
+  const h = storageHarness({ session: null });
+  assert.equal(await h.kb.signedUrl({ storage_path: 'abc/6.jpg' }), null);
+  assert.equal(h.calls.length, 0);
+});
+
+test('没有内存会话时向 SDK 取一次 token（restore 之后 onAuthStateChange 才到的场景）', async () => {
+  const h = storageHarness({ session: null, sdkSession: { user: { id: 'abc' }, access_token: 'jwt-sdk' } });
+  /* KB.session 为空但 SDK 里有会话：loadPhotoUrl 要求先有身份，故此处先补上外壳会话 */
+  h.kb.session = {};
+  const url = await h.kb.signedUrl({ storage_path: 'abc/7.jpg' });
+  assert.equal(url, 'blob:photo-1');
+  assert.equal(h.calls[0].init.headers.Authorization, 'Bearer jwt-sdk');
+});
+
+test('删除照片：先删库再删文件，并撤掉缓存 blob', async () => {
+  const h = storageHarness();
+  const row = { id: 'r1', storage_path: 'abc/8.jpg' };
+  const url = await h.kb.signedUrl(row);
+  await h.kb.deleteFile(row);
+  assert.deepEqual(h.removed, ['abc/8.jpg']);
+  assert.deepEqual(h.revoked, [url]);
+});
+
+test('退出登录：清掉全部 blob 缓存', async () => {
+  const h = storageHarness();
+  const a = await h.kb.signedUrl({ storage_path: 'abc/9.jpg' });
+  const b = await h.kb.signedUrl({ storage_path: 'abc/10.jpg' });
+  await h.kb.signOut();
+  assert.equal(h.kb.session, null);
+  assert.deepEqual(h.revoked.sort(), [a, b].sort());
+});
+
+test('本地/演示数据：无 storage_path 时保留已有 data: 图而不是回落 null', async () => {
+  const h = storageHarness();
+  const dataUrl = 'data:image/png;base64,AAAA';
+  assert.equal(await h.kb.signedUrl({ display_name: 'x.png', _url: dataUrl }), dataUrl);
+  assert.equal(await h.kb.signedUrl({ display_name: 'y.png' }), null, '没有本地图才给占位');
+  assert.equal(h.calls.length, 0);
+});
+
+test('cloud.js 不再调用 createSignedUrl，也不拼 /object/sign 请求', async () => {
+  assert.doesNotMatch(source, /\.createSignedUrl\(/, '签名 URL 已被网关拒绝');
+  assert.match(source, /storage\/v1\/object\/authenticated\//);
+  assert.match(source, /URL\.createObjectURL/);
 });

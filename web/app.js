@@ -483,8 +483,18 @@ function profileContent() {
     </div>
   `;
 }
+/* 资料编辑页照片区上下文：演示模式/未登录时展示但禁用上传，并给出可读说明 */
+function photoEditContext() {
+  const demo = KB.mode === 'demo' || window.DEMO_MODE;
+  const signedIn = !!KB.session;
+  return {
+    photos: (state.files || []).filter(f => (f.content_type || 'image/').startsWith('image/')),
+    canUpload: !demo && signedIn,
+    disabledReason: demo ? '演示模式不能上传照片，登录后即可管理头像与照片' : (signedIn ? '' : '登录后可上传和管理照片')
+  };
+}
 function editContent() {
-  return `<section class="stack" style="padding-top:13px">${D.head('编辑资料', '修改后立即生效')}${ProfileForm.fullForm(state.profile || {}, '保存修改')}</section>`;
+  return `<section class="stack" style="padding-top:13px">${D.head('编辑资料', '修改后立即生效')}${ProfileForm.fullForm(state.profile || {}, '保存修改', photoEditContext())}</section>`;
 }
 function bindKbItems() {
   document.querySelectorAll('[data-thumb]').forEach(async el => {
@@ -617,6 +627,8 @@ function mountProfile() {
 function mountProfileEdit() {
   ProfileForm.initTags(state.profile?.tags || []);
   ProfileForm.bind();
+  /* 照片区：列表加载、压缩上传、设为首图、删除（复用 KB 的 Storage 链路） */
+  ProfileForm.mountPhotos?.(photoEditContext(), { KB, toast, confirm: msg => confirm(msg) });
   document.getElementById('pf-save')?.addEventListener('click', async () => {
     const btn = document.getElementById('pf-save');
     btn.disabled = true;

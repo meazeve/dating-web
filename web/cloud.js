@@ -76,6 +76,8 @@ function attachAuth() {
     window.KB.session = session || null;
     const nextId = session?.user?.id || null;
     if (event !== 'INITIAL_SESSION' && previousId !== nextId) {
+      /* 换身份（含退出）后旧账号的图片字节不能再可读 */
+      revokeAllPhotoBlobs();
       window.KB.onIdentityChange?.(nextId);
     }
   });
@@ -168,6 +170,106 @@ function friendlyAuth(error) {
   return '操作失败，请重试。';
 }
 
+/* ---------- 照片字节：带会话鉴权的对象下载（取代裸签名 URL） ----------
+ * 北京 RDS Supabase 网关不认 Supabase 的签名 URL：
+ *   GET <base>/storage/v1/object/sign/photos/<path>?token=<jwt>  → 401，
+ *   且响应体是一段 window.top.location.href='/auth/login?next=...' 的 HTML，
+ *   把它塞进 <img src> 不光图裂，还可能把整页顶去登录页。
+ * 同一网关对下面这个带 Authorization 的路径返回 200：
+ *   GET <base>/storage/v1/object/authenticated/photos/<path>
+ * 所以显示图片不再向 Storage 要签名，而是拿当前会话的 access_token 直接下载字节，
+ * 再转成 blob: URL 给 <img src> / window.open 用（blob: 对非图片类型同样能打开/下载）。
+ * base 复用建 client 时同一个 SUPABASE_CONFIG.url，不在代码里写死主机：
+ * 生产环境它是同源反代前缀 http://<host>:8080/sb（见 tools/dating-web-server.cjs），
+ * 本地直连时是 http://127.0.0.1:54321，两种拼法都落到正确的网关。 */
+const photoBlobs = new Map(); /* storage_path -> blob: URL */
+
+function supabaseValue(key) {
+  const live = (typeof window !== 'undefined' && window.SUPABASE_CONFIG) || null;
+  return String((live && live[key]) || config[key] || '');
+}
+/* <base>/storage/v1/object/authenticated/<bucket>/<path> */
+function authenticatedObjectUrl(bucket, path) {
+  const base = supabaseValue('url').replace(/\/+$/, '');
+  const clean = String(path || '').replace(/^\/+/, '');
+  return `${base}/storage/v1/object/authenticated/${bucket}/${clean}`;
+}
+function isLocalImageUrl(value) { return /^(data|blob):/.test(String(value || '')); }
+function revokePhotoBlob(path) {
+  const key = String(path || '');
+  const url = photoBlobs.get(key);
+  if (!url) return;
+  photoBlobs.delete(key);
+  try { if (typeof URL !== 'undefined' && URL.revokeObjectURL) URL.revokeObjectURL(url); } catch (_) {}
+}
+/* 换账号 / 退出登录时必须撤掉全部 blob：旧会话的图片字节不能在新身份下继续可读。 */
+function revokeAllPhotoBlobs() {
+  for (const path of [...photoBlobs.keys()]) revokePhotoBlob(path);
+  photoBlobs.clear();
+}
+/* token 优先读内存会话（onAuthStateChange 实时同步），没有再问 SDK。 */
+async function readSessionToken() {
+  const session = (typeof window !== 'undefined' && window.KB && window.KB.session) || null;
+  if (session && session.access_token) return session.access_token;
+  return askSdkForToken('getSession');
+}
+async function askSdkForToken(method) {
+  const c = getClient();
+  if (!c || !c.auth || typeof c.auth[method] !== 'function') return null;
+  try {
+    const { data } = await c.auth[method]();
+    const session = data && data.session;
+    if (session && window.KB) window.KB.session = session;
+    return (session && session.access_token) || null;
+  } catch (_) { return null; }
+}
+/* 401 最常见的原因是 access_token 过期，所以刷新一次会话再试；其它失败一律 null。 */
+async function fetchAuthenticatedBytes(bucket, path) {
+  if (typeof fetch !== 'function') return null;
+  const url = authenticatedObjectUrl(bucket, path);
+  const apikey = supabaseValue('publishableKey');
+  let token = await readSessionToken();
+  if (!token) return null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    /* 与 SDK 的 REST 约定保持一致：apikey 与 Authorization 同时带 */
+    const headers = { Authorization: `Bearer ${token}`, Accept: '*/*' };
+    if (apikey) headers.apikey = apikey;
+    let res = null;
+    try { res = await fetch(url, { method: 'GET', headers, cache: 'no-store' }); }
+    catch (err) { console.warn('[storage] 照片下载失败', path, (err && err.message) || err); return null; }
+    if (res && res.status === 401 && attempt === 0) {
+      token = await askSdkForToken('refreshSession');
+      if (token) continue;
+    }
+    if (!res || res.status < 200 || res.status >= 300) return null;
+    try {
+      const blob = await res.blob();
+      return blob && blob.size ? blob : null;
+    } catch (_) { return null; }
+  }
+  return null;
+}
+/* 主入口：row 取 profile_photos 行（需要 storage_path）；opts.force 重下并撤掉旧 blob。
+   任何失败都返回 null 而不是抛：6 个调用点本来就按 null 显示占位。 */
+async function loadPhotoUrl(row, opts) {
+  const force = !!(opts && opts.force);
+  const path = String((row && row.storage_path) || '');
+  /* 没有 storage_path 的行是本地/演示数据：已有的 data:/blob: 图原样保留。 */
+  if (!path) return isLocalImageUrl(row && row._url) ? String(row._url) : null;
+  if (force) revokePhotoBlob(path);
+  else if (photoBlobs.get(path)) return photoBlobs.get(path);
+  if (!window.KB || !window.KB.session) return null;
+  const blob = await fetchAuthenticatedBytes(PHOTO_BUCKET, path).catch(() => null);
+  if (!blob) { revokePhotoBlob(path); return null; }
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+  let url = null;
+  try { url = URL.createObjectURL(blob); } catch (_) { return null; }
+  const stale = photoBlobs.get(path);
+  if (stale && stale !== url) { try { URL.revokeObjectURL(stale); } catch (_) {} }
+  photoBlobs.set(path, url);
+  return url;
+}
+
 window.KB = {
   session: null,
   mode: 'cloud',
@@ -248,6 +350,8 @@ window.KB = {
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
     this.session = null;
+    /* 会话没了：这些 blob: URL 对应的字节也不该继续能被页面读到 */
+    revokeAllPhotoBlobs();
   },
   displayName() { return this.session?.user?.email || '我'; },
 
@@ -343,12 +447,17 @@ window.KB = {
     }
     return results;
   },
-  async signedUrl(row, ttl = 600) {
-    requireSession();
-    const { data, error } = await sb().storage.from(PHOTO_BUCKET).createSignedUrl(row.storage_path, ttl);
-    if (error) throw new Error(friendly(error));
-    return data?.signedUrl || null;
-  },
+  /* 显示用图片地址：走带鉴权的对象下载，返回 blob: URL（原因见文件上方注释）。
+     signedUrl 是旧名字，保留给 app.js / profile-form.js / real-flow.js 的 6 个调用点；
+     它的第二个参数（原签名 ttl）已经没有意义，接受并忽略。 */
+  async photoUrl(row, opts) { return loadPhotoUrl(row, opts); },
+  async signedUrl(row) { return loadPhotoUrl(row); },
+  /* 手动让某张图重新下载（例如外部覆盖同路径文件），以及清掉整片缓存。 */
+  refreshPhotoUrl(row) { return loadPhotoUrl(row, { force: true }); },
+  revokePhotoUrl(row) { revokePhotoBlob(row && row.storage_path); },
+  clearPhotoCache() { revokeAllPhotoBlobs(); },
+  /* 拼出网关可访问的带鉴权对象地址（调试用，测试也拿它校验形状） */
+  authenticatedObjectUrl(bucket, path) { return authenticatedObjectUrl(bucket || PHOTO_BUCKET, path); },
   async renameFile(row, newName) {
     const session = requireSession();
     const name = String(newName || '').trim().slice(0, 120);
@@ -366,6 +475,8 @@ window.KB = {
     if (error) throw new Error(friendly(error));
     const rm = await sb().storage.from(PHOTO_BUCKET).remove([row.storage_path]);
     if (rm.error) console.warn('存储文件删除失败（元数据已删）', rm.error);
+    /* 字节已经不在了，缓存里的 blob: URL 必须一起撤掉，否则占着内存且渲染出一张死图 */
+    revokePhotoBlob(row.storage_path);
     return true;
   },
   /* 设为首图：先清掉旧首图再设新的，唯一索引保证不会并存两张。 */
@@ -445,12 +556,17 @@ function demoWrap() {
   KB.saveProfile = async () => DEMO_USER.profile; /* 演示模式下不报错，只是不落库 */
   KB.listFiles = async () => DEMO_USER.files;
   KB.uploadFiles = async () => { throw new Error('演示模式下不能上传照片，请先登录'); };
-  KB.signedUrl = async () => null;
+  /* 演示模式没有 Storage：本地 data:/blob: 图原样保留，其余一律走占位。
+     不能返回裸签名 URL —— 网关根本不认（见文件上方注释）。 */
+  const demoPhotoUrl = async row => (isLocalImageUrl(row && row._url) ? String(row._url) : null);
+  KB.signedUrl = demoPhotoUrl;
+  KB.photoUrl = demoPhotoUrl;
+  KB.refreshPhotoUrl = demoPhotoUrl;
   KB.listQA = async () => DEMO_USER.qa;
   KB.addQA = async () => ({ id: 'demo-q', question: arguments[0], answer: arguments[1] });
   KB.deleteQA = async () => true;
   /* signOut 在演示模式下清掉假 session，回到 renderAuth 让用户选择 */
-  KB.signOut = async () => { KB.mode = 'cloud'; KB.session = null; };
+  KB.signOut = async () => { KB.mode = 'cloud'; KB.session = null; revokeAllPhotoBlobs(); };
 }
 /* 演示身份就绪后不再回调 boot：enterDemoMode 自己会切页，
    避免 boot 拿假 token 请求真实 API 闪一下登录页 */
