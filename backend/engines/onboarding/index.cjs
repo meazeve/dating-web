@@ -340,8 +340,10 @@ function createOnboardingEngine(options = {}) {
     if (typeof onboarding.saveDraft !== 'function') return versionNo;
     const payload = fieldsUtil.buildConfirmPayload(fields);
     try {
-      await onboarding.saveDraft({ userId, sessionId, versionNo, fields: payload, openQuestions });
-      return versionNo;
+      // 仓储层以「当前版本」做乐观锁、内部自增；返回值是落库后的新版本。
+      const saved = await onboarding.saveDraft({ userId, sessionId, versionNo, fields: payload, openQuestions });
+      const savedVersion = saved && (saved.versionNo !== undefined ? saved.versionNo : saved.version_no);
+      return Number.isFinite(savedVersion) ? savedVersion : versionNo + 1;
     } catch (error) {
       throw wrapError(error, 'UPSTREAM_DB');
     }
@@ -1282,7 +1284,7 @@ function createOnboardingEngine(options = {}) {
       // 阻断：不写版本；但如果用户在确认页改了字段，先把编辑存回草稿，避免用户白改
       let keptVersion = draft.versionNo;
       if (Object.keys(userFields).length > 0) {
-        keptVersion = await saveDraft(userId, sessionId, draft.versionNo + 1, mergedFields, mergedOpenQuestions);
+        keptVersion = await saveDraft(userId, sessionId, draft.versionNo, mergedFields, mergedOpenQuestions);
       }
       // 停在 S4，给最多 3 条待补问题（问句由 prompts 题库生成，不暴露敏感原值）
       const pendingQuestions = gate.missingFields
@@ -1318,7 +1320,7 @@ function createOnboardingEngine(options = {}) {
     // 用户在确认页的编辑先落草稿，使 draftVersion 与即将写入的版本一致
     let draftVersionForConfirm = draft.versionNo;
     if (Object.keys(userFields).length > 0) {
-      draftVersionForConfirm = await saveDraft(userId, sessionId, draft.versionNo + 1, mergedFields, mergedOpenQuestions);
+      draftVersionForConfirm = await saveDraft(userId, sessionId, draft.versionNo, mergedFields, mergedOpenQuestions);
     }
 
     let raw;
