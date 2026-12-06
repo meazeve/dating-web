@@ -334,6 +334,32 @@ function renderAuth(initialStatus) {
       return false;
     }
   }
+  /* 注册邮箱域名预检：策略来自 /api/auth/email-policy（数据库白名单）；取不到时不拦，交给服务端兜底。 */
+  let emailPolicyPromise = null;
+  function loadEmailPolicy() {
+    if (!emailPolicyPromise) {
+      emailPolicyPromise = (async () => {
+        try {
+          var base = (window.API && window.API.base) || window.DATING_API_BASE || '';
+          var res = await fetch(String(base).replace(/\/+$/, '') + '/api/auth/email-policy', { headers: { Accept: 'application/json' } });
+          if (!res.ok) return null;
+          var body = await res.json();
+          var domains = body && body.data && body.data.domains;
+          return Array.isArray(domains) && domains.length ? domains : null;
+        } catch (_) {
+          return null;
+        }
+      })();
+    }
+    return emailPolicyPromise;
+  }
+  async function emailAllowed(raw) {
+    var match = /^[^s@]+@([^s@]+)$/.exec(String(raw || '').trim());
+    if (!match) return true; /* 格式问题交给 input[type=email] 与后端 */
+    var domains = await loadEmailPolicy();
+    if (!domains) return true;
+    return domains.indexOf(match[1].toLowerCase()) !== -1;
+  }
   document.getElementById('auth-form').onsubmit = async event => {
     event.preventDefault();
     if (!KB.configured) {
@@ -352,6 +378,12 @@ function renderAuth(initialStatus) {
       }
       const email = document.getElementById('auth-account').value.trim();
       const password = document.getElementById('auth-pass').value;
+      if (mode === 'register' && !(await emailAllowed(email))) {
+        status.textContent = '暂时只支持主流邮箱注册（如 QQ、163、Gmail、Outlook、iCloud）。请更换邮箱后再试。';
+        submit.disabled = false;
+        window.__authSubmitting = false;
+        return;
+      }
       let result = await withTimeout(
         mode === 'login' ? KB.signInWithPassword(email, password) : KB.signUp(email, password),
         15000,

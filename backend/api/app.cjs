@@ -46,6 +46,7 @@ const ROUTES = Object.freeze([
 
   /* 公开配置：注册页在拿到 session 之前需要知道 auth.autoConfirm（模式 B）。 */
   { method: 'GET', path: '/api/config', public: true, handler: coreRoutes.getConfig },
+  { method: 'GET', path: '/api/auth/email-policy', public: true, handler: coreRoutes.getEmailPolicy },
   {
     method: 'POST',
     path: '/api/auth/confirm-signup',
@@ -106,6 +107,12 @@ const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/matches/current', handler: matchesRoutes.getCurrent },
   { method: 'GET', path: '/api/matches', handler: matchesRoutes.listMatches },
   { method: 'GET', path: '/api/matches/:id', handler: matchesRoutes.getMatch },
+  {
+    method: 'POST',
+    path: '/api/matches/:id/close',
+    write: true,
+    handler: matchesRoutes.closeMatch
+  },
   {
     method: 'POST',
     path: '/api/matches/:id/decision',

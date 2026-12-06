@@ -193,6 +193,32 @@ async function main() {
     process.exit(1);
   });
 
+  // 状态维护：每 10 分钟清理一次（等待表态超时 → expired；约会取消后长期无新提案 → cancelled）。
+  // MATCH_SWEEP=0 可关闭（本地调试/测试）。
+  if (runtime.driver !== 'memory' && env.MATCH_SWEEP !== '0') {
+    const sweep = async () => {
+      try {
+        if (runtime.engines.matching && typeof runtime.engines.matching.expireStale === 'function') {
+          await runtime.engines.matching.expireStale({ now: clock() });
+        }
+        if (runtime.repos.matching && typeof runtime.repos.matching.expireCancelledMatches === 'function') {
+          const cfg = await runtime.config.get('matching.cancelled_expiry_hours', null);
+          const hours = cfg && Number.isFinite(Number(cfg.hours)) ? Number(cfg.hours) : 72;
+          const expired = await runtime.repos.matching.expireCancelledMatches({ hours });
+          if (Array.isArray(expired) && expired.length > 0) {
+            logger.info('matching.expired_after_cancelled_date', { count: expired.length });
+          }
+        }
+      } catch (error) {
+        logger.warn('match_sweep_failed', { code: error && error.code });
+      }
+    };
+    const sweepTimer = setInterval(sweep, 10 * 60 * 1000);
+    if (sweepTimer.unref) sweepTimer.unref();
+    const sweepFirst = setTimeout(sweep, 30 * 1000);
+    if (sweepFirst.unref) sweepFirst.unref();
+  }
+
   server.listen(port, host, () => {
     logger.info(
       'listening on http://' + host + ':' + port

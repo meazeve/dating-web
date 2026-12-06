@@ -451,6 +451,10 @@
       decide: function (matchId, decision, reason) {
         return client.post('/api/matches/' + encodeURIComponent(matchId) + '/decision', { decision: decision, reason: reason || null });
       },
+      /* 任一方主动结束 mutual_yes 的匹配；未完结的约会会一并取消。 */
+      closeMatch: function (matchId, reason) {
+        return client.post('/api/matches/' + encodeURIComponent(matchId) + '/close', { reason: reason || 'user_left' });
+      },
 
       proposeDate: function (matchId, proposals, note) {
         return client.post('/api/matches/' + encodeURIComponent(matchId) + '/dates/proposals', { proposals: proposals, note: note || null });

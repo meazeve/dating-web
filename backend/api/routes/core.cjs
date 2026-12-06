@@ -5,7 +5,7 @@
  * 契约：MVP_CONTRACT.md §9.2 / §9.3 / §9.4 / §9.10 / §9.11 / §9.13
  */
 
-const { ONBOARDING_STATES } = require('../../core/constants.cjs');
+const { ONBOARDING_STATES, EMAIL_DOMAIN_ALLOWLIST } = require('../../core/constants.cjs');
 const { ApiError } = require('../errors.cjs');
 const {
   assertBoolean,
@@ -70,6 +70,16 @@ async function capabilities(ctx) {
 
 async function getConfig(ctx) {
   return ctx.config.getPublic();
+}
+
+/* 注册邮箱域名策略：库里的 app_config 优先，缺省用主流邮箱白名单。
+   仅返回域名列表，不含任何用户数据。 */
+async function getEmailPolicy(ctx) {
+  const raw = await ctx.config.get('auth.email_domain_allowlist', null);
+  const domains = Array.isArray(raw)
+    ? raw.filter(item => typeof item === 'string' && item.trim()).map(item => item.trim().toLowerCase())
+    : EMAIL_DOMAIN_ALLOWLIST;
+  return { domains: domains.length ? domains : EMAIL_DOMAIN_ALLOWLIST };
 }
 
 function latestConsents(rows) {
@@ -252,6 +262,7 @@ module.exports = {
   healthz,
   capabilities,
   getConfig,
+  getEmailPolicy,
   getMe,
   deleteMe,
   getProfile,

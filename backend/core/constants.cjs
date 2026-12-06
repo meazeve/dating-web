@@ -329,6 +329,15 @@ const NOTIFICATION_TYPES = Object.freeze([
   'system'
 ]);
 
+const EMAIL_DOMAIN_ALLOWLIST = Object.freeze([
+  // 中国大陆主流
+  'qq.com', 'foxmail.com', '163.com', '126.com', 'yeah.net', 'sina.com', 'sina.cn',
+  'sohu.com', '139.com', '189.cn', '21cn.com', 'aliyun.com',
+  // 国际主流
+  'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
+  'icloud.com', 'me.com', 'yahoo.com', 'proton.me', 'protonmail.com', 'zoho.com'
+]);
+
 const CONSENT_TYPES = Object.freeze([
   'terms',
   'privacy',
@@ -585,6 +594,7 @@ module.exports = Object.freeze({
   REVIEW_STATUSES,
   NOTIFICATION_TYPES,
   CONSENT_TYPES,
+  EMAIL_DOMAIN_ALLOWLIST,
   LIMITS,
   PRODUCT_DEFAULTS,
   API_ERRORS,

@@ -37,6 +37,70 @@ const {
 } = require('../services.cjs');
 const { computeEligibility } = require('./home.cjs');
 
+// ---------------- 主动结束匹配 ----------------
+// 任一方都可以结束 mutual_yes 的匹配；若还有未完结的约会，一并取消，
+// 避免留下「没有匹配、却有约会」的孤儿数据。结束后双方正常回到候选池。
+async function closeMatch(ctx) {
+  const match = await getMatchOr404(ctx.repos, ctx.params.id);
+  assertParticipant(match, ctx.userId);
+  const body = ctx.body || {};
+  const reason = body.reason === undefined || body.reason === null
+    ? 'user_left'
+    : assertString(body.reason, 'reason', { min: 1, max: 200 });
+
+  const current = pick(match, 'status');
+  if (current === MATCH_STATUSES.CANCELLED) {
+    return { matchId: match.id, status: current, replayed: true };
+  }
+  if (MATCH_TERMINAL_STATUSES.includes(current)) {
+    throw new ApiError('STATE_INVALID', '匹配已结束', { status: current });
+  }
+  if (current !== MATCH_STATUSES.MUTUAL_YES) {
+    throw new ApiError('STATE_INVALID', '只有双方已接受的匹配可以主动结束', { status: current });
+  }
+
+  if (ctx.repos.dates && typeof ctx.repos.dates.getByMatch === 'function') {
+    const date = await ctx.repos.dates.getByMatch(match.id);
+    const dateStatus = date && pick(date, 'status');
+    if (date && ![DATE_STATUSES.COMPLETED, DATE_STATUSES.NO_SHOW, DATE_STATUSES.CANCELLED, DATE_STATUSES.EXPIRED].includes(dateStatus)) {
+      try {
+        await ctx.repos.dates.cancelDate({ dateId: pick(date, 'id'), reason: 'match_closed' });
+      } catch (error) {
+        if (!error || error.code !== 'CONFLICT') throw error;
+      }
+    }
+  }
+
+  let updated;
+  try {
+    updated = await ctx.repos.matching.updateMatchStatus({
+      matchId: match.id,
+      status: MATCH_STATUSES.CANCELLED,
+      reason
+    });
+  } catch (error) {
+    if (error && error.code === 'CONFLICT') throw new ApiError('STATE_INVALID', '匹配已结束');
+    throw error;
+  }
+
+  const peerId = peerIdOf(match, ctx.userId);
+  await notify(ctx.repos, ctx.logger, {
+    userId: peerId,
+    type: 'system',
+    title: '对方结束了这段匹配',
+    body: '这段匹配已结束，你们都可以继续匹配。',
+    payload: { matchId: match.id, reason }
+  });
+  await audit(ctx.repos, ctx.logger, {
+    actorId: ctx.userId,
+    action: 'match.close',
+    targetType: 'match',
+    targetId: match.id,
+    meta: { reason }
+  });
+  return { matchId: match.id, status: pick(updated, 'status') || MATCH_STATUSES.CANCELLED };
+}
+
 // ---------------- matching run（admin/ops） ----------------
 
 async function runMatching(ctx) {
@@ -557,6 +621,7 @@ module.exports = {
   listMatches,
   getMatch,
   decide,
+  closeMatch,
   createProposals,
   dateSummary,
   parseLimit

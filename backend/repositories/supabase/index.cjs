@@ -1368,6 +1368,14 @@ function createSupabaseRepositories(deps) {
       return (rows || []).map(map.match);
     },
 
+    // 约会取消后长期无人重新提案 → 匹配自动结束（DB 内原子完成，含站内通知）。
+    // 仅 service_role 可调用；返回被结束的匹配列表。
+    async expireCancelledMatches({ hours = 72 } = {}) {
+      const value = Number.isFinite(Number(hours)) ? Math.max(1, Math.trunc(Number(hours))) : 72;
+      const rows = await rpc('p4_expire_cancelled_matches', { p_hours: value });
+      return Array.isArray(rows) ? rows : [];
+    },
+
     async setDecision({ matchId, userId, decision, reason, expiresAt } = {}) {
       requireUuid(matchId, 'matchId');
       requireUuid(userId, 'userId');

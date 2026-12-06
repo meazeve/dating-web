@@ -348,6 +348,7 @@
           <button class="btn btn-outline" data-open-match="${esc(match.id)}" data-open-match-target="dialogue">完整分身对话</button>
           <button class="btn btn-primary" data-open-match="${esc(match.id)}" data-open-match-target="recommendation">看匹配结果</button>
         </div>
+        ${match.status === 'mutual_yes' ? `<button class="text-link" data-close-match="${esc(match.id)}" type="button">结束这段匹配</button>` : ''}
       </section>`;
     } else {
       const canMatch = eligibility.canMatch;
@@ -476,6 +477,22 @@
         RS.matchId = node.dataset.openMatch;
         RS.status.matchDetail = 'idle';
         openScreen(node.dataset.openMatchTarget || 'match-detail');
+      };
+    });
+    document.querySelectorAll('[data-close-match]').forEach(node => {
+      node.onclick = async () => {
+        if (!window.confirm('结束后这段匹配会释放回匹配池，未完成的约会也会取消。确定吗？')) return;
+        node.disabled = true;
+        try {
+          await API.closeMatch(node.dataset.closeMatch);
+          toast('这段匹配已结束');
+          await load('home', FETCHERS.home, { force: true, silent: true });
+          await load('optin', FETCHERS.optin, { force: true, silent: true });
+          render();
+        } catch (err) {
+          node.disabled = false;
+          toast(errText(err));
+        }
       };
     });
     document.querySelectorAll('[data-open-date]').forEach(node => {
