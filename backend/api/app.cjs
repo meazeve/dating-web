@@ -31,6 +31,7 @@ const {
 const { LIMITS } = require('../core/constants.cjs');
 const coreRoutes = require('./routes/core.cjs');
 const authRoutes = require('./routes/auth.cjs');
+const { proxyVerify } = require('./routes/verify-proxy.cjs');
 const onboardingRoutes = require('./routes/onboarding.cjs');
 const homeRoutes = require('./routes/home.cjs');
 const matchesRoutes = require('./routes/matches.cjs');
@@ -309,6 +310,24 @@ function createApp(opts) {
       res.statusCode = 204;
       res.end();
       return;
+    }
+
+    /* 邮件里的重置/确认链接把 /auth/v1/verify 挂在 API 地址（8787），
+     * GoTrue 的 token 校验只在 Supabase 网关生效，这里原样转发并透传 303。 */
+    if (req.method === 'GET' && pathname === '/auth/v1/verify') {
+      const verifyCtx = {
+        req, res, url,
+        query: null,
+        requestId, logger, env, fetch: fetchImpl
+      };
+      return proxyVerify(req, res, verifyCtx)
+        .catch((error) => {
+          const normalized = normalizeError(error);
+          if (logger && typeof logger.warn === 'function') {
+            logger.warn('verify 代理失败', { requestId, code: normalized.code });
+          }
+          return sendFailure(res, requestId, normalized);
+        });
     }
 
     const query = Object.create(null);

@@ -77,6 +77,11 @@ KB.onIdentityChange = () => {
   if (window.KB && window.KB.session) boot();
   else if (!window.DEMO_MODE) renderAuth();
 };
+/* 邮件「重置密码」链接：SDK 从 hash 换出 recovery 会话后触发，
+   显示「设置新密码」落地页，而不是当成普通登录直接进应用。 */
+KB.onRecovery = () => {
+  renderRecovery();
+};
 const navTabs = [
   ['home', '心动', 'heart'], ['dates', '约会', 'calendar'],
   ['records', '记录', 'message'], ['me', '我的', 'person']
@@ -128,6 +133,98 @@ function shell(s) {
 }
 
 /* ---------- 登录页：登录/注册 × 手机号/邮箱 ---------- */
+
+/* 邮件「重置密码」落地页：用户点链接进来，SDK 已换出 recovery 会话，
+   这里让用户设置一次新密码（supabase.auth.updateUser({password})）。 */
+function renderRecovery() {
+  appEl.innerHTML = `<div class="phone site-shell auth-shell no-tab" data-screen="auth">
+    <div class="site-main">
+    <main class="phone-content auth-content"><div class="auth-wrap">
+      <div class="auth-brand">Match</div><h2 class="auth-title" id="auth-heading">设置新密码</h2>
+      <p class="auth-sub">这是重置密码邮件里的安全链接，请为账号设置一个新密码。</p>
+      <div id="auth-recovery-status" class="auth-notice" role="status" aria-live="polite"></div>
+      <form id="auth-recovery-form" class="stack">
+        <div><label class="field-label" for="auth-recovery-pass">新密码</label><input class="field" id="auth-recovery-pass" type="password" autocomplete="new-password" minlength="8" required></div>
+        <div><label class="field-label" for="auth-recovery-pass2">再输入一次</label><input class="field" id="auth-recovery-pass2" type="password" autocomplete="new-password" minlength="8" required></div>
+        <button class="btn btn-primary" id="auth-recovery-submit" type="submit">更新密码</button>
+      </form>
+      <p class="auth-note" id="auth-recovery-status2" role="status" aria-live="polite"></p>
+    </div></main>
+    </div>
+  </div>`;
+  const status = document.getElementById('auth-recovery-status');
+  const submit = document.getElementById('auth-recovery-submit');
+  const pass1 = document.getElementById('auth-recovery-pass');
+  const pass2 = document.getElementById('auth-recovery-pass2');
+  document.getElementById('auth-recovery-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (pass1.value.length < 8) {
+      status.textContent = '新密码至少 8 位。';
+      return;
+    }
+    if (pass1.value !== pass2.value) {
+      status.textContent = '两次输入的密码不一致。';
+      return;
+    }
+    submit.disabled = true;
+    status.textContent = '正在更新…';
+    try {
+      const result = await withTimeout(KB.updatePassword(pass1.value), 15000, '更新超时，请重试');
+      if (result && result.error) {
+        status.textContent = result.error.message || '更新失败，请重试';
+        submit.disabled = false;
+        return;
+      }
+      /* 改密成功后 recovery 会话会落地为正常登录会话，正常进应用。 */
+      window.KB.handlingRecovery = false;
+      status.textContent = '密码已更新';
+      boot();
+    } catch (error) {
+      status.textContent = (error && error.message) || '更新失败，请重试';
+      submit.disabled = false;
+    }
+  });
+}
+
+/* 邮件「重置密码」链接失效落地（token 过期/已用过）：给出重新发送入口，不再静默进首页。 */
+function renderRecoveryError() {
+  /* 清掉 URL 上的 error hash，避免 SDK 初始化时再处理一次。 */
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
+  appEl.innerHTML = `<div class="phone site-shell auth-shell no-tab" data-screen="auth">
+    <div class="site-main">
+    <main class="phone-content auth-content"><div class="auth-wrap">
+      <div class="auth-brand">Match</div><h2 class="auth-title" id="auth-heading">重置链接已失效</h2>
+      <p class="auth-sub">邮件里的重置链接已过期或已被使用（每个链接只能用一次）。重新发送一封新邮件即可。</p>
+      <div id="auth-recovery-err-status" class="auth-notice" role="status" aria-live="polite"></div>
+      <form id="auth-recovery-err-form" class="stack">
+        <div><label class="field-label" for="auth-recovery-err-email">注册邮箱</label><input class="field" id="auth-recovery-err-email" type="email" autocomplete="email" required></div>
+        <button class="btn btn-primary" id="auth-recovery-err-submit" type="submit">重新发送重置邮件</button>
+      </form>
+      <p class="auth-note" id="auth-recovery-err-note" role="status" aria-live="polite"></p>
+      <p class="auth-forgot-row"><button class="text-link" id="auth-recovery-err-back" type="button">返回</button></p>
+    </div></main>
+    </div>
+  </div>`;
+  const status = document.getElementById('auth-recovery-err-status');
+  const submit = document.getElementById('auth-recovery-err-submit');
+  document.getElementById('auth-recovery-err-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const email = String(document.getElementById('auth-recovery-err-email').value || '').trim();
+    if (!email) { status.textContent = '请输入邮箱地址。'; return; }
+    submit.disabled = true;
+    status.textContent = '正在发送…';
+    try {
+      const result = await withTimeout(KB.resetPassword(email), 15000, '发送超时，请检查网络后重试');
+      if (result && result.error) { status.textContent = result.error.message || '发送失败，请稍后重试。'; return; }
+      status.textContent = '如果这个邮箱注册过，新邮件已发送，请查收（注意垃圾箱）。';
+    } catch (error) {
+      status.textContent = (error && error.message) || '发送失败，请稍后重试。';
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  document.getElementById('auth-recovery-err-back').addEventListener('click', () => boot());
+}
 
 function renderAuth(initialStatus) {
   /* 登录页封禁：已登录（有 session）时不允许再回到登录页，直接进应用。
@@ -842,6 +939,12 @@ async function bootOnce() {
     enterDemoMode('离线演示模式（?demo=1）：未连接 Supabase / 产品 API，页面为样例数据。');
     return;
   }
+  /* 邮件「重置密码」链接会以 #type=recovery 落地（SDK 处理 hash 前先记下，防事件迟到）。
+     优先于任何 boot 分支，立即进「设置新密码」页。 */
+  const urlTail = `${location.hash}${location.search}`;
+  const isRecoveryUrl = /[#?&]type=recovery([&#]|$)/.test(urlTail);
+  /* 失效链接回跳（GoTrue：#error=access_denied&error_code=otp_expired…）：给明确出口，不静默进首页。 */
+  const isRecoveryError = !isRecoveryUrl && /[#?&]error(_code)?=/.test(urlTail);
   /* 2) 开发模式（?dev=1 或 window.DEV_USER_ID）：不需要 Supabase，用 x-dev-user-id 直连本地 API */
   if (window.APP_MODE === 'dev') {
     state.banner = { text: `开发者模式：x-dev-user-id=${DEV_ID}（仅本地回环 API 有效）`, kind: 'info', action: null, sticky: true };
@@ -860,9 +963,29 @@ async function bootOnce() {
     return;
   }
   /* 3) 正常云端模式：Supabase 会话 + 产品 API；无会话时游客态进 home */
+  /* 邮件链接失效（过期/已用过）回跳：#error=access_denied&error_code=otp_expired…
+     给「重新发送」出口，而不是静默落到首页。 */
+  if (isRecoveryError) {
+    renderRecoveryError();
+    return;
+  }
   let session;
   try { session = await KB.restore(); }
   catch (_) { /* SDK 彻底不可用，进演示模式 */ enterDemoMode('登录服务加载失败，已进入离线演示模式。'); return; }
+
+  /* 邮件「重置密码」落地：会话恢复后仍是 recovery（或 URL 带 #type=recovery 但事件未到），
+     显示设置新密码而不是进应用。（两者取一即够，防 SDK 事件时序竞态。） */
+  if (session && (window.KB.handlingRecovery || isRecoveryUrl)) {
+    renderRecovery();
+    return;
+  }
+  if (isRecoveryUrl) {
+    /* URL 明确是 recovery 但 Restore 还没换出会话（极端时序）：等 SDK 事件补齐后再试 */
+    window.KB.handlingRecovery = true;
+    setTimeout(() => { if (window.KB.handlingRecovery) boot(); }, 1200);
+    renderRecovery();
+    return;
+  }
 
   if (!session) {
     /* 游客态：不再强制 renderAuth，让用户先浏览。需要身份时才弹登录。 */

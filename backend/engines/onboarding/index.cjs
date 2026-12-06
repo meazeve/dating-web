@@ -365,21 +365,72 @@ function createOnboardingEngine(options = {}) {
   }
 
   // ---------------- 追问选择 ----------------
-  function focusFields(fields, state) {
+  function focusFields(fields, state, sessionId) {
     const order = prompts.orderFor(state);
-    // 明确拒答（skipped）的字段不再追问，换下一条（00_system.md 硬规则 6）
-    const isOpen = key => !fields[key]
-      || (fields[key].status !== STATUS.ANSWERED && fields[key].status !== STATUS.SKIPPED);
+    const skipped = sessionId ? skipNowOf(sessionId) : new Set();
+    // 明确拒答（skipped）或被红娘临时跳过的字段不再追问，换下一条（00_system.md 硬规则 6）
+    const isOpen = key => (!fields[key]
+      || (fields[key].status !== STATUS.ANSWERED && fields[key].status !== STATUS.SKIPPED))
+      && !skipped.has(key);
     const list = (order.length > 0 ? order : constants.FIELD_KEYS).filter(isOpen);
     if (list.length > 0) return list;
-    return fieldsUtil.missingKeys(fields).filter(key => !fields[key] || fields[key].status !== STATUS.SKIPPED);
+    return fieldsUtil.missingKeys(fields).filter(key => (!fields[key] || fields[key].status !== STATUS.SKIPPED) && !skipped.has(key));
   }
 
-  function chooseNextQuestion(fields, state, turnCount, openQuestions) {
-    const focus = focusFields(fields, state);
-    const target = focus[0];
+  /** 本会话被红娘临时跳过的字段（问过 ≥2 次仍无答案；用户不可见）。 */
+  function skipNowOf(sessionId) {
+    return new Set((overrideOf(sessionId) || {}).skipNow || []);
+  }
+  function askedCountsOf(sessionId) {
+    return (overrideOf(sessionId) || {}).askedCounts || {};
+  }
+  function noteAsked(sessionId, fieldKey) {
+    if (!sessionId || !fieldKey) return;
+    const o = overrideOf(sessionId) || {};
+    const counts = Object.assign({}, o.askedCounts || {});
+    counts[fieldKey] = (counts[fieldKey] || 0) + 1;
+    overrides.set(sessionId, { ...o, askedCounts: counts });
+  }
+
+  function chooseNextQuestion(fields, state, turnCount, openQuestions, sessionId) {
+    const skipped = skipNowOf(sessionId);
+    const counts = askedCountsOf(sessionId);
+    const openList = () => focusFields(fields, state).filter(key => !skipped.has(key));
+    let focus = openList();
+    let target = focus[0];
     if (!target) return null;
-    let question = prompts.questionFor(target);
+
+    /* 红娘监督（用户不可见）：两种情况跳过，避免「反复问同一句」的循环——
+       ① 同一字段问过 ≥2 次仍没拿到答案；
+       ② 部分答案（如只说了年月）已针对追问过一次，仍不补全。 */
+    const used = new Set((overrideOf(sessionId) || {}).followUpUsed || []);
+    const askedBefore = counts[target] || 0;
+    const pendingStuck = fields[target] && fields[target].status === STATUS.PENDING && used.has(target);
+    if (askedBefore >= 2 || pendingStuck) {
+      const o = overrideOf(sessionId) || {};
+      const nextSkip = new Set(o.skipNow || []);
+      nextSkip.add(target);
+      overrides.set(sessionId, { ...o, skipNow: [...nextSkip], moderatorCount: (o.moderatorCount || 0) + 1 });
+      logWarn('onboarding.moderator_intervention', {
+        field: target, asked: askedBefore, turn: turnCount,
+        action: pendingStuck ? 'skip_partial_stuck' : 'skip_field'
+      });
+      focus = focusFields(fields, state).filter(key => !nextSkip.has(key));
+      target = focus[0];
+      if (!target) return null;
+    }
+
+    const asked = counts[target] || 0;
+    let question = null;
+    /* 部分答案（如只说了年份/月份）→ 优先针对性追问，且只追问这一点（每字段仅一次）。 */
+    if (fields[target] && fields[target].status === STATUS.PENDING && !used.has(target)) {
+      question = prompts.followUpFor(target);
+      if (question) {
+        const o = overrideOf(sessionId) || {};
+        overrides.set(sessionId, { ...o, followUpUsed: [...new Set([...(o.followUpUsed || []), target])] });
+      }
+    }
+    if (!question) question = prompts.questionFor(target, turnCount + asked);
     if (!question) {
       const gap = (openQuestions || [])[0];
       if (gap) return { fieldKey: target, question: gap, sensitive: fieldsUtil.HIGH_SENSITIVE.includes(target), topic: null };
@@ -427,7 +478,7 @@ function createOnboardingEngine(options = {}) {
     return unique;
   }
 
-  function templateReply({ fields, state, turnCount, nextQuestion, forced, boundary, missing }) {
+  function templateReply({ fields, state, turnCount, nextQuestion, forced, boundary, missing, captured }) {
     if (boundary) {
       return prompts.render('boundary', {
         topic: boundary.topic,
@@ -443,7 +494,12 @@ function createOnboardingEngine(options = {}) {
       });
     }
     const question = (nextQuestion && nextQuestion.question) || '还有什么想补充的吗？';
-    return prompts.render('probe', { ack: prompts.ackFor(turnCount), question });
+    /* 有新增信息时先回显一条「XX 记下了」，让用户看到状态在推进；没有则用轮换的确认词。 */
+    const firstCaptured = Array.isArray(captured) && captured.length ? captured[0] : null;
+    const ack = firstCaptured
+      ? `${labelOf(firstCaptured)}记下了。`
+      : prompts.ackFor(turnCount);
+    return prompts.render('probe', { ack, question });
   }
 
   /**
@@ -515,11 +571,11 @@ function createOnboardingEngine(options = {}) {
     return lines.length ? lines.join('；') : '无';
   }
 
-  async function callLlm({ history, content, state, fields, requestId: rid }) {
+  async function callLlm({ history, content, state, fields, sessionId, requestId: rid }) {
     if (!llm || typeof llm.complete !== 'function') {
       throw new OnboardingError('UPSTREAM_LLM', '未注入 LLM 适配器');
     }
-    const focus = focusFields(fields, state).slice(0, 3);
+    const focus = focusFields(fields, state, sessionId).slice(0, 3);
     const focusLabels = focus.map(labelOf).join('、') || '无';
     const refs = kb.promptRefs(state);
     const system = prompts.render('system', {
@@ -733,7 +789,7 @@ function createOnboardingEngine(options = {}) {
     const effective = effectiveState(bundle.session);
     const draft = await loadDraft(userId, sessionId);
     const openQuestions = deriveOpenQuestions(draft.fields, effective.state, draft.openQuestions, []);
-    const nextQuestion = chooseNextQuestion(draft.fields, effective.state, effective.turnCount, openQuestions);
+    const nextQuestion = chooseNextQuestion(draft.fields, effective.state, effective.turnCount, openQuestions, sessionId);
     const view = buildSessionView(bundle.session, effective, draft.fields, modes.get(sessionId));
 
     const consents = await readConsents(userId, bundle.session, null);
@@ -906,6 +962,7 @@ function createOnboardingEngine(options = {}) {
           content: text,
           state: effective.state,
           fields: fieldsUtil.applyPatch(draft.fields, ruleFields),
+          sessionId,
           requestId: options.requestId
         }));
       } catch (error) {
@@ -974,8 +1031,10 @@ function createOnboardingEngine(options = {}) {
     });
 
     const openQuestions = deriveOpenQuestions(mergedFields, nextState, llmQuestions, ruleResult.notes);
-    const nextQuestion = chooseNextQuestion(mergedFields, nextState, turnCount, openQuestions);
+    const nextQuestion = chooseNextQuestion(mergedFields, nextState, turnCount, openQuestions, sessionId);
     const missing = fieldsUtil.missingKeys(mergedFields);
+    /* 本轮新纳入的字段（用于回显「XX 记下了」，让用户感到状态在推进）。 */
+    const capturedKeys = Object.keys(patch).filter(key => patch[key] && patch[key].status === STATUS.ANSWERED);
 
     let finalReply = reply;
     if (!finalReply) {
@@ -986,7 +1045,8 @@ function createOnboardingEngine(options = {}) {
         nextQuestion,
         forced: transition.forced,
         boundary,
-        missing
+        missing,
+        captured: capturedKeys
       });
     }
     finalReply = String(finalReply).slice(0, POLICY.MAX_REPLY_CHARS);
@@ -1004,6 +1064,9 @@ function createOnboardingEngine(options = {}) {
     }
 
     // 敏感字段不再追加声明式提示：由系统提示词要求模型用"我先说…"自然带出。
+
+    /* 记一次「问过了」：用于红娘循环检测（同一字段问 ≥2 次仍无答案则跳过它）。 */
+    if (nextQuestion && nextQuestion.fieldKey) noteAsked(sessionId, nextQuestion.fieldKey);
 
     let savedDraftVersion = draftVersion;
     let agentMessage = null;

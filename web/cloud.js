@@ -89,6 +89,13 @@ function attachAuth() {
   if (!c || c.__authBound || !c.auth || typeof c.auth.onAuthStateChange !== 'function') return;
   c.__authBound = true;
   c.auth.onAuthStateChange((event, session) => {
+    /* 邮件「重置密码」链接：SDK 交换出 recovery 会话时触发。
+       交给 app 渲染「设置新密码」落地页，不要当普通登录直接进应用。 */
+    if (event === 'PASSWORD_RECOVERY') {
+      window.KB.handlingRecovery = true;
+      window.KB.onRecovery?.(session);
+      return;
+    }
     /* INITIAL_SESSION 可能晚于登录成功回调到达且携带 null：
        登录刚完成时忽略它，避免把刚建立的会话回写成游客态。 */
     if (event === 'INITIAL_SESSION' && !session && window.KB.session) return;

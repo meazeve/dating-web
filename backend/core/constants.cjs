@@ -112,7 +112,7 @@ const WANTS_KIDS = Object.freeze(['yes', 'maybe', 'no', 'undecided']);
  */
 const FIELDS = Object.freeze([
   Object.freeze({
-    key: 'display_name', label: '怎么称呼你', type: FIELD_TYPES.FACT,
+    key: 'display_name', label: '称呼', type: FIELD_TYPES.FACT,
     sensitivity: SENSITIVITY.LOW, defaultVisibility: VISIBILITY.MATCH_CARD,
     schema: Object.freeze({ kind: 'string', minLength: 1, maxLength: 40 })
   }),

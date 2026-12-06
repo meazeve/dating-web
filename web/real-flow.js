@@ -1824,12 +1824,14 @@
     return chatInline('正在准备你的 AI 分身对话…', '', '');
   }
 
+  /* 入池最低标准（与后端 ENTRY_FIELDS 一致）：缺这几项时进度里标红，其余缺项标灰。 */
+  const ENTRY_FIELD_KEYS = new Set(['display_name', 'gender', 'birth_date', 'city', 'occupation']);
   function fieldChip(key, field) {
     const label = FIELD_LABELS[key] || key;
     const answered = field && field.status === 'answered' && field.value !== undefined && field.value !== null && field.value !== '';
-    /* 这里只做进度指示：填了变绿、没填灰色，不展示具体内容也不出现「未填写」；
-       具体值统一到「我的 → 我的资料」查看和修改，或让 AI 分身代改。 */
-    return `<span class="field-chip ${answered ? 'on' : ''}">${esc(label)}</span>`;
+    /* 这里只做进度指示：填了变绿；入池必需的缺项标红、其余缺项灰色。 */
+    const cls = answered ? 'on' : (ENTRY_FIELD_KEYS.has(key) ? 'miss' : '');
+    return `<span class="field-chip ${cls}">${esc(label)}</span>`;
   }
 
   function onboardHtml() {

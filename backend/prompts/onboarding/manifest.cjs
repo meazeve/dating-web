@@ -66,9 +66,29 @@ function template(name) {
   return tpl;
 }
 
-function questionFor(fieldKey) {
+/**
+ * 主问句。seed 提供时会按 seed 在 [question, ...variants] 里轮换，
+ * 避免同一字段反复被问到同一句话（模板重复是最明显的「机器人感」来源）。
+ */
+function questionFor(fieldKey, seed) {
   const entry = questions.fields && questions.fields[fieldKey];
-  return entry && typeof entry.question === 'string' ? entry.question : null;
+  if (!entry || typeof entry.question !== 'string') return null;
+  const pool = [entry.question].concat(Array.isArray(entry.variants) ? entry.variants : []);
+  if (!Number.isFinite(seed)) return pool[0];
+  const idx = Math.abs(Math.trunc(seed)) % pool.length;
+  return pool[idx];
+}
+
+/** 部分答案（如只说了年份/月份）的针对性追问，每个字段最多用一次。 */
+function followUpFor(fieldKey) {
+  const entry = questions.fields && questions.fields[fieldKey];
+  return entry && typeof entry.followUp === 'string' ? entry.followUp : null;
+}
+
+/** 可选项提示（可附加在主问句后，给用户留白与选择）。 */
+function optionsFor(fieldKey) {
+  const entry = questions.fields && questions.fields[fieldKey];
+  return entry && typeof entry.options === 'string' ? entry.options : null;
 }
 
 function isSensitiveQuestion(fieldKey) {
@@ -107,6 +127,8 @@ module.exports = Object.freeze({
   render,
   template,
   questionFor,
+  followUpFor,
+  optionsFor,
   isSensitiveQuestion,
   labelValue,
   labelValues,

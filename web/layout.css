@@ -725,6 +725,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 /* 资料进度 chip：填了绿、没填暖灰（语义保留） */
 .field-chips .field-chip { background: #f4ece5; color: var(--muted); }
 .field-chips .field-chip.on { background: #eaf4ec; color: #3f7d58; }
+.field-chips .field-chip.miss { background: #fdeeec; color: #c0453a; }
 .completeness-bar { background: #f0e7df; }
 .completeness-bar i { background: #d9a08b; }
 

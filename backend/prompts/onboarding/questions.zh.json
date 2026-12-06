@@ -1,6 +1,6 @@
 {
-  "$comment": "prompt: onboarding.questions@1.0.0 —— 字段追问话术 + 状态推进顺序。sensitive=true 的字段只用于硬门，问题本身不得要求用户在公开场合回答。",
-  "version": "1.0.0",
+  "$comment": "prompt: onboarding.questions@1.1.0 —— 字段追问话术 + 变体 + 部分答案追问 + 可选项。sensitive=true 的字段只用于硬门，不得要求公开场合回答。",
+  "version": "1.1.0",
   "order": {
     "S0_opening": [
       "display_name",
@@ -36,51 +36,116 @@
   "fields": {
     "display_name": {
       "question": "怎么称呼你？我先自报一下，我叫小屿。",
-      "sensitive": false
+      "sensitive": false,
+      "variants": [
+        "怎么称呼你？我叫小屿。",
+        "对了，还没问你——怎么称呼你比较自然？"
+      ],
+      "followUp": "那就随便起个你喜欢的称呼，或者让我先叫你「你」也行。"
     },
     "gender": {
       "question": "我是男生。你是女生吧？",
-      "sensitive": true
+      "sensitive": true,
+      "variants": [
+        "我是男生，你是女生吧？",
+        "先说我自己——男生。你呢？（不回答也可以）"
+      ],
+      "followUp": "没关系，不方便说就先跳过，之后也不会再问。"
     },
     "birth_date": {
       "question": "我是 1997 年的。你呢，哪年哪月生的？",
-      "sensitive": true
+      "sensitive": true,
+      "variants": [
+        "我是 1997 年的，你哪年的？",
+        "我 97 年的。你呢，哪年哪月？",
+        "算下来我 28，你多大？（说年份就行）"
+      ],
+      "followUp": "好，那是哪一天呢？比如 1993-11-08。不方便说具体日子也没关系，先聊别的。"
     },
     "city": {
       "question": "我常住上海，你呢？",
-      "sensitive": false
+      "sensitive": false,
+      "variants": [
+        "我在上海生活，你在哪座城市？",
+        "对了，你在哪个城市呀？我常住上海。"
+      ],
+      "followUp": "是哪座城市呢？说个大概也行。"
     },
     "height_cm": {
       "question": "我 178，方便说下你多高吗？",
-      "sensitive": false
+      "sensitive": false,
+      "variants": [
+        "我 178，你呢？说个大概就行。",
+        "顺便问下身高？我 178。"
+      ],
+      "followUp": "嗯，大概多少呢？比如 175。",
+      "options": "（说「不方便」也行）"
     },
     "education_level": {
       "question": "我本科毕业，你是什么学历？",
-      "sensitive": false
+      "sensitive": false,
+      "variants": [
+        "我本科学历，你呢？",
+        "我是本科，你是什么学历呀？"
+      ],
+      "followUp": "高中/大专/本科/硕士/博士都可以说，不想说也行的。",
+      "options": "（高中/大专/本科/硕士/博士）"
     },
     "occupation": {
       "question": "我在互联网公司上班，你平时做什么工作？",
-      "sensitive": false
+      "sensitive": false,
+      "variants": [
+        "我平时做互联网，你呢？",
+        "对了，你平时做什么工作？"
+      ],
+      "followUp": "具体是什么方向呢？说个行业的词就行，比如产品、设计、老师。",
+      "options": "（可以直接说行业或职位）"
     },
     "relationship_status": {
       "question": "我想找长期稳定的关系，你期待的是哪种？",
-      "sensitive": false
+      "sensitive": false,
+      "variants": [
+        "我想找长期稳定的关系，你呢？",
+        "你在找什么样的关系？我先说——长期的。"
+      ],
+      "followUp": "轻松认识 / 长期 / 奔着结婚，都可以说自己的话，没有标准答案。",
+      "options": "（先轻松认识 / 长期稳定 / 奔着结婚 / 还没想好）"
     },
     "wants_kids": {
-      "question": "关于孩子，我想要一个，你怎么想？",
-      "sensitive": false
+      "question": "关于孩子，我想要一个，你呢？",
+      "sensitive": false,
+      "variants": [
+        "孩子的事你怎么想？我倾向要一个。",
+        "我以后想要孩子。你呢？"
+      ],
+      "followUp": "想要 / 不想要 / 看情况，都可以说，之后想法变了也能改。",
+      "options": "（想要 / 不想要 / 看情况 / 还没想好）"
     },
     "bio_text": {
       "question": "周末我一般听听音乐、逛逛街。你平时怎么过周末？",
-      "sensitive": false
+      "sensitive": false,
+      "variants": [
+        "我周末喜欢听音乐、逛街，你呢？",
+        "说点日常吧——我平时爱听歌、随便逛逛。你平时喜欢做什么？"
+      ],
+      "followUp": "随便聊两句就行：爱好、周末都干嘛、或者最近在忙什么。"
     },
     "expect_text": {
       "question": "我挺看重聊得来和情绪稳定。你想认识什么样的人？",
-      "sensitive": false
+      "sensitive": false,
+      "variants": [
+        "你想认识什么样的人？我希望是聊得来的。",
+        "如果让你描述理想的对象，你会怎么说？"
+      ],
+      "followUp": "性格、相处方式、或者一个画面都行，比如「能一起逛超市的那种」。"
     },
     "gender_preference": {
       "question": "我想认识女生。你呢，想认识男生还是女生？",
-      "sensitive": true
+      "sensitive": true,
+      "variants": [
+        "我想认识女生，你呢？（不回答也可以）"
+      ],
+      "followUp": "没关系，不方便就跳过。"
     }
   },
   "labels": {
@@ -119,8 +184,9 @@
   },
   "acks": [
     "好，记下了。",
-    "明白。",
-    "嗯，这个信息有用。",
-    "收到。"
+    "嗯，明白。",
+    "好的，我记下。",
+    "收到。",
+    "嗯。"
   ]
 }

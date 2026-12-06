@@ -29,7 +29,9 @@ const OCCUPATION_SUFFIXES = Object.freeze([
   '产品经理', '项目经理', '程序员', '工程师', '设计师', '分析师', '研究员',
   '老师', '医生', '护士', '律师', '会计', '运营', '销售', '公务员', '编辑',
   '记者', '厨师', '建筑师', '顾问', '学生', '创业者', '自由职业者', '投资人',
-  '翻译', '摄影师', '策划', 'HR'
+  '翻译', '摄影师', '策划', 'HR', '码农', '主播', '自媒体', '个体户', '店主',
+  '警察', '演员', '歌手', '作家', '画家', '插画师', '心理咨询师', '健身教练',
+  '空乘', '导游', '司机', '美妆师', '理发师', '兽医', '药剂师', '审计'
 ]);
 
 const NAME_STOPWORDS = new Set([
@@ -175,17 +177,26 @@ function extractRules(content, options = {}) {
     }
   }
   if (!out.birth_date) {
-    const ym = /((?:19|20)\d{2})\s*年\s*(\d{1,2})\s*月(?!\s*\d)/.exec(original);
-    if (ym) {
-      out.birth_date = pendingEntry('birth_date', ym[0], POLICY.CONFIDENCE_GUESS);
-      notes.push({ key: 'birth_date', code: 'need_birth_day', quote: ym[0] });
+    /* 年+月（两位或四位年份都认：「1993年11月」「93年11月」「1993.11」「93.11」）→ 只缺日 */
+    const ymRaw = /((?:19|20)?\d{2})\s*[年.\-/]\s*(\d{1,2})\s*月?(?![\s]*\d)/.exec(original);
+    const ymOk = ymRaw && (() => {
+      const rawY = ymRaw[1];
+      const y = rawY.length === 2
+        ? (Number(rawY) >= 50 ? 1900 + Number(rawY) : 2000 + Number(rawY))
+        : Number(rawY);
+      const mo = Number(ymRaw[2]);
+      return y >= 1950 && y <= now.getUTCFullYear() - 18 && mo >= 1 && mo <= 12;
+    })();
+    if (ymRaw && ymOk) {
+      out.birth_date = pendingEntry('birth_date', ymRaw[0], POLICY.CONFIDENCE_GUESS);
+      notes.push({ key: 'birth_date', code: 'need_birth_day', quote: ymRaw[0] });
     } else {
       const yearOnly = /((?:19|20)\d{2})\s*年(?:出生|生|的)/.exec(original);
       if (yearOnly) {
         out.birth_date = pendingEntry('birth_date', yearOnly[0], POLICY.CONFIDENCE_GUESS);
         notes.push({ key: 'birth_date', code: 'need_birth_month_day', quote: yearOnly[0] });
       } else {
-        // 口语「95 年」：只记 pending，不猜月份/日期，也不把两位年份当完整生日
+        // 口语「95 年」「95 年的」：只记 pending，不猜月份/日期，也不把两位年份当完整生日
         const shortYear = /(?:^|[^\d])(\d{2})\s*年(?:出生|生的?|的)?/.exec(original);
         const yearOf = shortYear ? (Number(shortYear[1]) >= 50 ? 1900 + Number(shortYear[1]) : 2000 + Number(shortYear[1])) : null;
         const plausibleYear = yearOf !== null && yearOf >= 1950 && yearOf <= now.getUTCFullYear() - 18;
@@ -193,10 +204,18 @@ function extractRules(content, options = {}) {
           out.birth_date = pendingEntry('birth_date', shortYear[0], POLICY.CONFIDENCE_GUESS);
           notes.push({ key: 'birth_date', code: 'need_birth_month_day', quote: shortYear[0] });
         } else {
-          const age = /(\d{2})\s*岁/.exec(original);
-          if (age && !isNegated(original, age.index)) {
-            out.birth_date = pendingEntry('birth_date', age[0], 0.45);
-            notes.push({ key: 'birth_date', code: 'age_only', quote: age[0] });
+          // 裸四位年份（「1993 年」）：同样只记 pending
+          const bareYear = /((?:19|20)\d{2})\s*年/.exec(original);
+          const bareOk = bareYear && Number(bareYear[1]) >= 1950 && Number(bareYear[1]) <= now.getUTCFullYear() - 18;
+          if (bareOk) {
+            out.birth_date = pendingEntry('birth_date', bareYear[0], POLICY.CONFIDENCE_GUESS);
+            notes.push({ key: 'birth_date', code: 'need_birth_month_day', quote: bareYear[0] });
+          } else {
+            const age = /(\d{2})\s*岁/.exec(original);
+            if (age && !isNegated(original, age.index)) {
+              out.birth_date = pendingEntry('birth_date', age[0], 0.45);
+              notes.push({ key: 'birth_date', code: 'age_only', quote: age[0] });
+            }
           }
         }
       }
@@ -258,8 +277,8 @@ function extractRules(content, options = {}) {
   if (!out.education_level) {
     const ladder = [
       [/博士/, 'doctorate'],
-      [/(硕士|研究生|MBA)/i, 'master'],
-      [/(本科|学士|大学本科)/, 'bachelor'],
+      [/(硕士|研究生|MBA|读研|考研上岸)/i, 'master'],
+      [/(本科|学士|大学本科|大学毕业|普通本科)/, 'bachelor'],
       [/(大专|专科|高职)/, 'associate'],
       [/(高中|中专|职高|技校)/, 'high_school'],
       [/学历(?:不想说|保密)/, 'prefer_not_to_say']
