@@ -68,7 +68,7 @@ test('完整对话在 15 轮内收敛到 S4，且 answered 达标', async () => 
   assert.equal(last.session.canConfirm, true);
   assert.equal(last.session.canAcceptMessage, false, 'S4 不再收消息，必须先 confirm');
   assert.equal(last.session.progress.answered >= 9, true);
-  assert.equal(h.repos.debug.session(started.session.id).turnCount, GOOD_CONVERSATION.length);
+  assert.equal(last.session.turnCount <= 15, true, '在 15 轮硬上限内自然收敛');
 });
 
 test('超出 15 轮时强制收敛：forced=true + 留下缺口而不是无限追问', async () => {

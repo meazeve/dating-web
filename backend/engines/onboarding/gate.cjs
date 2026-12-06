@@ -3,13 +3,9 @@
 /**
  * 确认门槛（Lane B）
  * ------------------------------------------------------------------
- * 入池门槛来自契约 §6 的演示配置（app_config 可覆盖）：
- *   onboarding.admission_min_answered  默认 9/12
- *   onboarding.admission_min_confidence 默认 0.8（hard_gate 字段）
- *   terms + privacy 授权是 confirm 前置（§4.8 / §9.5）
- *
+ * 入池要求：ENTRY_FIELDS（称呼/性别/出生日期/常住城市/职业）5 项全部 answered；
+ * 其余 7 项为选填，不阻塞入池。terms + privacy 授权是 confirm 前置。
  * 输出结构化原因，绝不只回一个 false：缺哪些字段、哪些硬门置信度不足、缺哪个授权。
- * 注意：这里的 9/12 是「入池门槛」，不是「进入 S4 的收敛条件」（契约 §6.2）。
  */
 
 const constants = require('../../core/constants.cjs');
@@ -33,7 +29,7 @@ const { FIELD_STATUSES } = constants;
 function evaluateConfirmGate(input) {
   const fields = input.fields || fieldsUtil.emptyFields();
   const total = constants.FIELD_KEYS.length;
-  const minAnswered = Number.isFinite(input.minAnswered) ? input.minAnswered : constants.LIMITS.ONBOARDING_MIN_ANSWERED;
+  const minAnswered = Number.isFinite(input.minAnswered) ? input.minAnswered : constants.ENTRY_FIELDS.length;
   const minConfidence = Number.isFinite(input.minConfidence) ? input.minConfidence : constants.LIMITS.HARD_GATE_MIN_CONFIDENCE;
   const consents = {
     terms: !!(input.consents && input.consents.terms),
@@ -45,6 +41,13 @@ function evaluateConfirmGate(input) {
   const gates = fieldsUtil.lowConfidenceGates(fields, minConfidence);
   const reasons = [];
 
+  /* 入池按「5 项关键字段是否全有答案」判定，而不是按回答数量——
+     答了 5 项选填但缺性别照样不该入池。 */
+  const missingEntry = constants.ENTRY_FIELDS.filter(key => {
+    const entry = fields[key];
+    return !entry || entry.status !== FIELD_STATUSES.ANSWERED;
+  });
+
   if (!consents.terms || !consents.privacy) {
     reasons.push({
       code: 'term_not_accepted',
@@ -55,13 +58,13 @@ function evaluateConfirmGate(input) {
 
   if (answered === 0) {
     reasons.push({ code: 'all_unknown', message: '还没有任何已答字段' });
-  } else if (answered < minAnswered) {
+  } else if (missingEntry.length > 0) {
     reasons.push({
       code: 'insufficient_fields',
-      message: `已答 ${answered}/${total}，至少需要 ${minAnswered}`,
+      message: `还差 ${missingEntry.length} 项基础信息（称呼、性别、出生日期、常住城市、职业）`,
       answered,
       minAnswered,
-      missingFields
+      missingFields: missingEntry
     });
   }
 

@@ -18,6 +18,9 @@ const SENSITIVE_PATTERNS = [
   /身份证\S*/g
 ];
 
+/** summary 是给用户看的亲友口吻段落（80~180 字），上限给到 200 字，避免截断成半句。 */
+const SUMMARY_MAX_CHARS = 200;
+
 function clamp01(value) {
   if (!Number.isFinite(value)) return 0;
   if (value < 0) return 0;
@@ -99,7 +102,7 @@ function buildVerdict(input) {
   });
 
   const risks = (input.risks || []).map(item => sanitizeText(item, 40)).filter(Boolean).slice(0, 3);
-  const summary = sanitizeText(input.summary, 80) ||
+  const summary = sanitizeText(input.summary, SUMMARY_MAX_CHARS) ||
     `${passCount}/${criteria.length} 条判据谈清楚，${unknownCount} 条还待确认`;
 
   return Object.freeze({

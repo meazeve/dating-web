@@ -117,11 +117,25 @@ function toExpressInner(parsed) {
   };
 }
 
-/** 外层请求的输入：内层契约字段 + speaker（只用于区分 A/B 分身，不是判定信息）。 */
-function expressPayload(inner, speaker, utterance) {
+/**
+ * 本人文字（bio/expect）→ 外层表达的风格提示：只用来模仿语气用词，不是判定信息；
+ * 没写过时不传（外层按中性温暖处理）。截断到 120 字，避免把长文本灌进提示词。
+ */
+function expressStyle(selfProjection) {
+  const source = selfProjection && typeof selfProjection === 'object' ? selfProjection : null;
+  if (!source) return null;
+  const bioText = typeof source.bioText === 'string' ? source.bioText.trim().slice(0, 120) : '';
+  const expectText = typeof source.expectText === 'string' ? source.expectText.trim().slice(0, 120) : '';
+  if (!bioText && !expectText) return null;
+  return { bioText, expectText };
+}
+
+/** 外层请求的输入：内层契约字段 + speaker（只用于区分 A/B 分身）+ 本人文字风格。 */
+function expressPayload(inner, speaker, utterance, selfProjection) {
   return {
     inner: { ...inner, speaker: speaker === 'b_agent' ? 'b_agent' : 'a_agent' },
-    utterance
+    utterance,
+    style: expressStyle(selfProjection)
   };
 }
 
@@ -292,7 +306,9 @@ function createDialogueEngine(options = {}) {
     if (budget) budget.add(tokens);
 
     const peerUtterance = pending && typeof pending.answer === 'string' ? pending.answer : '';
-    const expressRequest = prompts.outerExpress.build(expressPayload(inner, context.speaker, peerUtterance));
+    const expressRequest = prompts.outerExpress.build(
+      expressPayload(inner, context.speaker, peerUtterance, context.selfProjection)
+    );
     // 内层这一次可能刚好把预算顶爆：此时不再发外层请求（省一次真金白银），
     // 直接按「外层失败」降级为兜底话术，由调用方按 budget_exceeded 收尾。
     const overBudget = Boolean(budget && typeof budget.exceeded === 'function' && budget.exceeded());
@@ -732,7 +748,17 @@ function createDialogueEngine(options = {}) {
       commonGrounds,
       uncertainty: parsedVerdict ? parsedVerdict.uncertainty : null,
       risks: parsedVerdict && Array.isArray(parsedVerdict.risks) ? parsedVerdict.risks : [],
-      summary: parsedVerdict ? parsedVerdict.summary : null,
+      // 理由卡 LLM 失败（verdictSource=template）时用亲友口吻的确定性兜底，不让 summary 变成空模板。
+      summary: parsedVerdict && typeof parsedVerdict.summary === 'string' && parsedVerdict.summary.trim()
+        ? parsedVerdict.summary
+        : prompts.reasonCard.fallbackSummary({
+          commonGrounds,
+          unknownLabels: criteria
+            .filter(item => item.result === CRITERION_RESULT.UNKNOWN)
+            .map(item => item.question || item.group || item.id),
+          passCount: criteria.filter(item => item.result === CRITERION_RESULT.PASS).length,
+          total: criteria.length
+        }),
       meta: {
         verdictSource,
         rounds: roundsPlayed,
@@ -1150,6 +1176,16 @@ function createDialogueEngine(options = {}) {
     let verdict = null;
     let reasonCard = null;
     if (!infraFailure) {
+      // 给用户看的叙事 summary 走亲友口吻的确定性兜底模板（此路径不调 LLM），
+      // 经 verdict.summary 一路带到 API 的 dialogue.summary。
+      const summaryText = prompts.reasonCard.fallbackSummary({
+        commonGrounds,
+        unknownLabels: criteria
+          .filter(item => item.result === CRITERION_RESULT.UNKNOWN)
+          .map(item => item.question || item.group || item.id),
+        passCount: criteria.filter(item => item.result === CRITERION_RESULT.PASS).length,
+        total: criteria.length
+      });
       verdict = buildVerdict({
         criteria,
         willingness: { a: willingnessA, b: willingnessB },
@@ -1157,7 +1193,7 @@ function createDialogueEngine(options = {}) {
         commonGrounds,
         uncertainty: null,
         risks: [],
-        summary: null,
+        summary: summaryText,
         meta: {
           source: 'deterministic',
           rounds: roundsPlayed,

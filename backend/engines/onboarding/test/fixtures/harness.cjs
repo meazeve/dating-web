@@ -72,17 +72,26 @@ function createHarness(options = {}) {
 
   async function chat(sessionId, contents) {
     const results = [];
-    for (const content of contents) results.push(await send(sessionId, content));
+    for (const content of contents) {
+      try {
+        results.push(await send(sessionId, content));
+      } catch (error) {
+        /* 5 项基础信息齐了会提前收敛到 S4，此后引擎按设计拒绝新消息：视为对话已完成。 */
+        if (error && error.code === 'STATE_INVALID' && error.details && error.details.state === 'S4_confirm') break;
+        throw error;
+      }
+    }
     return results;
   }
 
   return { user, clock, repos, llm, engine, logs, send, chat, nextId, consentVersion: CONSENT_VERSION };
 }
 
-/** 一段「足够填满 9 项并收敛」的中文对话（规则抽取为主，fake LLM 只回固定句）。 */
+/** 一段「5 项入池字段全齐（称呼/性别/出生日期/城市/职业）+ 部分选填并收敛」的中文对话（规则抽取为主，fake LLM 只回固定句）。 */
 const GOOD_CONVERSATION = Object.freeze([
   '我叫阿岚',
   '我是女生',
+  '我出生于1996年5月12日',
   '我在上海，做产品经理',
   '身高168，本科毕业',
   '想找男生',

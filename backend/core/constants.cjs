@@ -108,7 +108,7 @@ const WANTS_KIDS = Object.freeze(['yes', 'maybe', 'no', 'undecided']);
  * - defaultVisibility 是本轮产品默认值，不是数据库列；
  * - high 敏感字段不得出现在候选卡投影中；
  * - gender 只用于双向硬门，不向匹配对象暴露；
- * - gender_preference 标注 draft，但 demo 中作为硬门启用（见 DECISIONS.md）。
+ * - gender_preference 保留为字段，仅用于匹配期的双向性别硬门，不阻塞入池确认。
  */
 const FIELDS = Object.freeze([
   Object.freeze({
@@ -184,7 +184,16 @@ const FIELD_BY_KEY = Object.freeze(
   }, Object.create(null))
 );
 
-const HARD_GATE_FIELDS = Object.freeze(['gender', 'gender_preference']);
+/**
+ * 入池必答 5 项：全部 answered 才能确认入池。
+ * 其余 7 项（height_cm / education_level / relationship_status / wants_kids /
+ * bio_text / expect_text / gender_preference）均为选填，可在确认后继续补充，
+ * 不阻塞入池（见 gate.cjs / repositories 的准入判定）。
+ */
+const ENTRY_FIELDS = Object.freeze(['display_name', 'gender', 'birth_date', 'city', 'occupation']);
+
+/** 阻断性硬门：目前只有 gender（置信度 < admission_min_confidence 时阻断确认）。 */
+const HARD_GATE_FIELDS = Object.freeze(['gender']);
 
 const IMMUTABLE_AFTER_CONFIRM_FIELDS = Object.freeze(['gender']);
 
@@ -332,7 +341,8 @@ const LIMITS = Object.freeze({
   ONBOARDING_MAX_TURNS: 15,
   ONBOARDING_FAST_TURNS: 5,
   ONBOARDING_FIELD_COUNT: 12,
-  ONBOARDING_MIN_ANSWERED: 9,
+  /** 入池必答项数 = ENTRY_FIELDS.length；计数仅用于展示，准入规则要求 5 项全部有答案。 */
+  ONBOARDING_MIN_ANSWERED: 5,
   HARD_GATE_MIN_CONFIDENCE: 0.8,
   ONBOARDING_CRITERIA_MIN: 3,
   ONBOARDING_CRITERIA_MAX: 5,
@@ -379,7 +389,7 @@ const PRODUCT_DEFAULTS = Object.freeze({
   }),
   'onboarding.admission_min_answered': Object.freeze({
     value: Object.freeze({ min: LIMITS.ONBOARDING_MIN_ANSWERED }),
-    description: '确认后入池所需 answered 字段数；演示值 9/12，未产品确认'
+    description: '入池必答项数；ENTRY_FIELDS 共 5 项，全部有答案才可入池'
   }),
   'onboarding.admission_min_confidence': Object.freeze({
     value: Object.freeze({ min: LIMITS.HARD_GATE_MIN_CONFIDENCE }),
@@ -544,6 +554,7 @@ module.exports = Object.freeze({
   FIELDS,
   FIELD_KEYS,
   FIELD_BY_KEY,
+  ENTRY_FIELDS,
   HARD_GATE_FIELDS,
   IMMUTABLE_AFTER_CONFIRM_FIELDS,
   DERIVED_FIELDS,

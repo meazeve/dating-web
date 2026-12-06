@@ -27,7 +27,7 @@ const POLICY = Object.freeze({
   // PENDING_CONTRACT: S3 缺口追问轮数上限（p2 契约 T5：08 文档为 1-2 轮）。
   // 仅当已答字段 >= GAP_TURNS_MIN_ANSWERED 时才凭轮数进 S4；几乎空白的用户继续问，直到 15 轮硬上限。
   GAP_TURNS_MAX: 2,
-  GAP_TURNS_MIN_ANSWERED: 6,
+  GAP_TURNS_MIN_ANSWERED: 5, // 与 ENTRY_FIELDS 对齐：5 项基础信息答完即可凭轮数收敛
 
   // PENDING_CONTRACT: S0/S1/S2 兜底推进轮次；S3 不设兜底，由缺口轮数或 15 轮硬上限收口。
   ESCAPE_TURNS: Object.freeze({ S0_opening: 5, S1_self: 7, S2_expect: 10 }),

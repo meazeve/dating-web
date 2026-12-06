@@ -122,6 +122,50 @@ test('未 onboarding 时 gender 可改，用于纠正误填', async () => {
   });
 });
 
+test('轻量入池：未确认但 5 项基础字段齐 → admission.eligible=true；缺一项 → false', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    // 只答 4 项（缺 occupation）：onboardingCompleted 仍为 false → 不入池
+    let res = await putProfile(api, USER_A, 1, {
+      display_name: { status: 'answered', value: '阿岚' },
+      gender: { status: 'answered', value: 'female' },
+      birth_date: { status: 'answered', value: '1996-05-12' },
+      city: { status: 'answered', value: '上海' }
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.onboardingCompleted, false);
+    assert.equal(res.body.data.admission.eligible, false);
+    assert.equal(res.body.data.admission.reason, 'insufficient_fields');
+
+    // 补上第 5 项：不需要按「确认」按钮、不需要走完 AI 对话 → 直接可匹配
+    res = await putProfile(api, USER_A, 2, { occupation: { status: 'answered', value: '产品经理' } });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.onboardingCompleted, false);
+    assert.equal(res.body.data.admission.eligible, true);
+    assert.equal(res.body.data.admission.reason, 'pass');
+
+    // GET 与 PUT 投影一致
+    const got = await api.request('GET', '/api/profile', { user: USER_A });
+    assert.equal(got.status, 200);
+    assert.equal(got.body.data.admission.eligible, true);
+    assert.equal(got.body.data.admission.reason, 'pass');
+
+    // 值非空才算已答：把 city 写成空白 → 回到未入池
+    res = await putProfile(api, USER_A, 3, { city: { status: 'answered', value: '   ' } });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.admission.eligible, false);
+    assert.equal(res.body.data.admission.reason, 'insufficient_fields');
+  });
+});
+
+test('轻量入池：一个字段都没答时 reason=all_unknown', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    const res = await api.request('GET', '/api/profile', { user: USER_A });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.admission.eligible, false);
+    assert.equal(res.body.data.admission.reason, 'all_unknown');
+  });
+});
+
 test('注销账号：confirm 必须为 DELETE；成功后 30 天冷静期，其他接口 403', async () => {
   await withApi({ clock: fixedClock }, async api => {
     await completeOnboarding(api, USER_A);

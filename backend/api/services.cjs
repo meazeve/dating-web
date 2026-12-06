@@ -6,6 +6,7 @@
  */
 
 const {
+  ENTRY_FIELDS,
   FIELD_KEYS,
   MATCH_TERMINAL_STATUSES,
   MATCH_STATUSES,
@@ -395,6 +396,29 @@ const PROFILE_FIELD_COLUMNS = Object.freeze({
   gender_preference: 'genderPreference'
 });
 
+/** 轻量入池字段与 onboarding 确认门共用同一份常量（backend/core/constants.cjs 的 ENTRY_FIELDS）。 */
+const ENTRY_FIELD_KEYS = ENTRY_FIELDS;
+
+/** supabase/p2_onboarding/001_onboarding.sql 的 admission_reason 词表（'pass' 由 eligible 决定，不在此列）。 */
+const ADMISSION_REASONS = Object.freeze([
+  'term_not_accepted',
+  'field_set_unconfirmed',
+  'admission_rule_unconfirmed',
+  'all_unknown',
+  'insufficient_fields',
+  'low_confidence_gates'
+]);
+
+/** 真答案才算 answered：空串/空数组/缺值一律不算。 */
+function isFieldAnswered(entry) {
+  if (!entry || entry.status !== 'answered') return false;
+  const value = entry.value;
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  return true;
+}
+
 /** 已是 fields 形状则原样补齐；扁平仓储行则按列名转换。 */
 function normalizeOwnProfile(raw, userId, now) {
   const time = now instanceof Date ? now : new Date();
@@ -409,7 +433,7 @@ function normalizeOwnProfile(raw, userId, now) {
       derived: { ageBand: null },
       tags: [],
       photos: [],
-      admission: { eligible: false, reason: 'unknown', reviewStatus: 'not_required' },
+      admission: { eligible: false, reason: 'all_unknown', reviewStatus: 'not_required' },
       updatedAt: null
     };
   }
@@ -431,6 +455,21 @@ function normalizeOwnProfile(raw, userId, now) {
   const ageBand = (raw.derived && raw.derived.ageBand)
     || raw.ageBand
     || deriveAgeBand(raw.birthDate || (fields.birth_date && fields.birth_date.value), time);
+  // 轻量入池：onboardingCompleted 或 5 项基础字段齐 → eligible（不需要确认按钮、不要求走完 AI 对话）。
+  // hard_gate 置信度检查仍然只在确认交易里生效，这里不做置信度判定。
+  const rawAdmission = raw.admission && typeof raw.admission === 'object' ? raw.admission : null;
+  const entryComplete = ENTRY_FIELD_KEYS.every(key => isFieldAnswered(fields[key]));
+  const eligible = completed
+    || entryComplete
+    || Boolean(rawAdmission && rawAdmission.eligible);
+  const anyAnswered = FIELD_KEYS.some(key => isFieldAnswered(fields[key]));
+  let admissionReason = 'pass';
+  if (!eligible) {
+    const knownReason = rawAdmission && ADMISSION_REASONS.includes(rawAdmission.reason)
+      ? rawAdmission.reason
+      : null;
+    admissionReason = knownReason || (anyAnswered ? 'insufficient_fields' : 'all_unknown');
+  }
   return {
     userId: raw.userId || userId,
     version: raw.version || raw.profileVersion || 1,
@@ -439,10 +478,10 @@ function normalizeOwnProfile(raw, userId, now) {
     derived: { ageBand: ageBand || null },
     tags: Array.isArray(raw.tags) ? raw.tags : [],
     photos: Array.isArray(raw.photos) ? raw.photos : [],
-    admission: raw.admission || {
-      eligible: completed,
-      reason: completed ? 'pass' : 'unknown',
-      reviewStatus: 'not_required'
+    admission: {
+      eligible,
+      reason: admissionReason,
+      reviewStatus: (rawAdmission && rawAdmission.reviewStatus) || 'not_required'
     },
     updatedAt: pick(raw, 'updatedAt', 'updated_at') || null
   };
@@ -527,5 +566,6 @@ module.exports = {
   requireConsents,
   normalizeOwnProfile,
   toRepoFieldValues,
-  listDatesCompat
+  listDatesCompat,
+  ENTRY_FIELD_KEYS
 };

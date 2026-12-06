@@ -2129,6 +2129,7 @@
 
   const OB = {
     genderDraft: null,      // null = 没选过；'male' / 'female'
+    birthDraft: undefined,  // undefined = 没改过；'YYYY-MM-DD'
     bioDraft: undefined,
     expectDraft: undefined,
     saving: false,
@@ -2139,6 +2140,7 @@
   };
   function resetOnboardingState() {
     OB.genderDraft = null;
+    OB.birthDraft = undefined;
     OB.bioDraft = undefined;
     OB.expectDraft = undefined;
     OB.saving = false;
@@ -2210,13 +2212,27 @@
 
   /* ---------- 性别 ---------- */
 
+  function currentBirth() {
+    const legacy = state.profile || {};
+    if (legacy.birth_date) return legacy.birth_date;
+    const fields = RS.data.profile && RS.data.profile.fields;
+    const field = fields && fields.birth_date;
+    return field && field.status === 'answered' ? field.value : null;
+  }
+
   function genderHtml() {
     const picked = OB.genderDraft === null ? (currentGender() || '') : OB.genderDraft;
+    const birth = OB.birthDraft === undefined ? (currentBirth() || '') : OB.birthDraft;
     const option = (value, label) => `<button class="gender-option ${picked === value ? 'selected' : ''}" data-choice="gender" data-ob-gender="${value}" aria-pressed="${picked === value ? 'true' : 'false'}">${D.icon(value, 54)}<span>${label}</span></button>`;
     return `<section class="onboard-page">
       ${D.head('我是', '确认后无法修改，也可以先跳过')}
       <div class="gender-options" data-choice-group>${option('male', '男生')}${option('female', '女生')}</div>
-      <div style="margin-top:50px" class="stack-sm">
+      <div class="form-section" style="margin-top:34px">
+        <label class="form-label" for="ob-birth">出生日期</label>
+        <input class="input" type="date" id="ob-birth" value="${esc(birth)}" max="2012-12-31" min="1940-01-01" style="width:100%">
+        <p class="tiny muted" style="margin-top:8px">只用于计算年龄段，不会展示具体生日。</p>
+      </div>
+      <div style="margin-top:30px" class="stack-sm">
         <button class="btn btn-primary" id="ob-gender-continue" ${OB.saving ? 'disabled' : ''}>${OB.saving ? '正在保存…' : '确认并继续'}</button>
         <button class="text-link" id="ob-gender-skip" style="width:100%">先跳过</button>
       </div>
@@ -2237,12 +2253,18 @@
     /* 没点过选项时沿用回显的已存性别，避免「看到已选中却提示请选择」 */
     const chosen = OB.genderDraft === null ? (currentGender() || '') : OB.genderDraft;
     if (!chosen) return toast('请先选择性别，或点「先跳过」稍后再填');
-    if (chosen === currentGender()) { openScreen('profile-input'); return; }
+    const birthEl = document.getElementById('ob-birth');
+    const birth = birthEl ? birthEl.value.trim() : (OB.birthDraft === undefined ? (currentBirth() || '') : OB.birthDraft);
+    if (birth && !/^\d{4}-\d{2}-\d{2}$/.test(birth)) return toast('出生日期格式不对，请重新选择');
+    const patch = {};
+    if (chosen !== currentGender()) patch.gender = chosen;
+    if (birth && birth !== (currentBirth() || '')) patch.birth_date = birth;
+    if (!Object.keys(patch).length) { openScreen('profile-input'); return; }
     OB.saving = true;
     syncSaveButton('ob-gender-continue', true, '确认并继续');
     try {
-      await persistOnboardingProfile({ gender: chosen });
-      toast('已保存性别');
+      await persistOnboardingProfile(patch);
+      toast(patch.birth_date ? '已保存性别和出生日期' : '已保存性别');
       openScreen('profile-input');
     } catch (err) {
       /* 保存成功才进入下一步；失败留在本页重试，或点「先跳过」稍后再填 */
@@ -2255,8 +2277,20 @@
 
   window.ScreenHooks.gender = () => {
     document.querySelectorAll('[data-ob-gender]').forEach(btn => {
-      btn.addEventListener('click', () => { OB.genderDraft = btn.dataset.obGender; });
+      btn.addEventListener('click', () => {
+        OB.genderDraft = btn.dataset.obGender;
+        document.querySelectorAll('[data-ob-gender]').forEach(other => {
+          const on = other === btn;
+          if (other.classList && typeof other.classList.toggle === 'function') other.classList.toggle('selected', on);
+          if (typeof other.setAttribute === 'function') other.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      });
     });
+    const birthEl = document.getElementById('ob-birth');
+    if (birthEl) {
+      if (OB.birthDraft !== undefined) birthEl.value = OB.birthDraft;
+      birthEl.oninput = () => { OB.birthDraft = birthEl.value; };
+    }
     const cont = document.getElementById('ob-gender-continue');
     if (cont) cont.addEventListener('click', () => saveGenderAndContinue(cont));
     document.getElementById('ob-gender-skip')?.addEventListener('click', () => openScreen('profile-input'));

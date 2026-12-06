@@ -118,7 +118,7 @@ test('达标 confirm：写版本 + 进池 + 生成缺口记录', async () => {
   assert.equal(view.admission.eligible, true);
   assert.equal(view.session.canAcceptMessage, false);
 
-  assert.equal(h.repos.debug.kbGaps().some(item => item.fieldKey === 'birth_date'), true, '未答字段转 kb_gaps');
+  assert.equal(h.repos.debug.kbGaps().some(item => item.fieldKey === 'expect_text'), true, '未答字段转 kb_gaps');
 });
 
 test('confirm 幂等：同一个 key 重放旧版本，不产生第二个版本', async () => {
