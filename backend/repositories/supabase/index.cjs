@@ -1395,6 +1395,23 @@ function createSupabaseRepositories(deps) {
       return (rows || []).map(map.match);
     },
 
+    // 分身对话从未跑完（失败/超时/预算）且从未发布给用户：这类 match 用户看不见，
+    // 却属于「进行中」会把两人一直挡在配对池外，超过 hours 就该被巡检回收。
+    async listStaleDialogueMatches({ at, hours = 24 } = {}) {
+      const moment = at === undefined ? now() : optionalDate(at, 'now') || now();
+      const window = Math.max(Number(hours) || 24, 1);
+      const cutoff = iso(new Date(moment.getTime() - window * 3600 * 1000));
+      const rows = await rest('GET', '/mvp_match', {
+        query: {
+          status: `in.${inList([constants.MATCH_STATUSES.PENDING_DIALOGUE, constants.MATCH_STATUSES.DIALOGUE_RUNNING])}`,
+          published_at: 'is.null',
+          created_at: `lt.${cutoff}`,
+          select: '*', order: 'created_at.asc', limit: 200
+        }
+      });
+      return (rows || []).map(map.match);
+    },
+
     // 约会取消后长期无人重新提案 → 匹配自动结束（DB 内原子完成，含站内通知）。
     // 仅 service_role 可调用；返回被结束的匹配列表。
     async expireCancelledMatches({ hours = 72 } = {}) {

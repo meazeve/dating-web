@@ -692,31 +692,46 @@ function createMatchingEngine(options = {}) {
   }
 
   async function expireStale({ now: at } = {}) {
-    if (typeof repos.matching.listExpiredMatches !== 'function') return { expired: 0 };
     const at2 = at ? new Date(at) : now();
-    const stale = await repos.matching.listExpiredMatches(at2);
     let expired = 0;
-    for (const match of stale || []) {
-      const matchId = match.id || match.matchId;
-      if (!matchId) continue;
-      if (typeof repos.matching.getDecisions === 'function' && typeof repos.matching.setDecision === 'function') {
-        const decisions = await repos.matching.getDecisions(matchId);
-        for (const item of decisions || []) {
-          if ((item.decision === 'pending' || !item.decision)) {
-            await repos.matching.setDecision({
-              matchId,
-              userId: item.user_id || item.userId,
-              decision: 'expired',
-              reason: 'decision_ttl_exceeded',
-              expiresAt: at2.toISOString()
-            });
+    if (typeof repos.matching.listExpiredMatches === 'function') {
+      const stale = await repos.matching.listExpiredMatches(at2);
+      for (const match of stale || []) {
+        const matchId = match.id || match.matchId;
+        if (!matchId) continue;
+        if (typeof repos.matching.getDecisions === 'function' && typeof repos.matching.setDecision === 'function') {
+          const decisions = await repos.matching.getDecisions(matchId);
+          for (const item of decisions || []) {
+            if ((item.decision === 'pending' || !item.decision)) {
+              await repos.matching.setDecision({
+                matchId,
+                userId: item.user_id || item.userId,
+                decision: 'expired',
+                reason: 'decision_ttl_exceeded',
+                expiresAt: at2.toISOString()
+              });
+            }
           }
         }
+        await repos.matching.updateMatchStatus({ matchId, status: MATCH_STATUSES.EXPIRED, reason: 'decision_ttl_exceeded' });
+        expired += 1;
       }
-      await repos.matching.updateMatchStatus({ matchId, status: MATCH_STATUSES.EXPIRED, reason: 'decision_ttl_exceeded' });
-      expired += 1;
     }
-    return { expired };
+
+    // 僵尸对话：从没聊完也从没发布给用户，却一直占着「进行中」名额。到期作废，两人回池。
+    let dialoguesExpired = 0;
+    if (typeof repos.matching.listStaleDialogueMatches === 'function') {
+      const cfg = readConfigValue(config, 'matching.dialogue_expiry_hours', { hours: 24 }) || { hours: 24 };
+      const hours = Number.isFinite(Number(cfg.hours)) && Number(cfg.hours) > 0 ? Number(cfg.hours) : 24;
+      const zombies = await repos.matching.listStaleDialogueMatches({ at: at2, hours });
+      for (const match of zombies || []) {
+        const matchId = match.id || match.matchId;
+        if (!matchId) continue;
+        await repos.matching.updateMatchStatus({ matchId, status: MATCH_STATUSES.EXPIRED, reason: 'dialogue_stale_expired' });
+        dialoguesExpired += 1;
+      }
+    }
+    return { expired, dialoguesExpired };
   }
 
   /**

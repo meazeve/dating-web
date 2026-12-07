@@ -155,6 +155,14 @@ function createFakeRepositories(seed = {}) {
           .filter(match => match.user_a && match.user_b)
           .map(match => (match.user_a < match.user_b ? `${match.user_a}|${match.user_b}` : `${match.user_b}|${match.user_a}`));
       },
+      async listStaleDialogueMatches({ at, hours = 24 } = {}) {
+        const moment = at ? new Date(at) : clock.now();
+        const cutoff = new Date(moment.getTime() - Math.max(Number(hours) || 24, 1) * 3600 * 1000).toISOString();
+        return [...matches.values()]
+          .filter(match => [MATCH_STATUSES.PENDING_DIALOGUE, MATCH_STATUSES.DIALOGUE_RUNNING].includes(match.status))
+          .filter(match => !match.published_at && (match.created_at || '') < cutoff)
+          .map(clone);
+      },
       async updateMatchStatus({ matchId, status, reason, decisionDueAt }) {
         const match = matches.get(matchId);
         if (!match) throw new Error('match not found');

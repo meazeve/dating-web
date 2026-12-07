@@ -910,6 +910,16 @@ function createMemoryRepositories(deps) {
         .map((m) => (m.userA < m.userB ? `${m.userA}|${m.userB}` : `${m.userB}|${m.userA}`));
     },
 
+    async listStaleDialogueMatches({ at, hours = 24 } = {}) {
+      const moment = at === undefined ? new Date(nowIso()) : new Date(at);
+      const cutoff = new Date(moment.getTime() - Math.max(Number(hours) || 24, 1) * 3600 * 1000).toISOString();
+      const stale = constants.MATCH_STATUSES;
+      return [...db.matches.values()]
+        .filter((m) => [stale.PENDING_DIALOGUE, stale.DIALOGUE_RUNNING].includes(m.status))
+        .filter((m) => !m.publishedAt && m.createdAt < cutoff)
+        .map(clone);
+    },
+
     async updateMatchStatus({ matchId, status, reason } = {}) {
       requireUuid(matchId, 'matchId');
       requireOneOf(status, constants.MATCH_STATUS_LIST, 'status');

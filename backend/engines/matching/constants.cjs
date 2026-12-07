@@ -73,6 +73,8 @@ const LOCAL_CONFIG_DEFAULTS = Object.freeze({
   'matching.pool_limit': 200,
   // readConfig 里 LOCAL_CONFIG_DEFAULTS 优先于调用方的 fallback，所以这行才是分池口径的真开关。
   'matching.pool_split': 'province',
+  /** 分身对话从未跑完（失败/超时/预算）且从未发布给用户：超过这个小时数直接作废，避免僵尸 match 锁住两人。 */
+  'matching.dialogue_expiry_hours': Object.freeze({ hours: 24 }),
   /** 字段/标签权重，和为 1；改这里等于改 L2 排序，必须同步评测。 */
   'matching.similarity_weights': Object.freeze({
     tags: 0.3,

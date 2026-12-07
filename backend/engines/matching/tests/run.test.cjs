@@ -309,6 +309,35 @@ test('已成对的两人在贪心前就排除：名额让给下一个候选，�
   assert.deepEqual([fresh.user_a, fresh.user_b].sort(), ['f1', 'm2']);
 });
 
+test('僵尸对话：pending_dialogue 超过 24h 未发布 → 巡检置 expired；1 小时内的不动', async () => {
+  const { repos, engine } = buildEngine([
+    person('f1', 'female'), person('m1', 'male'), person('f2', 'female'), person('m2', 'male')
+  ]);
+  const seed = (id, a, b, ageHours) => repos.state.matches.set(id, {
+    id,
+    user_a: a,
+    user_b: b,
+    status: 'pending_dialogue',
+    score: 0.6,
+    reasons: [],
+    criteria: {},
+    published_at: null,
+    created_at: new Date(NOW.getTime() - ageHours * 3600 * 1000).toISOString()
+  });
+  seed('zombie-1', 'f1', 'm1', 25);
+  seed('fresh-1', 'f2', 'm2', 1);
+
+  const result = await engine.expireStale({ now: NOW });
+  assert.equal(result.dialoguesExpired, 1);
+  assert.equal(repos.state.matches.get('zombie-1').status, 'expired');
+  assert.equal(repos.state.matches.get('zombie-1').status_reason, 'dialogue_stale_expired');
+  assert.equal(repos.state.matches.get('fresh-1').status, 'pending_dialogue');
+
+  // 作废是终态：僵尸不再把两人挡在配对池外，进行中的对话仍然占位
+  assert.equal(await engine.getCurrent({ userId: 'f1' }), null);
+  assert.notEqual(await engine.getCurrent({ userId: 'f2' }), null);
+});
+
 test('isoWeekStart 固定为周一 00:00Z', () => {
   assert.equal(isoWeekStart(new Date('2026-12-07T09:00:00Z')).toISOString(), '2026-12-07T00:00:00.000Z');
   assert.equal(isoWeekStart(new Date('2026-12-13T23:00:00Z')).toISOString(), '2026-12-07T00:00:00.000Z');

@@ -41,6 +41,7 @@ const EXTRA_CONFIG_KEYS = Object.freeze([
   'matching.pool_limit',
   'matching.weekly_quota',
   'matching.male_requires_review',
+  'matching.dialogue_expiry_hours',
   'dialogue.max_rounds',
   'dialogue.round_timeout_ms',
   'dialogue.token_budget',

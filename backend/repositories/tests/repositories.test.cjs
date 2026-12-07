@@ -524,6 +524,21 @@ test('consents：同一 user+type 只有最新一条有效，历史保留', asyn
   assert.equal(await repos.consents.has({ userId: A, type: 'terms' }), false);
 });
 
+test('matching.listStaleDialogueMatches：只捞从未发布的进行中对话', async () => {
+  const { repos, clock } = makeRepos();
+  await makeUser(repos, A);
+  await makeUser(repos, B);
+  const match = await repos.matching.createMatch({ userA: A, userB: B, score: 70 });
+  const at = clock.now();
+
+  assert.equal((await repos.matching.listStaleDialogueMatches({ at, hours: 24 })).length, 0);
+  const later = new Date(at.getTime() + 25 * 3600 * 1000);
+  assert.deepEqual((await repos.matching.listStaleDialogueMatches({ at: later, hours: 24 })).map(m => m.id), [match.id]);
+
+  await repos.matching.updateMatchStatus({ matchId: match.id, status: 'awaiting_decision' });
+  assert.equal((await repos.matching.listStaleDialogueMatches({ at: later, hours: 24 })).length, 0, '已发布的交给表态超时处理');
+});
+
 test('config：公开配置白名单，不含准入阈值', async () => {
   const { repos } = makeRepos();
   const publicConfig = await repos.config.getPublic();
