@@ -423,7 +423,7 @@
             + '<td>' + (row.is_active ? '是' : '否') + '</td>'
             + '<td>' + (row.credential_configured ? '已配置密钥' : '未配置后台密钥（可使用环境变量）') + '<br>' + (row.models || []).map(function (m) { return esc(m.id); }).join('<br>') + '</td>'
             + '<td>' + esc(fmtTime(row.updated_at)) + '</td>'
-            + '<td><button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="edit">编辑</button> <button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="models">列出模型</button>'
+            + '<td>' + (row.managed ? '<button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="edit">编辑</button>' : '<span class="hint">原有配置（只读）</span>') + ' <button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="models">列出模型</button>'
             + ' <input class="test-model" placeholder="model id" maxlength="120">'
             + ' <button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="test">测试消息</button></td>'
             + '</tr>';
@@ -441,41 +441,80 @@
   }
 
   var providerForm = $('provider-form');
+
+  function readProviderModels() {
+    return $('provider-models').value.split(String.fromCharCode(10)).map(function (line) { return line.trim(); }).filter(Boolean).map(function (line) {
+      var parts = line.split(',').map(function (part) { return part.trim(); });
+      var input = parts[1] === undefined || parts[1] === '' ? null : Number(parts[1]);
+      var output = parts[2] === undefined || parts[2] === '' ? null : Number(parts[2]);
+      return {
+        id: parts[0],
+        input_cny_per_million: input,
+        output_cny_per_million: output,
+        kind: parts[3] || 'chat',
+        invalid: (input !== null && (!Number.isFinite(input) || input < 0)) || (output !== null && (!Number.isFinite(output) || output < 0)) || parts.length > 4
+      };
+    });
+  }
+
+  function mergeDiscoveryIntoCandidates(list, discovery) {
+    var byId = {};
+    list.forEach(function (row) { byId[row.id] = row; });
+    (discovery.models || []).forEach(function (id) {
+      if (byId[id]) return;
+      var kind = discovery.kinds && discovery.kinds[id];
+      byId[id] = { id: id, input_cny_per_million: null, output_cny_per_million: null, kind: kind === 'embedding' ? 'embedding' : kind === 'unknown' ? 'unknown' : 'chat' };
+    });
+    return Object.keys(byId).map(function (id) { return byId[id]; }).map(function (row) {
+      return [row.id, row.input_cny_per_million == null ? '' : row.input_cny_per_million, row.output_cny_per_million == null ? '' : row.output_cny_per_million, row.kind === 'chat' ? '' : row.kind].join(',');
+    }).join(String.fromCharCode(10));
+  }
+
+  function submitProvider(discover) {
+    var models = readProviderModels();
+    if (models.some(function (row) { return row.invalid; })) { notice('provider-notice', '单价格式不合法，请填写非负数字或留空', 'err'); return; }
+    var secret = $('provider-api-key');
+    var apiKey = secret && !secret.disabled && secret.value ? secret.value : undefined;
+    if (secret) secret.value = '';
+    notice('provider-notice', discover ? '正在保存并拉取模型列表…' : '正在保存…', 'info');
+    api('/api/providers', {
+      method: 'POST',
+      body: {
+        name: $('provider-name').value,
+        api_key: apiKey,
+        models: models.map(function (row) { return { id: row.id, input_cny_per_million: row.input_cny_per_million, output_cny_per_million: row.output_cny_per_million, kind: row.kind }; }),
+        base_url: $('provider-base-url').value,
+        proxy: $('provider-proxy').value,
+        is_active: $('provider-active').value === 'true',
+        discover: discover === true,
+        reason: $('provider-reason').value
+      }
+    }).then(function (data) {
+      $('provider-reason').value = '';
+      if (data.discovery) {
+        if (data.discovery.ok) {
+          $('provider-models').value = mergeDiscoveryIntoCandidates(models, data.discovery);
+          notice('provider-notice', '已保存并拉取 ' + data.discovery.count + ' 个候选模型（已排除 Claude/Anthropic），原有配置未变；请按合同补充单价后再保存。', 'ok');
+        } else {
+          notice('provider-notice', '供应商已保存，但拉取模型失败：' + (data.discovery.message || '未知原因') + '。原有配置未变。', 'warn');
+        }
+      } else {
+        notice('provider-notice', data.note, 'ok');
+      }
+      loadProviders();
+    }).catch(function (error) {
+      notice('provider-notice', notConnected(error, '写入失败'), 'err');
+    });
+  }
+
   if (providerForm) {
     providerForm.addEventListener('submit', function (event) {
       event.preventDefault();
-      var modelLines = $('provider-models').value.split(String.fromCharCode(10)).map(function (line) { return line.trim(); }).filter(Boolean);
-      var invalidPrice = false;
-      var models = modelLines.map(function (line) {
-        var parts = line.split(',').map(function (part) { return part.trim(); });
-        var input = parts[1] === undefined || parts[1] === '' ? null : Number(parts[1]);
-        var output = parts[2] === undefined || parts[2] === '' ? null : Number(parts[2]);
-        if ((input !== null && (!Number.isFinite(input) || input < 0)) || (output !== null && (!Number.isFinite(output) || output < 0)) || parts.length > 4) invalidPrice = true;
-        return { id: parts[0], input_cny_per_million: input, output_cny_per_million: output, kind: parts[3] || 'chat' };
-      });
-      if (invalidPrice) { notice('provider-notice', '单价格式不合法，请填写非负数字或留空', 'err'); return; }
-      var secret = $('provider-api-key');
-      var apiKey = secret && !secret.disabled && secret.value ? secret.value : undefined;
-      if (secret) secret.value = '';
-      api('/api/providers', {
-        method: 'POST',
-        body: {
-          name: $('provider-name').value,
-          api_key: apiKey,
-          models: models,
-          base_url: $('provider-base-url').value,
-          proxy: $('provider-proxy').value,
-          is_active: $('provider-active').value === 'true',
-          reason: $('provider-reason').value
-        }
-      }).then(function (data) {
-        notice('provider-notice', data.note, 'ok');
-        $('provider-reason').value = '';
-        loadProviders();
-      }).catch(function (error) {
-        notice('provider-notice', notConnected(error, '写入失败'), 'err');
-      });
+      submitProvider(false);
     });
+    if ($('provider-save-discover')) {
+      $('provider-save-discover').addEventListener('click', function () { submitProvider(true); });
+    }
   }
 
   var providerBody = $('provider-body');

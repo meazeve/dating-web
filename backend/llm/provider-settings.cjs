@@ -35,6 +35,7 @@ function createProviderSettings(env = process.env) {
     if (require('./config.cjs').PROVIDERS[name]) throw new Error('existing provider is protected');
     const all = read();
     const next = { ...(all[name] || {}) };
+    if (input.managed) next.managed = true;
     if (input.apiKey !== undefined) {
       if (typeof input.apiKey !== 'string' || input.apiKey.length > 8192 || /[\r\n]/.test(input.apiKey)) throw new Error('invalid provider credential');
       if (input.apiKey) {
@@ -45,13 +46,13 @@ function createProviderSettings(env = process.env) {
       }
     }
     if (input.models !== undefined) {
-      if (!Array.isArray(input.models) || input.models.length > 100) throw new Error('invalid model list');
+      if (!Array.isArray(input.models) || input.models.length > 300) throw new Error('invalid model list');
       const ids = new Set();
       next.models = input.models.map(model => {
         if (!model || typeof model.id !== 'string' || !model.id.trim() || model.id.length > 120 || /[\x00-\x1f]/.test(model.id) || ids.has(model.id.trim())) throw new Error('invalid model id');
         ids.add(model.id.trim());
         const result = { id: model.id.trim(), kind: model.kind || 'chat' };
-        if (!['chat', 'embedding'].includes(result.kind)) throw new Error('invalid model kind');
+        if (!['chat', 'embedding', 'unknown'].includes(result.kind)) throw new Error('invalid model kind');
         for (const name of ['input_cny_per_million', 'output_cny_per_million']) {
           const v = model[name];
           result[name] = v === undefined || v === null || v === '' ? null : Number(v);
@@ -70,15 +71,15 @@ function createProviderSettings(env = process.env) {
   }
   function publicView(name) {
     const row = read()[name] || {};
-    return { credential_configured: Boolean(row.secret), models: row.models || [] };
+    return { credential_configured: Boolean(row.secret), managed: Boolean(row.managed), models: row.models || [] };
   }
   function mergeEnv(source) {
     const result = { ...source };
     const { PROVIDERS } = require('./config.cjs');
     for (const [name, row] of Object.entries(read())) {
-      if (validName(name) && !PROVIDERS[name] && row.secret) {
-        result['LLM_API_KEY_' + name.toUpperCase()] = decrypt(row.secret);
-      }
+      const key = 'LLM_API_KEY_' + name.toUpperCase();
+      // 环境变量里已有的密钥优先：本地文件永远不能替换原有供应商的凭据。
+      if (validName(name) && !PROVIDERS[name] && row.secret && result[key] === undefined) result[key] = decrypt(row.secret);
     }
     return result;
   }

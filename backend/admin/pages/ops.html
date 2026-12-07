@@ -59,14 +59,16 @@
       <p class="hint">新增供应商与原有模型配置隔离：登记和拉取仅生成候选列表，不修改原有密钥、服务地址、用途路由、备用链或单价。</p>
       <details class="hint"><summary>技术详情</summary>数据来自 <code>llm_provider_registry</code> 表（<code>p3_get/set_provider_registry</code>）。密钥加密保存于服务端受限文件，不写普通配置表；留空保留原值。后台与产品 API 须共享 LLM_PROVIDER_SETTINGS_FILE 及其加密密钥文件。</details>
       <form class="row" id="provider-form">
-        <label>name（小写/数字/下划线）<input id="provider-name" required maxlength="60" placeholder="openrouter"></label>
-        <label>base_url（可留空）<input id="provider-base-url" maxlength="300" placeholder="api.example.com/v1"></label>
+        <label>供应商名称（小写/数字/下划线）<input id="provider-name" required maxlength="60" placeholder="myprovider"></label>
+        <label>Base URL（OpenAI 兼容，可留空）<input id="provider-base-url" maxlength="300" placeholder="https&#58;//api.example.com/v1"></label>
         <label hidden>proxy<input id="provider-proxy" maxlength="300"></label>
-        <label>API 密钥（留空保留原值）<input id="provider-api-key" type="password" autocomplete="new-password" maxlength="8192"></label>
-        <label>模型（每行：模型ID,输入单价,输出单价；元/百万 tokens）<textarea id="provider-models" rows="4" placeholder="my-model,1.5,6&#10;embedding-model,0.5,0,embedding"></textarea></label>
+        <label>API Key（留空保留原值）<input id="provider-api-key" type="password" autocomplete="new-password" maxlength="8192"></label>
+        <label>协议<select id="provider-protocol" disabled><option selected>OpenAI 兼容（默认）</option></select></label>
+        <label>候选模型（留空可由一键拉取填充；格式：模型ID,输入单价,输出单价）<textarea id="provider-models" rows="4" placeholder="my-model,1.5,6&#10;embedding-model,0.5,0,embedding"></textarea></label>
         <label>启用<select id="provider-active"><option value="true">是</option><option value="false">否</option></select></label>
         <label>变更原因（必填）<input id="provider-reason" required maxlength="500"></label>
         <button type="submit">保存供应商</button>
+        <button type="button" class="ghost" id="provider-save-discover">保存并一键拉取模型</button>
       </form>
       <p class="hint" id="provider-secret-hint">密钥仅支持 HTTPS 或本机提交；服务器加密保存、不回显。单价按合同填写；留空显示未计价，不冒充免费。</p>
       <div id="provider-notice" class="notice warn"></div>

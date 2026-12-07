@@ -550,8 +550,12 @@ function createAdminServer(options = {}) {
     await refreshLlmRegistry(session);
     const rows = await store.providers.list(session.accessToken);
     return json(res, 200, {
-      providers: (Array.isArray(rows) ? rows : []).map(row => ({ ...row, ...providerSettings.publicView(row.name) })),
-      writable: config.modelConfigWritable,
+      providers: (Array.isArray(rows) ? rows : []).map(row => {
+        const view = providerSettings.publicView(row.name);
+        return { ...row, ...view, models: view.models.length ? view.models : (row.models || []) };
+      }),
+      writable: true,
+      model_config_writable: config.modelConfigWritable,
       credential_writable: credentialWritable(req),
       note: 'providers 来自 llm_provider_registry（p3_get_provider_registry）。'
         + '密钥加密保存在服务器受限文件，仅返回配置状态，也支持环境变量；'
@@ -572,13 +576,12 @@ function createAdminServer(options = {}) {
     if (baseUrl && baseUrl.length > 300) return json(res, 400, { error: 'bad_request', message: 'base_url 过长（≤300）' });
     if (proxy && proxy.length > 300) return json(res, 400, { error: 'bad_request', message: 'proxy 过长（≤300）' });
     if (!reason) return json(res, 400, { error: 'bad_request', message: '必须填写变更原因（1-500 字）' });
-    if (!config.modelConfigWritable) {
-      return json(res, 403, {
-        error: 'model_config_readonly',
-        message: '模型配置写回未开启（ADMIN_MODEL_CONFIG_WRITABLE != 1）',
-      });
-    }
-    if (require('../llm/config.cjs').PROVIDERS[name]) return json(res, 409, { error: 'existing_provider_protected', message: '原有供应商配置受保护；请使用新的供应商标识注册，不会覆盖原有密钥、地址或模型' });
+    // 注册中转站只写 llm_provider_registry 与本机凭据文件，不改用途路由，
+    // 因此不受 ADMIN_MODEL_CONFIG_WRITABLE 约束；改路由仍走 /api/model-config 那道门。
+    const registered = await store.providers.list(session.accessToken);
+    const alreadyRegistered = (Array.isArray(registered) ? registered : []).some(row => row && row.name === name);
+    const managed = providerSettings.publicView(name).managed === true;
+    if ((require('../llm/config.cjs').PROVIDERS[name] || alreadyRegistered) && !managed) return json(res, 409, { error: 'existing_provider_protected', message: '该供应商在接入新供应商功能之前已存在，按只读保护处理；不会修改其密钥、地址、模型或原有路由' });
     const apiKey = body.api_key;
     if (apiKey !== undefined && (typeof apiKey !== 'string' || apiKey.length > 8192 || Array.from(apiKey).some(c => c.charCodeAt(0) < 32))) return json(res, 400, { error: 'bad_request', message: '密钥格式不合法' });
     if (apiKey && !credentialWritable(req)) return json(res, 403, { error: 'https_required', message: '请使用 HTTPS 或本机回环地址更新密钥，禁止在公网 HTTP 上传输密钥' });
@@ -588,7 +591,7 @@ function createAdminServer(options = {}) {
         if ((target.protocol !== 'https:' && !(target.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname))) || target.username || target.password || target.search || target.hash) throw new Error();
       } catch { return json(res, 400, { error: 'bad_request', message: '服务地址须为 HTTPS（本机可用 HTTP），且不能含密钥、查询参数或片段' }); }
     }
-    if (body.models !== undefined && (!Array.isArray(body.models) || body.models.length > 100 || body.models.some(m => !m || typeof m.id !== 'string' || !m.id.trim() || m.id.length > 120 || (m.kind && !['chat', 'embedding'].includes(m.kind)) || ['input_cny_per_million', 'output_cny_per_million'].some(k => m[k] !== undefined && m[k] !== null && m[k] !== '' && (typeof m[k] === 'boolean' || !Number.isFinite(Number(m[k])) || Number(m[k]) < 0 || Number(m[k]) > 1000000))))) return json(res, 400, { error: 'bad_request', message: '模型列表或单价不合法' });
+    if (body.models !== undefined && (!Array.isArray(body.models) || body.models.length > 300 || body.models.some(m => !m || typeof m.id !== 'string' || !m.id.trim() || m.id.length > 120 || (m.kind && !['chat', 'embedding', 'unknown'].includes(m.kind)) || ['input_cny_per_million', 'output_cny_per_million'].some(k => m[k] !== undefined && m[k] !== null && m[k] !== '' && (typeof m[k] === 'boolean' || !Number.isFinite(Number(m[k])) || Number(m[k]) < 0 || Number(m[k]) > 1000000))))) return json(res, 400, { error: 'bad_request', message: '模型列表或单价不合法' });
     if (body.models && (new Set(body.models.map(m => m.id.trim())).size !== body.models.length || body.models.some(m => /[\x00-\x1f]/.test(m.id)))) return json(res, 400, { error: 'bad_request', message: '模型标识不能重复或含控制字符' });
     const isActive = body.is_active === undefined ? true : Boolean(body.is_active);
     const result = await store.providers.set(session.accessToken, {
@@ -598,10 +601,47 @@ function createAdminServer(options = {}) {
       isActive,
       reason,
     });
-    if (apiKey || body.models !== undefined) providerSettings.save(name, { apiKey: apiKey || undefined, models: body.models });
+    try {
+      providerSettings.save(name, { apiKey: apiKey || undefined, models: body.models, managed: true });
+    } catch (error) {
+      return json(res, 400, { error: 'bad_request', message: '密钥或候选模型保存失败，原配置未被替换' });
+    }
+    let discovery = null;
+    if (body.discover === true) {
+      try {
+        await refreshLlmRegistry(session);
+        const probe = await llm.probe(name, { kind: 'models' });
+        if (probe.ok) {
+          const priceById = new Map((providerSettings.publicView(name).models || []).map(row => [row.id, row]));
+          const candidates = (Array.isArray(probe.catalog) ? probe.catalog : []).slice(0, 300).map(row => {
+            const previous = priceById.get(row.id);
+            return {
+              id: row.id,
+              kind: row.kind,
+              input_cny_per_million: previous ? previous.input_cny_per_million : null,
+              output_cny_per_million: previous ? previous.output_cny_per_million : null
+            };
+          });
+          providerSettings.save(name, { models: candidates, managed: true });
+          discovery = {
+            ok: true,
+            count: probe.count,
+            models: candidates.map(row => row.id),
+            kinds: Object.fromEntries(candidates.map(row => [row.id, row.kind])),
+            blacklist: probe.blacklist || [],
+            note: probe.note || '仅候选，不改变原有模型和用途路由'
+          };
+        } else {
+          discovery = { ok: false, kind: probe.kind || 'error', status: probe.status || null, message: probe.message || '未能拉取模型列表' };
+        }
+      } catch (error) {
+        discovery = { ok: false, kind: 'internal', message: '拉取模型失败，供应商已保存但候选列表未写入' };
+      }
+    }
     return json(res, 200, {
       ok: true,
       result,
+      discovery,
       note: '供应商已保存；密钥不回显。请到模型配置为用途选择模型，不会自动切换任何现有模型或用途路由。',
     });
   }

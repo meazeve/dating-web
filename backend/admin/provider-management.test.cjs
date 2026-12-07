@@ -94,13 +94,13 @@ test('ledger sink sends RPC contract and fails without exposing keys or upstream
   await assert.rejects(failed(tracker.entries()[0]), error => error.code === 'LLM_LEDGER_WRITE_FAILED' && !error.message.includes('private'));
 });
 
-async function adminFixture(t) {
+async function adminFixture(t, options = {}) {
   const base = fixture(t);
   const store = createFakeStore();
-  const config = makeConfig();
+  const config = makeConfig(options.config || {});
   const sessions = createSessionStore({ ttlMs: config.sessionTtlMs });
   const session = sessions.create({ userId: IDS.OPS_ID, email: 'ops@example.com', accessToken: 'token-for-' + IDS.OPS_ID, roles: ['ops'] });
-  const server = createAdminServer({ env: base.env, config, store, sessions, authClient: createFakeAuthClient(), providerSettings: base.settings });
+  const server = createAdminServer({ env: base.env, config, store, sessions, authClient: createFakeAuthClient(), providerSettings: base.settings, fetchImpl: options.fetchImpl });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const url = 'http://127.0.0.1:' + server.address().port + '/' + config.opsPath;
@@ -139,6 +139,91 @@ test('registering a new provider preserves every original model configuration ro
   assert.deepEqual(store.state.modelConfig, before);
 });
 
+test('a relay registered before this feature stays read-only and cannot be overwritten', async t => {
+  const { call, settings, store } = await adminFixture(t);
+  const legacy = { name: 'legacy_relay', base_url: 'https://legacy.example/v1', proxy: null, is_active: true, updated_by: IDS.OPS_ID, created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z' };
+  store.state.providers.push(structuredClone(legacy));
+  const before = structuredClone(store.state.modelConfig);
+  const blocked = await call('/api/providers', { name: 'legacy_relay', base_url: 'https://replacement.example/v1', api_key: 'fixture-only', models: [model], reason: 'fixture' });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.data.error, 'existing_provider_protected');
+  assert.deepEqual(store.state.providers[0], legacy);
+  assert.equal(settings.publicView('legacy_relay').credential_configured, false);
+  assert.equal(settings.publicView('legacy_relay').managed, false);
+  const listed = await call('/api/providers');
+  assert.equal(listed.data.providers[0].managed, false);
+  assert.equal(listed.data.providers[0].base_url, legacy.base_url);
+  const created = await call('/api/providers', { name: 'fresh_relay', base_url: registry[0].base_url, api_key: 'fixture-only-key', reason: 'fixture' });
+  assert.equal(created.status, 200);
+  const edited = await call('/api/providers', { name: 'fresh_relay', base_url: registry[0].base_url, models: [model], reason: 'fixture' });
+  assert.equal(edited.status, 200);
+  assert.equal(settings.publicView('fresh_relay').managed, true);
+  assert.equal(settings.publicView('fresh_relay').credential_configured, true);
+  assert.equal(settings.publicView('fresh_relay').models[0].id, model.id);
+  assert.deepEqual(store.state.providers[0], legacy);
+  assert.deepEqual(store.state.modelConfig, before);
+});
+
+test('provider registration ignores the model-config write flag; route writes stay gated', async t => {
+  const { call, settings, store } = await adminFixture(t, { config: { modelConfigWritable: false } });
+  const before = structuredClone(store.state.modelConfig);
+  const created = await call('/api/providers', { name: 'relay_no_flag', base_url: registry[0].base_url, api_key: 'fixture-only-key', models: [model], reason: 'fixture' });
+  assert.equal(created.status, 200);
+  assert.equal(settings.publicView('relay_no_flag').credential_configured, true);
+  const list = await call('/api/providers');
+  assert.equal(list.data.writable, true);
+  assert.equal(list.data.model_config_writable, false);
+  assert.deepEqual(store.state.modelConfig, before);
+  const route = await call('/api/model-config', { purpose: 'extract', provider: 'relay_no_flag', model: model.id, reason: 'fixture' });
+  assert.equal(route.status, 403);
+  assert.equal(route.data.error, 'model_config_readonly');
+  assert.deepEqual(store.state.modelConfig, before);
+});
+
+test('one-click discovery registers an OpenAI-compatible supplier and keeps only candidate models', async t => {
+  const requests = [];
+  const fetchImpl = async (url, options) => {
+    requests.push({ url: String(url), authorization: options.headers.Authorization });
+    return new Response(JSON.stringify({ data: [
+      { id: 'candidate-chat', owned_by: 'acme', type: 'chat' },
+      { id: 'claude-3-5-sonnet', owned_by: 'anthropic' },
+      { id: 'candidate-embed', type: 'embedding' }
+    ] }), { headers: { 'content-type': 'application/json' } });
+  };
+  const { call, settings, store } = await adminFixture(t, { fetchImpl });
+  const before = structuredClone(store.state.modelConfig);
+  const secret = crypto.randomBytes(16).toString('hex');
+  const saved = await call('/api/providers', {
+    name: 'newcomer', base_url: 'https://newcomer.example/v1', api_key: secret,
+    models: [], discover: true, reason: '接入新供应商'
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.discovery.ok, true);
+  assert.deepEqual(saved.data.discovery.models.sort(), ['candidate-chat', 'candidate-embed']);
+  assert.equal(JSON.stringify(saved).includes(secret), false);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://newcomer.example/v1/models');
+  assert.equal(requests[0].authorization, 'Bearer ' + secret);
+  assert.deepEqual(settings.publicView('newcomer').models.map(m => m.id).sort(), ['candidate-chat', 'candidate-embed']);
+  assert.deepEqual(store.state.modelConfig, before);
+});
+
+test('discovery failure keeps the saved supplier without touching model configuration', async t => {
+  const fetchImpl = async () => new Response('{"error":"unauthorized"}', { status: 401 });
+  const { call, settings, store } = await adminFixture(t, { fetchImpl });
+  const before = structuredClone(store.state.modelConfig);
+  const saved = await call('/api/providers', {
+    name: 'newcomer', base_url: 'https://newcomer.example/v1', api_key: 'fixture-key',
+    models: [{ id: 'manual-chat', input_cny_per_million: 1, output_cny_per_million: 2, kind: 'chat' }],
+    discover: true, reason: '接入新供应商'
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.discovery.ok, false);
+  assert.equal(saved.data.discovery.kind, 'client_error');
+  assert.deepEqual(settings.publicView('newcomer').models.map(m => m.id), ['manual-chat']);
+  assert.deepEqual(store.state.modelConfig, before);
+});
+
 test('provider write requires CSRF; non-TLS public host cannot upload secrets', async t => {
   const { call, settings } = await adminFixture(t);
   const body = { name: 'custom', api_key: 'fixture-secret', base_url: registry[0].base_url, models: [model], reason: 'fixture' };
@@ -163,5 +248,9 @@ test('new-provider settings cannot change original credentials, routes or fallba
   assert.deepEqual(Object.keys(after.providers).sort(), ['zhipu', 'tokenhub', 'amd', 'tokenhub2', 'tokenhub3'].sort());
   for (const name of Object.keys(after.providers)) assert.throws(() => settings.save(name, { apiKey: 'replacement' }), /protected/);
   assert.deepEqual(settings.mergeEnv(env).ZHIPU_API_KEY, env.ZHIPU_API_KEY);
+  env.LLM_API_KEY_LEGACY = 'fixture-legacy-env-key';
+  settings.save('legacy', { apiKey: 'fixture-should-not-win', managed: true });
+  assert.equal(settings.mergeEnv(env).LLM_API_KEY_LEGACY, 'fixture-legacy-env-key');
+  delete env.LLM_API_KEY_LEGACY;
   assert.deepEqual(loadConfig(env), before);
 });
