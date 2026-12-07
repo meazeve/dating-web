@@ -122,8 +122,10 @@ body {
   display: none;
 }
 
-/* ---------- 4. 内容区：整页滚动，不再是内部滚动容器 ---------- */
-.phone[data-screen] > .phone-content {
+/* ---------- 4. 内容区：整页滚动，不再是内部滚动容器 ----------
+ * 真实 DOM 是 .phone > .site-main > .phone-content，必须用后代选择器；
+ * 用 ">" 匹配不到，内容区会退回内部滚动，iOS 上整页滑不动。 */
+.phone[data-screen] .phone-content:not(.login-content) {
   flex: 1;
   width: 100%;
   max-width: none;
@@ -139,7 +141,7 @@ body {
   box-shadow: none;
 }
 
-.phone[data-screen] > .phone-content::-webkit-scrollbar {
+.phone[data-screen] .phone-content:not(.login-content)::-webkit-scrollbar {
   display: auto;
 }
 
@@ -311,7 +313,7 @@ body {
   }
 
   /* 桌面端内容铺满剩余宽度，不收窄、不居中 */
-  .phone[data-screen] > .phone-content {
+  .phone[data-screen] .phone-content:not(.login-content) {
     width: 100%;
     max-width: none;
     margin: 0;

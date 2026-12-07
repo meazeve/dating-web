@@ -1,5 +1,6 @@
-/* Keep the personal page focused on the person and four useful destinations. */
-.phone[data-screen="me"] > .phone-content {
+/* Keep the personal page focused on the person and four useful destinations.
+   .site-main 在 .phone 与 .phone-content 之间，必须用后代选择器。 */
+.phone[data-screen="me"] .phone-content {
   padding: 14px 18px 24px;
   background: #FBF6FC;
 }
