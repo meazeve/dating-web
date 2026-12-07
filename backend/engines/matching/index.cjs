@@ -12,6 +12,8 @@
  * 失败语义（写死，测试覆盖）：
  *   - 对话失败/超时：match 留在 `pending_dialogue`，counts.dialoguesFailed +1，等待重跑重试；
  *     不伪造 verdict、不发布。
+ *   - 分身未双向同意：match 置终态 `declined`（close_reason=dialogue_no_mutual_consent），
+ *     不发布、不通知；两人随即可与别人配对，该对不再重跑。
  *   - 仓储抛错：run 记录置 `failed` 并写 error（脱敏），异常继续向上抛给 API 层。
  */
 
@@ -228,8 +230,17 @@ function createMatchingEngine(options = {}) {
       }
 
       const blockedPairs = await precomputeBlocked(eligible);
+      // 已成对（无论终态与否）的两人不再进贪心：否则会有一人把唯一名额耗在建不出来的配对上，
+      // 表现为「点了开始匹配却什么都没有」。commit 时的 findExistingPair 仍是兜底。
+      if (typeof repos.matching.listExistingPairKeys === 'function') {
+        try {
+          for (const key of await repos.matching.listExistingPairKeys({ limit: 1000 })) blockedPairs.add(key);
+        } catch (error) {
+          logger.warn('matching.pair_keys_error', { code: error && error.code });
+        }
+      }
       const gateOpts = gateOptions();
-      const hasExistingMatch = () => false; // 已有非终态 match 的用户已在上面被排除；成对去重在 commit 时复核
+      const hasExistingMatch = () => false; // 已有非终态 match 的用户已在上面被排除；成对去重在贪心前 + commit 时各复核一次
 
       const candidatesResult = buildCandidateLists({
         profiles: eligible,
@@ -356,12 +367,13 @@ function createMatchingEngine(options = {}) {
           continue;
         }
 
-        // 双方分身都同意才算真的匹配成功；否则不发布、不通知、不生成总结。
+        // 双方分身都同意才算真的匹配成功；否则这配对到此为止。
+        // 必须是终态：pending_dialogue 属于「进行中」，会把两人整周锁死在这个看不见的 match 上。
         if (!mutualConsent(dialogueResult)) {
           counts.dialoguesNoConsent += 1;
           await repos.matching.updateMatchStatus({
             matchId,
-            status: MATCH_STATUSES.PENDING_DIALOGUE,
+            status: MATCH_STATUSES.DECLINED,
             reason: 'dialogue_no_mutual_consent'
           });
           continue;
@@ -968,11 +980,13 @@ function createMatchingEngine(options = {}) {
       if (noConsent) counts.dialoguesNoConsent += 1;
       const status = (dialogueDone && !noConsent) || (!canRun && !requireDialogue)
         ? MATCH_STATUSES.AWAITING_DECISION
-        : MATCH_STATUSES.PENDING_DIALOGUE;
+        : noConsent
+          ? MATCH_STATUSES.DECLINED
+          : MATCH_STATUSES.PENDING_DIALOGUE;
       const decisionDueAt = new Date(atDate.getTime() + ttlHours * 3600 * 1000).toISOString();
       const reason = status === MATCH_STATUSES.PENDING_DIALOGUE
-        ? (noConsent ? 'dialogue_no_mutual_consent' : 'dialogue_pending')
-        : null;
+        ? 'dialogue_pending'
+        : noConsent ? 'dialogue_no_mutual_consent' : null;
 
       if (!dryRun && repos && typeof repos.matching.updateMatchStatus === 'function' && created) {
         await repos.matching.updateMatchStatus({

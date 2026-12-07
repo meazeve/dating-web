@@ -150,6 +150,11 @@ function createFakeRepositories(seed = {}) {
           .sort((left, right) => (left.created_at < right.created_at ? 1 : -1));
         return active.length ? clone(active[0]) : null;
       },
+      async listExistingPairKeys() {
+        return [...matches.values()]
+          .filter(match => match.user_a && match.user_b)
+          .map(match => (match.user_a < match.user_b ? `${match.user_a}|${match.user_b}` : `${match.user_b}|${match.user_a}`));
+      },
       async updateMatchStatus({ matchId, status, reason, decisionDueAt }) {
         const match = matches.get(matchId);
         if (!match) throw new Error('match not found');

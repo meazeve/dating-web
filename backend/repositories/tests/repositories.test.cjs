@@ -10,6 +10,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createRepositories, RepositoryError } = require('../index.cjs');
+const { LIMITS } = require('../../core/constants.cjs');
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -526,7 +527,8 @@ test('consents：同一 user+type 只有最新一条有效，历史保留', asyn
 test('config：公开配置白名单，不含准入阈值', async () => {
   const { repos } = makeRepos();
   const publicConfig = await repos.config.getPublic();
-  assert.equal(publicConfig.matchingWeeklyQuota.count, 1);
+  // 配额数值由 LIMITS 单一来源负责（2026-12-07 定为 9/周），这里只验公开配置会跟随默认值
+  assert.equal(publicConfig.matchingWeeklyQuota.count, LIMITS.MATCH_WEEKLY_QUOTA);
   assert.equal(Object.prototype.hasOwnProperty.call(publicConfig, 'onboardingAdmissionMinAnswered'), false);
   assert.equal(await repos.config.get('onboarding.admission_min_answered').then((v) => v.min), 5);
 });

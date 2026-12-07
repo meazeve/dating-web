@@ -183,7 +183,7 @@ test('对话成功：发布为 awaiting_decision，写 decision_due_at 并通知
   assert.equal(repos.state.notifications.filter(item => item.type === 'decision_needed').length, 2);
 });
 
-test('分身未双向同意：不发布、不通知，留 pending_dialogue 并计入 dialoguesNoConsent', async () => {
+test('分身未双向同意：置终态 declined、不发布不通知，且不占住两人的本周名额', async () => {
   const noConsentDialogue = {
     async runPair() {
       return {
@@ -200,9 +200,12 @@ test('分身未双向同意：不发布、不通知，留 pending_dialogue 并�
   assert.equal(result.counts.matchesPublished, 0);
   assert.equal(result.counts.dialoguesNoConsent, 1);
   const match = [...repos.state.matches.values()][0];
-  assert.equal(match.status, 'pending_dialogue');
+  assert.equal(match.status, 'declined');
   assert.equal(match.status_reason, 'dialogue_no_mutual_consent');
   assert.equal(repos.state.notifications.length, 0);
+  // 关键：两人都没有被这个「看不见的 match」锁住，本周还能继续配
+  assert.equal(await engine.getCurrent({ userId: match.user_a }), null);
+  assert.equal(await engine.getCurrent({ userId: match.user_b }), null);
 });
 
 test('decide：双方 accept → mutual_yes；重复提交幂等；decline → declined', async () => {
@@ -283,6 +286,27 @@ test('scope=user 只给指定用户配对；limit 越界报 422 语义', async (
   await assert.rejects(() => engine.run({ scope: 'user' }), error => error.code === 'VALIDATION_ERROR');
   await assert.rejects(() => engine.run({ limit: 999 }), error => error.code === 'VALIDATION_ERROR');
   await assert.rejects(() => engine.run({ scope: 'nobody' }), error => error.code === 'VALIDATION_ERROR');
+});
+
+test('已成对的两人在贪心前就排除：名额让给下一个候选，不再「点了却什么都没跑」', async () => {
+  const { repos, engine } = buildEngine([person('f1', 'female'), person('m1', 'male'), person('m2', 'male')]);
+  // f1 × m1 上周已经配过（终态），本周 f1 再点不应该把名额耗在这对上
+  repos.state.matches.set('old-1', {
+    id: 'old-1',
+    user_a: 'f1',
+    user_b: 'm1',
+    status: 'declined',
+    score: 0.6,
+    reasons: [],
+    criteria: {},
+    published_at: '2026-11-30T02:00:00.000Z',
+    created_at: '2026-11-30T02:00:00.000Z'
+  });
+
+  const result = await engine.run({ scope: 'user', userId: 'f1' });
+  assert.equal(result.counts.matchesPublished, 1);
+  const fresh = [...repos.state.matches.values()].find(match => match.id !== 'old-1');
+  assert.deepEqual([fresh.user_a, fresh.user_b].sort(), ['f1', 'm2']);
 });
 
 test('isoWeekStart 固定为周一 00:00Z', () => {

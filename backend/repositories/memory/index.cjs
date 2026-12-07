@@ -902,6 +902,14 @@ function createMemoryRepositories(deps) {
       return clone(active[0] || null);
     },
 
+    async listExistingPairKeys({ limit } = {}) {
+      const size = Math.min(Math.max(Number(limit) || 1000, 1), 1000);
+      return [...db.matches.values()]
+        .sort((x, y) => (x.createdAt < y.createdAt ? 1 : x.createdAt > y.createdAt ? -1 : 0))
+        .slice(0, size)
+        .map((m) => (m.userA < m.userB ? `${m.userA}|${m.userB}` : `${m.userB}|${m.userA}`));
+    },
+
     async updateMatchStatus({ matchId, status, reason } = {}) {
       requireUuid(matchId, 'matchId');
       requireOneOf(status, constants.MATCH_STATUS_LIST, 'status');

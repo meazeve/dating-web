@@ -1328,6 +1328,18 @@ function createSupabaseRepositories(deps) {
       return map.match(row);
     },
 
+    // 贪心之前先排除「已成对」的两人，避免把唯一名额耗在建不出来的配对上。
+    // 只取最近 1000 条：漏掉的旧对在 commit 时仍会被 findExistingPair 兜住，不会重复建 match。
+    async listExistingPairKeys({ limit } = {}) {
+      const size = Math.min(Math.max(Number(limit) || 1000, 1), 1000);
+      const rows = await rest('GET', '/mvp_match', {
+        query: { select: 'user_a,user_b', order: 'created_at.desc', limit: size }
+      });
+      return (rows || [])
+        .filter(row => row && row.user_a && row.user_b)
+        .map(row => (row.user_a < row.user_b ? `${row.user_a}|${row.user_b}` : `${row.user_b}|${row.user_a}`));
+    },
+
     async updateMatchStatus({ matchId, status, reason } = {}) {
       requireUuid(matchId, 'matchId');
       requireOneOf(status, constants.MATCH_STATUS_LIST, 'status');
