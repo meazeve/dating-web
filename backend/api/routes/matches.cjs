@@ -158,6 +158,63 @@ async function getOptIn(ctx) {
   };
 }
 
+/**
+ * 点「开始匹配」= 立刻为自己跑一次 scope=user 匹配（产品确认 2026-12-07）。
+ * 引擎里要跑 AI 分身对话（几十秒起），所以放后台执行，不阻塞本次响应；
+ * 结果由前端轮询 /api/matches/current 与通知承接。
+ * 冷却只防「重复点击刷 matching_run」，不做跨进程保证（单进程部署）。
+ */
+const SELF_RUN_COOLDOWN_MS = 60 * 1000;
+const selfRunAt = new Map();
+
+function pruneSelfRuns(nowMs) {
+  if (selfRunAt.size < 1000) return;
+  for (const [userId, at] of selfRunAt) {
+    if (nowMs - at >= SELF_RUN_COOLDOWN_MS) selfRunAt.delete(userId);
+  }
+}
+
+function scheduleSelfMatchRun(ctx) {
+  const engine = ctx.engines && ctx.engines.matching;
+  if (!engine || typeof engine.run !== 'function') {
+    return { triggered: false, reason: 'engine_unavailable' };
+  }
+  const nowMs = typeof ctx.clock === 'function' ? ctx.clock().getTime() : Date.now();
+  const last = selfRunAt.get(ctx.userId);
+  if (last !== undefined && nowMs - last < SELF_RUN_COOLDOWN_MS) {
+    return { triggered: false, reason: 'cooldown', retryAfterMs: SELF_RUN_COOLDOWN_MS - (nowMs - last) };
+  }
+  selfRunAt.set(ctx.userId, nowMs);
+  pruneSelfRuns(nowMs);
+  setImmediate(() => {
+    engine.run({
+      scope: 'user',
+      userId: ctx.userId,
+      limit: 50,
+      requestedBy: ctx.userId,
+      requestId: ctx.requestId
+    }).then(result => {
+      if (ctx.logger && ctx.logger.info) {
+        ctx.logger.info('matching.self_run_finished', {
+          userId: ctx.userId,
+          runId: result && result.runId,
+          published: result && result.counts ? result.counts.matchesPublished : null
+        });
+      }
+    }).catch(error => {
+      selfRunAt.delete(ctx.userId);
+      if (ctx.logger && ctx.logger.warn) {
+        ctx.logger.warn('matching.self_run_failed', {
+          userId: ctx.userId,
+          code: error && error.code,
+          message: error && error.message ? String(error.message).slice(0, 200) : undefined
+        });
+      }
+    });
+  });
+  return { triggered: true, reason: null };
+}
+
 async function optIn(ctx) {
   const eligibility = await computeEligibility(ctx);
   if (!eligibility.canMatch) {
@@ -180,6 +237,7 @@ async function optIn(ctx) {
   if (autoWeekly !== null && typeof ctx.repos.matching.setOptInPref === 'function') {
     pref = await ctx.repos.matching.setOptInPref({ userId: ctx.userId, autoWeekly });
   }
+  const run = scheduleSelfMatchRun(ctx);
   return {
     weekKey,
     optedIn: true,
@@ -187,7 +245,8 @@ async function optIn(ctx) {
     autoWeekly: autoWeekly !== null
       ? autoWeekly
       : null,
-    autoWeeklyUpdatedAt: pref ? pick(pref, 'updatedAt', 'updated_at') : null
+    autoWeeklyUpdatedAt: pref ? pick(pref, 'updatedAt', 'updated_at') : null,
+    matchRun: run
   };
 }
 

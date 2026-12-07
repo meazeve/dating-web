@@ -394,8 +394,8 @@
         <div class="row between"><strong>本周匹配</strong>${statusTag(statusText)}</div>
         <p class="small muted">${canMatch
           ? (optedIn
-            ? '你已报名本周匹配。匹配在每周一 00:00 自动运行，有合适的人会出现在这里。'
-            : '报名后才能进入本周匹配池；匹配在每周一 00:00 自动运行。')
+            ? '你已报名本周匹配。点「开始配对」会马上为你跑一次，之后每周一 00:00 重新报名。'
+            : '报名后才能进入本周匹配池；点「开始配对」会立刻跑一次匹配。')
           : esc(ADMISSION_TEXT[eligibility.reason] || eligibility.reason || '资料或授权还不完整')}</p>
         ${canMatch ? `
         <div class="action-pair">
@@ -433,12 +433,14 @@
     </section>`;
   }
 
-  /* 本周报名 + 自动报名偏好（产品决策：每周一 00:00 清空，重新报名） */
+  /* 本周报名 + 自动报名偏好（产品决策：每周一 00:00 清空，重新报名）
+     报名成功后服务端会立刻为该用户跑一次 scope=user 匹配（后台执行）。 */
   async function doOptIn(btn, autoWeekly) {
     if (btn) btn.disabled = true;
     try {
-      await API.optIn(autoWeekly);
-      toast('已报名本周匹配');
+      const result = await API.optIn(autoWeekly);
+      const runTriggered = Boolean(result && result.matchRun && result.matchRun.triggered);
+      toast(runTriggered ? '已报名，正在为你配对' : '已报名本周匹配');
       RS.status.optin = 'idle';
       RS.error.optin = null;
       invalidateHome();
@@ -447,7 +449,7 @@
         load('home', FETCHERS.home, { force: true, silent: true })
       ]);
       render();
-      return true;
+      return runTriggered ? { ok: true, runTriggered: true } : true;
     } catch (err) {
       toastError(errText(err), err);
       return false;
@@ -472,6 +474,10 @@
           /* 用户主动进入匹配页：清掉上一轮的轮询用尽标记，重新看一次结果 */
           watchMatch.exhausted = false;
           watchMatch.attempts = 0;
+          /* 报名已触发后台匹配：双分身对话要几十秒到几分钟，轮询窗口跟着放宽 */
+          const justRan = ok === true ? false : Boolean(ok.runTriggered);
+          watchMatch.maxAttempts = justRan ? 40 : 3;
+          watchMatch.intervalMs = justRan ? 5000 : 4000;
           openScreen('matching');
         }
       };
@@ -597,8 +603,8 @@
       <header class="matching-heading"><h1>还没有<br>新的匹配结果</h1></header>
       <div class="soft-card stack-sm">
         <div class="row between"><strong class="small">当前状态</strong>${statusTag('等待中')}</div>
-        <p class="small muted">匹配按周期在后台运行。有合适的人时，结果会出现在这里，也会发通知给你。</p>
-        <p class="tiny muted">已经刷新 3 次，暂时没有新结果。可以稍后再来看，或让运营/开发触发一次匹配。</p>
+        <p class="small muted">你的分身正在和候选人对话，有合适的人时结果会出现在这里，也会发通知给你。</p>
+        <p class="tiny muted">已刷新 ${watchMatch.maxAttempts || 3} 次，暂时没有新结果。可以稍后再来看，或回心动页再点一次「开始配对」。</p>
       </div>
       <button class="btn btn-primary" data-retry="currentMatch">再刷新一次</button>
       <button class="btn btn-outline" data-go="home">返回心动</button>
@@ -646,7 +652,7 @@
     }
     watchMatch.attempts = (watchMatch.attempts || 0) + 1;
     RS.status.currentMatch = 'ready';
-    if (watchMatch.attempts >= 3) {
+    if (watchMatch.attempts >= (watchMatch.maxAttempts || 3)) {
       /* 不假跳转成功页：停在匹配页展示真实「暂无匹配」状态与刷新/触发入口 */
       watchingMatch = false;
       watchMatch.exhausted = true;
@@ -655,7 +661,7 @@
       return;
     }
     render();
-    schedulePoll(watchMatch, 4000);
+    schedulePoll(watchMatch, watchMatch.intervalMs || 4000);
   }
 
   /* ---------- 匹配详情 ---------- */
