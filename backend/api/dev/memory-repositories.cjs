@@ -1447,7 +1447,7 @@ function createMemoryRepositories(opts) {
       const maxTurns = (await configApi.get('onboarding.max_turns')) || { max: 15 };
       const criteria = (await configApi.get('onboarding.min_criteria_answered')) || { min: 3, max: 5 };
       const cadence = (await configApi.get('matching.cadence')) || {};
-      const weeklyQuota = (await configApi.get('matching.weekly_quota')) || { count: 1 };
+      const weeklyQuota = (await configApi.get('matching.weekly_quota')) || PRODUCT_DEFAULTS['matching.weekly_quota'].value;
       const maleReview = (await configApi.get('matching.male_requires_review')) || { enabled: true };
       const proposalsMin = (await configApi.get('date.proposals_min')) || { min: 3 };
       const proposalsMax = (await configApi.get('date.proposals_max')) || { max: 5 };

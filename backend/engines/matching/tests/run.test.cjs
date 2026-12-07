@@ -120,7 +120,9 @@ test('skipped 原因：停用 / 男性待审核 / 封禁 / 周配额已满', asy
     person('m4', 'male')
   ];
   const { repos, engine } = buildEngine(profiles, {
-    bans: [{ user_id: 'm3', scope: 'matching', status: 'active' }]
+    bans: [{ user_id: 'm3', scope: 'matching', status: 'active' }],
+    // 显式钉住配额，测的是「到量即跳过」这条机制，不跟产品默认值联动
+    config: { 'matching.weekly_quota': { count: 1 } }
   });
   // 周配额：f4 本周已发布过一个终态 match
   repos.state.matches.set('seed-1', {

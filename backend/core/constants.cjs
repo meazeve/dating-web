@@ -411,7 +411,7 @@ const LIMITS = Object.freeze({
   DATE_DURATION_MAX_MINUTES: 240,
   DATE_LEAD_TIME_MIN_HOURS: 2,
   DECISION_TTL_HOURS: 72,
-  MATCH_WEEKLY_QUOTA: 1,
+  MATCH_WEEKLY_QUOTA: 9,
   CHECKIN_WINDOW_HOURS: 24,
   REPORT_DETAIL_MAX_CHARS: 2000,
   IDEMPOTENCY_TTL_HOURS: 24,
@@ -449,7 +449,7 @@ const PRODUCT_DEFAULTS = Object.freeze({
   }),
   'matching.weekly_quota': Object.freeze({
     value: Object.freeze({ count: LIMITS.MATCH_WEEKLY_QUOTA }),
-    description: '每用户每周最多发布的匹配数；MVP 先 1，Ditto 参考值为 3'
+    description: '每用户每周最多发布的匹配数；产品确认 2026-12-07 定为 9（同一时间仍只允许 1 个进行中的匹配）'
   }),
   'matching.male_requires_review': Object.freeze({
     value: Object.freeze({ enabled: true }),
