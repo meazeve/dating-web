@@ -38,6 +38,7 @@ function element(initial) {
 function loadRealFlow(options = {}) {
   const elements = options.elements || {};
   const state = options.state || { profile: {}, active: 'home', banner: null };
+  const confirmFn = options.confirm || (() => true);
   state.openScreenCalls = state.openScreenCalls || [];
   const window = {
     API: options.api || {},
@@ -60,6 +61,7 @@ function loadRealFlow(options = {}) {
     addEventListener() {},
     esc: escapeHtml,
     toast() {},
+    confirm: confirmFn,
     openScreen(target) {
       state.active = target;
       state.openScreenCalls.push(target);
@@ -112,7 +114,7 @@ function loadRealFlow(options = {}) {
       return intervalSeq;
     },
     clearInterval(id) { intervals.delete(id); },
-    confirm: options.confirm || (() => true)
+    confirm: confirmFn,
   };
   vm.runInNewContext(source, context, { filename: 'real-flow.js' });
   return {
@@ -611,6 +613,11 @@ test('对话记录：列表合并资料收集与配对提问，回复区只给�
         updatedAt: '2026-12-07T10:00:00Z',
         lastMessage: { role: 'agent', content: '对方问到「老家」，我这边没有你的真实信息。' }
       },
+      {
+        id: 't-2', kind: 'match', title: '和小 C匹配时，分身想问你', status: 'open', pendingReply: true,
+        updatedAt: '2026-12-07T09:00:00Z',
+        lastMessage: { role: 'agent', content: '对方问到「过去的感情经历」' }
+      },
       { id: 's-1', kind: 'onboarding', title: '资料收集', status: 'closed', updatedAt: null, lastMessage: null }
     ]
   };
@@ -620,6 +627,23 @@ test('对话记录：列表合并资料收集与配对提问，回复区只给�
   assert.match(listHtml, /data-open-thread="t-1"/);
   assert.match(listHtml, /对方问到「老家」/);
   assert.match(listHtml, /可以回复/);
+  // 只被提问、没回复过的线程不进记录；资料收集不是配对线程，不给删除
+  assert.ok(!/data-open-thread="t-2"/.test(listHtml));
+  assert.ok(!/过去的感情经历/.test(listHtml));
+  assert.match(listHtml, /data-delete-thread="t-1"/);
+  assert.match(listHtml, /批量删除/);
+  assert.ok(!/data-delete-thread="s-1"/.test(listHtml));
+
+  // 只有待回复的提问时，列表为空但提示区分「还没回过分身」
+  window.RealState.data.agentThreads = {
+    items: [
+      { id: 't-9', kind: 'match', title: '和小 D匹配时，分身想问你', status: 'open', pendingReply: true,
+        updatedAt: '2026-12-07T09:00:00Z', lastMessage: { role: 'agent', content: '对方问到「家庭」' } }
+    ]
+  };
+  const pendingOnlyHtml = harness.getScreen('agent-threads').html();
+  assert.match(pendingOnlyHtml, /还没有回复过的对话/);
+  assert.ok(!/批量删除/.test(pendingOnlyHtml));
 
   window.RealState.status.agentThread = 'ready';
   window.RealState.data.agentThread = {
@@ -641,6 +665,68 @@ test('对话记录：列表合并资料收集与配对提问，回复区只给�
   const readonlyHtml = harness.getScreen('agent-thread').html();
   assert.ok(!/id="at-input"/.test(readonlyHtml));
   assert.match(readonlyHtml, /只读/);
+});
+
+test('对话记录：单删确认后调删除接口并刷新，批量删除勾选后整批提交', async () => {
+  const deleted = [];
+  const batchDeleted = [];
+  const delBtn = element({ dataset: { deleteThread: 't-1' }, disabled: false });
+  const boxes = [{ checked: false, dataset: { threadSelect: 't-1' } }];
+  const elements = {
+    'thread-manage-toggle': element(),
+    'thread-select-all': element(),
+    'thread-delete-selected': element({ disabled: true })
+  };
+  const harness = loadRealFlow({
+    elements,
+    screens: [
+      { id: 'home', html: () => 'home' },
+      { id: 'agent-threads', html: () => '' }
+    ],
+    querySelectorAll(selector) {
+      if (selector === '[data-thread-select]') return boxes;
+      if (selector === '[data-delete-thread]') return [delBtn];
+      return [];
+    },
+    api: {
+      deleteAgentThread: async id => { deleted.push(id); },
+      deleteAgentThreads: async ids => { batchDeleted.push(ids); return { removed: ids.length }; }
+    }
+  });
+  const { window, state } = harness;
+  const readyItems = () => ({
+    items: [
+      {
+        id: 't-1', kind: 'match', title: '和小 B匹配时，分身想问你', status: 'open',
+        updatedAt: '2026-12-07T10:00:00Z',
+        lastMessage: { role: 'owner', content: '老家在苏州' }
+      },
+      { id: 's-1', kind: 'onboarding', title: '资料收集', status: 'closed', updatedAt: null, lastMessage: null }
+    ]
+  });
+  window.RealState.status.agentThreads = 'ready';
+  window.RealState.data.agentThreads = readyItems();
+
+  // 单条删除：确认后调接口，删除完成回到列表并清缓存重拉
+  window.ScreenHooks['agent-threads']();
+  await delBtn.onclick({ stopPropagation() {} });
+  assert.deepEqual(deleted, ['t-1']);
+  assert.equal(window.RealState.status.agentThreads, 'idle');
+  assert.ok(state.openScreenCalls.includes('agent-threads'));
+
+  // 进入批量模式，全选后整批删除
+  window.RealState.status.agentThreads = 'ready';
+  window.RealState.data.agentThreads = readyItems();
+  elements['thread-manage-toggle'].listeners.click();
+  window.ScreenHooks['agent-threads']();
+  elements['thread-select-all'].listeners.click();
+  assert.equal(boxes[0].checked, true);
+  await elements['thread-delete-selected'].listeners.click({
+    currentTarget: elements['thread-delete-selected']
+  });
+  // vm 沙箱里的数组原型和宿主不同，转成普通数组再比
+  assert.deepEqual(batchDeleted.map(list => Array.from(list)), [['t-1']]);
+  assert.equal(window.RealState.status.agentThreads, 'idle');
 });
 
 test('匹配详情：有配对提问线程时，心动→约会之间露出「你的分身想问你」卡片', () => {

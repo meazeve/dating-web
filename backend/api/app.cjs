@@ -109,6 +109,8 @@ const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/agent/threads', handler: agentRoutes.listThreads },
   { method: 'GET', path: '/api/agent/onboarding/:id', handler: agentRoutes.getOnboardingThread },
   { method: 'GET', path: '/api/agent/threads/:id', handler: agentRoutes.getThread },
+  { method: 'DELETE', path: '/api/agent/threads/:id', write: true, idempotent: true, handler: agentRoutes.deleteThread },
+  { method: 'DELETE', path: '/api/agent/threads', write: true, idempotent: true, handler: agentRoutes.deleteThreads },
   { method: 'POST', path: '/api/agent/threads/:id/messages', write: true, handler: agentRoutes.replyThread },
   { method: 'POST', path: '/api/agent/threads/:id/close', write: true, handler: agentRoutes.closeThread },
 

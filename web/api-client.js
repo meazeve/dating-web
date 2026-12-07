@@ -441,6 +441,12 @@
       closeAgentThread: function (id) {
         return client.post('/api/agent/threads/' + encodeURIComponent(id) + '/close', {});
       },
+      deleteAgentThread: function (id) {
+        return client.delete('/api/agent/threads/' + encodeURIComponent(id));
+      },
+      deleteAgentThreads: function (ids) {
+        return client.delete('/api/agent/threads', { ids: ids || [] });
+      },
 
       startOnboarding: function (forceNew, mode) {
         return client.post('/api/onboarding/sessions', { forceNew: !!forceNew, mode: mode || 'standard' });

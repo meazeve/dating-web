@@ -1348,8 +1348,10 @@ function createMemoryRepositories(opts) {
         .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
         .slice(0, size)
         .map(row => {
-          const last = agentThreadMessages.filter(message => message.threadId === row.id).slice(-1)[0] || null;
+          const messages = agentThreadMessages.filter(message => message.threadId === row.id);
+          const last = messages[messages.length - 1] || null;
           return Object.assign({}, row, {
+            hasOwnerReply: messages.some(message => message.role === 'owner'),
             lastMessage: last ? { role: last.role, content: last.content, createdAt: last.createdAt } : null
           });
         });
@@ -1405,6 +1407,20 @@ function createMemoryRepositories(opts) {
       row.status = 'closed';
       row.updatedAt = iso();
       return clone(row);
+    },
+    async deleteThreads({ userId, ids } = {}) {
+      if (!Array.isArray(ids) || !ids.length) throw new RepositoryError('VALIDATION_ERROR', 'ids 不能为空');
+      let removed = 0;
+      for (const id of ids) {
+        const row = agentThreads.get(id);
+        if (!row || row.userId !== userId || row.origin !== 'match') continue;
+        agentThreads.delete(id);
+        for (let i = agentThreadMessages.length - 1; i >= 0; i -= 1) {
+          if (agentThreadMessages[i].threadId === id) agentThreadMessages.splice(i, 1);
+        }
+        removed += 1;
+      }
+      return { removed };
     }
   };
 

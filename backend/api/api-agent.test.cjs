@@ -182,6 +182,7 @@ test('对话记录：合并资料收集与配对提问，回复带主题前缀�
     const matchThread = items.find(item => item.kind === 'match');
     assert.equal(matchThread.id, thread.id);
     assert.equal(matchThread.lastMessage.role, 'agent');
+    assert.equal(matchThread.pendingReply, true);
 
     // 资料收集线程只读：走配对线程回复接口应 404
     const onboardingReply = await api.request('POST', '/api/agent/threads/' + sessionId + '/messages', {
@@ -202,6 +203,10 @@ test('对话记录：合并资料收集与配对提问，回复带主题前缀�
     const memories = await api.request('GET', '/api/agent/memories', { user: USER_A });
     assert.ok(memories.body.data.items.some(item => item.text.indexOf('苏州') >= 0));
 
+    const relisted = await api.request('GET', '/api/agent/threads', { user: USER_A });
+    const repliedThread = relisted.body.data.items.find(item => item.id === thread.id);
+    assert.equal(repliedThread.pendingReply, false);
+
     const detail = await api.request('GET', '/api/agent/threads/' + thread.id, { user: USER_A });
     assert.equal(detail.status, 200);
     assert.equal(detail.body.data.messages.length, 2);
@@ -218,6 +223,65 @@ test('对话记录：合并资料收集与配对提问，回复带主题前缀�
     // 越权：B 看不到 A 的线程
     const forbidden = await api.request('GET', '/api/agent/threads/' + thread.id, { user: USER_B });
     assert.equal(forbidden.status, 404);
+  });
+});
+
+test('对话记录：只点开没回复的不进列表；单条与批量删除只作用于本人配对线程', async () => {
+  await withApi({}, async api => {
+    await seedUsers(api.repos, [USER_A, USER_B]);
+    await grantCoreConsents(api, USER_A);
+
+    // 只打开资料收集、一句话没回：记录列表应为空
+    const started = await api.request('POST', '/api/onboarding/sessions', { user: USER_A, body: {} });
+    assert.equal(started.status, 200);
+    const emptyList = await api.request('GET', '/api/agent/threads', { user: USER_A });
+    assert.deepEqual(emptyList.body.data.items, []);
+
+    const createQuestion = async (title, matchId) => {
+      const thread = await api.repos.agent.createThread({ userId: USER_A, matchId, origin: 'match', title });
+      await api.repos.agent.appendThreadMessage({
+        userId: USER_A, threadId: thread.id, role: 'agent', content: '对方问到老家，方便跟我说说吗？'
+      });
+      return thread;
+    };
+    const repliedThread = await createQuestion('已回复的提问', '44444444-4444-4444-8444-444444444444');
+    const pendingThread = await createQuestion('未回复的提问', '55555555-5555-4555-8555-555555555555');
+    const replied = await api.request('POST', '/api/agent/threads/' + repliedThread.id + '/messages', {
+      user: USER_A,
+      body: { content: '老家在苏州' }
+    });
+    assert.equal(replied.status, 200);
+
+    const listed = await api.request('GET', '/api/agent/threads', { user: USER_A });
+    const byId = Object.fromEntries(listed.body.data.items.map(item => [item.id, item]));
+    assert.equal(byId[repliedThread.id].pendingReply, false);
+    assert.equal(byId[pendingThread.id].pendingReply, true);
+
+    // 越权删除 404；本人可删未回复的线程
+    const forbidden = await api.request('DELETE', '/api/agent/threads/' + pendingThread.id, { user: USER_B });
+    assert.equal(forbidden.status, 404);
+    const removedPending = await api.request('DELETE', '/api/agent/threads/' + pendingThread.id, { user: USER_A });
+    assert.equal(removedPending.status, 200);
+    assert.equal(removedPending.body.data.removed, 1);
+    const gone = await api.request('GET', '/api/agent/threads/' + pendingThread.id, { user: USER_A });
+    assert.equal(gone.status, 404);
+
+    // 资料收集会话不是配对线程，删不到
+    const sessionId = started.body.data.session.id;
+    const onboardingDelete = await api.request('DELETE', '/api/agent/threads/' + sessionId, { user: USER_A });
+    assert.equal(onboardingDelete.status, 404);
+
+    // 批量：空数组 422；按 id 删除已回复线程
+    const emptyBatch = await api.request('DELETE', '/api/agent/threads', { user: USER_A, body: { ids: [] } });
+    assert.equal(emptyBatch.status, 422);
+    const batch = await api.request('DELETE', '/api/agent/threads', {
+      user: USER_A,
+      body: { ids: [repliedThread.id] }
+    });
+    assert.equal(batch.status, 200);
+    assert.equal(batch.body.data.removed, 1);
+    const after = await api.request('GET', '/api/agent/threads', { user: USER_A });
+    assert.deepEqual(after.body.data.items, []);
   });
 });
 

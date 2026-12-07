@@ -1119,6 +1119,9 @@
   function threadRoleLabel(role) { return role === 'owner' ? '我' : '我的分身'; }
   function threadKindLabel(kind) { return kind === 'onboarding' ? '资料收集' : '配对提问'; }
 
+  /* 列表管理态：批量删除开关 + 勾选集合（只在本次页面停留期间保留） */
+  const threadUI = { manage: false, selected: new Set() };
+
   function agentThreadsHtml() {
     if (window.DEMO_MODE) {
       return `<div class="stack">${D.head('对话记录')}
@@ -1133,36 +1136,59 @@
     if (status === 'error') return errorBlock(RS.error.agentThreads, 'agentThreads');
     if (status !== 'ready') return `<div class="stack">${D.head('对话记录')}${loadingBlock('正在读取对话记录…')}</div>`;
 
-    const items = (RS.data.agentThreads && RS.data.agentThreads.items) || [];
+    const allItems = (RS.data.agentThreads && RS.data.agentThreads.items) || [];
+    // 只点开、没回复过的不算记录：pendingReply 的配对提问只在匹配详情卡片露出。
+    const items = allItems.filter(item => !item.pendingReply);
     if (!items.length) {
       return emptyBlock({
         icon: 'message',
-        title: '还没有对话记录',
-        text: '资料收集时会留档；配对中分身遇到没有资料的问题，也会在这里问你。',
+        title: allItems.length ? '还没有回复过的对话' : '还没有对话记录',
+        text: allItems.length
+          ? '分身问你的问题会先出现在配对详情里，你回复之后才回到这里。'
+          : '资料收集时会留档；配对中分身遇到没有资料的问题，也会在这里问你。',
         actions: '<button class="btn btn-outline" data-go="agent-profile">返回我的分身</button>'
       });
     }
+    const deletableIds = items.filter(item => item.kind === 'match').map(item => item.id);
+    const managing = threadUI.manage && deletableIds.length > 0;
+    const allSelected = deletableIds.length > 0 && deletableIds.every(id => threadUI.selected.has(id));
     const rows = items.map(item => {
+      const canDelete = item.kind === 'match';
+      const selected = threadUI.selected.has(item.id);
       const last = item.lastMessage;
-      return `<button type="button" class="record-card" data-open-thread="${esc(item.id)}" data-thread-kind="${esc(item.kind || 'match')}">
-        <div class="record-main">
-          <div class="record-identity">
-            <div class="record-name-line"><strong class="record-name">${esc(item.title || '对话')}</strong></div>
-            <time class="record-time">${esc(fmtWhen(item.updatedAt))}</time>
+      return `<div class="thread-row">
+        ${managing && canDelete ? `<label class="thread-check"><input type="checkbox" data-thread-select="${esc(item.id)}"${selected ? ' checked' : ''} aria-label="选择这条对话记录"></label>` : ''}
+        <button type="button" class="record-card" data-open-thread="${esc(item.id)}" data-thread-kind="${esc(item.kind || 'match')}">
+          <div class="record-main">
+            <div class="record-identity">
+              <div class="record-name-line"><strong class="record-name">${esc(item.title || '对话')}</strong></div>
+              <time class="record-time">${esc(fmtWhen(item.updatedAt))}</time>
+            </div>
+            <span class="record-trailing">${ICON('chevron-right', 16)}</span>
           </div>
-          <span class="record-trailing">${ICON('chevron-right', 16)}</span>
-        </div>
-        <div class="record-summary">
-          <span class="record-intent">${esc(threadKindLabel(item.kind))}</span>
-          <span class="record-state">${item.status === 'open' ? '可以回复' : '已结束'}</span>
-        </div>
-        ${last ? `<p class="tiny muted" style="margin:0">${esc(threadRoleLabel(last.role))}：${esc(String(last.content || '').slice(0, 60))}</p>` : ''}
-      </button>`;
+          <div class="record-summary">
+            <span class="record-intent">${esc(threadKindLabel(item.kind))}</span>
+            <span class="record-state">${item.status === 'open' ? '可以回复' : '已结束'}</span>
+          </div>
+          ${last ? `<p class="tiny muted" style="margin:0">${esc(threadRoleLabel(last.role))}：${esc(String(last.content || '').slice(0, 60))}</p>` : ''}
+        </button>
+        ${!managing && canDelete ? `<button type="button" class="thread-del" data-delete-thread="${esc(item.id)}" aria-label="删除这条对话记录">删除</button>` : ''}
+      </div>`;
     }).join('');
+    const manageBar = managing
+      ? `<div class="thread-manage-bar">
+          <button type="button" class="text-link" id="thread-select-all">${allSelected ? '取消全选' : '全选'}</button>
+          <button type="button" class="btn btn-danger" id="thread-delete-selected"${threadUI.selected.size ? '' : ' disabled'}>删除所选（${threadUI.selected.size}）</button>
+        </div>`
+      : '';
     return `<div class="stack">
       ${D.head('对话记录', '资料收集 · 配对提问')}
-      <p class="tiny muted">这里只留你和自己分身的对话，对方看不到。</p>
+      <div class="row between">
+        <p class="tiny muted" style="margin:0">这里只留你和自己分身的对话，对方看不到。</p>
+        ${deletableIds.length ? `<button type="button" class="text-link" id="thread-manage-toggle">${managing ? '完成' : '批量删除'}</button>` : ''}
+      </div>
       <div class="stack-sm" aria-label="对话记录">${rows}</div>
+      ${manageBar}
     </div>`;
   }
 
@@ -1211,6 +1237,80 @@
     bindRetries(() => 'agentThreads');
     bindOpeners();
     ensure('agentThreads', FETCHERS.agentThreads);
+
+    const rerender = () => openScreen('agent-threads');
+    const refresh = () => {
+      threadUI.selected.clear();
+      RS.status.agentThreads = 'idle';
+      rerender();
+    };
+    const selectedBoxes = () => [...document.querySelectorAll('[data-thread-select]')];
+    const syncBar = () => {
+      const barBtn = document.getElementById('thread-delete-selected');
+      if (!barBtn) return;
+      barBtn.disabled = threadUI.selected.size === 0;
+      barBtn.textContent = `删除所选（${threadUI.selected.size}）`;
+      const allBtn = document.getElementById('thread-select-all');
+      const boxes = selectedBoxes();
+      if (allBtn) allBtn.textContent = boxes.length && boxes.every(box => box.checked) ? '取消全选' : '全选';
+    };
+
+    document.getElementById('thread-manage-toggle')?.addEventListener('click', () => {
+      threadUI.manage = !threadUI.manage;
+      threadUI.selected.clear();
+      rerender();
+    });
+
+    document.getElementById('thread-select-all')?.addEventListener('click', () => {
+      const boxes = selectedBoxes();
+      const allOn = boxes.length > 0 && boxes.every(box => box.checked);
+      boxes.forEach(box => { box.checked = !allOn; });
+      threadUI.selected.clear();
+      if (!allOn) boxes.forEach(box => threadUI.selected.add(box.dataset.threadSelect));
+      syncBar();
+    });
+
+    selectedBoxes().forEach(box => {
+      box.onchange = () => {
+        if (box.checked) threadUI.selected.add(box.dataset.threadSelect);
+        else threadUI.selected.delete(box.dataset.threadSelect);
+        syncBar();
+      };
+    });
+
+    document.querySelectorAll('[data-delete-thread]').forEach(btn => {
+      btn.onclick = async event => {
+        event.stopPropagation();
+        if (!window.confirm('删除这条对话记录？删除后不可恢复。')) return;
+        btn.disabled = true;
+        try {
+          await API.deleteAgentThread(btn.dataset.deleteThread);
+          toast('已删除对话记录');
+          refresh();
+        } catch (err) {
+          btn.disabled = false;
+          toastError(errText(err), err);
+        }
+      };
+    });
+
+    document.getElementById('thread-delete-selected')?.addEventListener('click', async event => {
+      const ids = [...threadUI.selected];
+      if (!ids.length) return;
+      if (!window.confirm(`删除选中的 ${ids.length} 条对话记录？删除后不可恢复。`)) return;
+      const btn = event.currentTarget;
+      btn.disabled = true;
+      try {
+        const result = await API.deleteAgentThreads(ids);
+        const removed = result && Number.isFinite(result.removed) ? result.removed : ids.length;
+        toast(`已删除 ${removed} 条对话记录`);
+        threadUI.manage = false;
+        refresh();
+      } catch (err) {
+        btn.disabled = false;
+        toastError(errText(err), err);
+      }
+    });
   };
 
   window.ScreenHooks['agent-thread'] = () => {

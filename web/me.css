@@ -150,3 +150,54 @@
   color: #A891B2;
   stroke-width: 1.6;
 }
+
+/* 对话记录：单条删除 / 批量勾选 */
+.thread-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.thread-row .record-card {
+  flex: 1;
+  min-width: 0;
+}
+
+.thread-del {
+  flex: none;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #FBE9F4;
+  color: #C71585;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.thread-del:disabled {
+  opacity: .5;
+}
+
+.thread-check {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+}
+
+.thread-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: #800080;
+}
+
+.thread-manage-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.thread-manage-bar .btn {
+  flex: 1;
+  min-height: 44px;
+}

@@ -120,14 +120,21 @@ async function listThreads(ctx) {
   if (ctx.repos.onboarding && typeof ctx.repos.onboarding.listSessions === 'function') {
     try {
       const sessions = await ctx.repos.onboarding.listSessions({ userId: ctx.userId, limit: 10 });
-      for (const session of sessions || []) items.push(onboardingSummary(session));
+      for (const session of sessions || []) {
+        // 只点开、一句话都没回过（turn_count=0）的资料收集不进记录
+        if (!(Number(session.turnCount) > 0)) continue;
+        items.push(onboardingSummary(session));
+      }
     } catch (error) {
       ctx.logger && ctx.logger.warn && ctx.logger.warn('agent.threads_onboarding_failed', { code: error && error.code });
     }
   }
   if (typeof agent.listThreads === 'function') {
     const threads = await agent.listThreads({ userId: ctx.userId, limit: 30 });
-    for (const thread of threads.items || []) items.push({ ...thread, kind: 'match' });
+    for (const thread of threads.items || []) {
+      // pendingReply：分身问过但本人还没回；详情卡片仍可用，记录列表不展示。
+      items.push({ ...thread, kind: 'match', pendingReply: !thread.hasOwnerReply });
+    }
   }
   items.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   return { items };
@@ -197,6 +204,26 @@ async function closeThread(ctx) {
   return { thread };
 }
 
+async function deleteThread(ctx) {
+  const threadId = assertUuid(ctx.params.id, 'id');
+  const result = await requireAgent(ctx).deleteThreads({ userId: ctx.userId, ids: [threadId] });
+  if (!result.removed) throw new ApiError('NOT_FOUND', '对话记录不存在');
+  return { removed: result.removed };
+}
+
+async function deleteThreads(ctx) {
+  const body = ctx.body || {};
+  if (!Array.isArray(body.ids) || body.ids.length === 0) {
+    throw new ApiError('VALIDATION_ERROR', 'ids 不能为空', { field: 'ids' });
+  }
+  if (body.ids.length > 50) {
+    throw new ApiError('VALIDATION_ERROR', '一次最多删除 50 条', { field: 'ids' });
+  }
+  const ids = [...new Set(body.ids.map((id, index) => assertUuid(id, `ids[${index}]`)))];
+  const result = await requireAgent(ctx).deleteThreads({ userId: ctx.userId, ids });
+  return { removed: result.removed };
+}
+
 module.exports = {
   listMemories,
   createMemory,
@@ -211,5 +238,7 @@ module.exports = {
   getThread,
   getOnboardingThread,
   replyThread,
-  closeThread
+  closeThread,
+  deleteThread,
+  deleteThreads
 };

@@ -1891,6 +1891,7 @@ function createMemoryRepositories(deps) {
           const last = messages[0];
           return clone({
             ...row,
+            hasOwnerReply: messages.some((m) => m.role === 'owner'),
             lastMessage: last ? { role: last.role, content: last.content, createdAt: last.createdAt } : null
           });
         });
@@ -1969,6 +1970,22 @@ function createMemoryRepositories(deps) {
       row.status = 'closed';
       row.updatedAt = nowIso();
       return clone(row);
+    },
+
+    async deleteThreads({ userId, ids } = {}) {
+      requireUuid(userId, 'userId');
+      if (!Array.isArray(ids) || ids.length === 0) {
+        throw repoError('VALIDATION_ERROR', 'ids 不能为空', { field: 'ids' });
+      }
+      let removed = 0;
+      for (const id of ids) {
+        const row = db.agentThreads.get(id);
+        if (!row || row.userId !== userId || row.origin !== 'match') continue;
+        db.agentThreads.delete(id);
+        db.agentThreadMessages = db.agentThreadMessages.filter((m) => m.threadId !== id);
+        removed += 1;
+      }
+      return { removed };
     }
   };
 

@@ -2417,14 +2417,17 @@ function createSupabaseRepositories(deps) {
         }
       });
       const lastByThread = new Map();
+      const ownerReplied = new Set();
       for (const row of latest || []) {
         if (!lastByThread.has(row.thread_id)) lastByThread.set(row.thread_id, row);
+        if (row.role === 'owner') ownerReplied.add(row.thread_id);
       }
       return {
         items: items.map((item) => {
           const row = lastByThread.get(item.id);
           return {
             ...item,
+            hasOwnerReply: ownerReplied.has(item.id),
             lastMessage: row
               ? { role: row.role, content: row.content, createdAt: row.created_at }
               : null
@@ -2507,6 +2510,26 @@ function createSupabaseRepositories(deps) {
       }, { status: 'closed', updated_at: nowIso() });
       if (!row) throw repoError('NOT_FOUND', '对话不存在', { threadId });
       return mapAgentThread(row);
+    },
+
+    /* 只删配对提问线程（origin=match）；消息随外键级联删除。 */
+    async deleteThreads({ userId, ids } = {}) {
+      requireUuid(userId, 'userId');
+      if (!Array.isArray(ids) || ids.length === 0) {
+        throw repoError('VALIDATION_ERROR', 'ids 不能为空', { field: 'ids' });
+      }
+      if (ids.length > 100) throw repoError('VALIDATION_ERROR', 'ids 过多', { field: 'ids' });
+      ids.forEach((id) => requireUuid(id, 'id'));
+      const rows = await rest('DELETE', '/mvp_agent_thread', {
+        query: {
+          user_id: `eq.${userId}`,
+          id: `in.${inList(ids)}`,
+          origin: 'eq.match',
+          select: 'id'
+        },
+        prefer: 'return=representation'
+      });
+      return { removed: Array.isArray(rows) ? rows.length : 0 };
     }
   };
 
