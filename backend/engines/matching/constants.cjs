@@ -71,7 +71,8 @@ const CANDIDATE_BOUNDS = Object.freeze({ MIN_K: 3, MAX_K: 8 });
 const LOCAL_CONFIG_DEFAULTS = Object.freeze({
   'matching.candidate_k': 5,
   'matching.pool_limit': 200,
-  'matching.pool_split': 'city',
+  // readConfig 里 LOCAL_CONFIG_DEFAULTS 优先于调用方的 fallback，所以这行才是分池口径的真开关。
+  'matching.pool_split': 'province',
   /** 字段/标签权重，和为 1；改这里等于改 L2 排序，必须同步评测。 */
   'matching.similarity_weights': Object.freeze({
     tags: 0.3,

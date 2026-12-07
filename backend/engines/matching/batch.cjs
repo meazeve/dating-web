@@ -72,7 +72,8 @@ function clusterPools(profiles, options = {}) {
 }
 
 /**
- * 按城市分池；城市未知的单独一池（后续门控会判 unknown，不会成交）。
+ * 按 `matching.pool_split` 分池（默认省份；`city`/`user` 为可选口径）。
+ * 城市未知的单独一池（后续门控会判 unknown，不会成交）。
  * @param {object[]} profiles
  * @param {object} config
  * @returns {Map<string, object[]>}
