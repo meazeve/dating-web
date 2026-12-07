@@ -3,7 +3,7 @@
 /**
  * 任务书 §2 的对外 API：createDialogueEngine({llm, clock, config})
  *   - planCriteria：3~5 条 kb 判据（question/judge/weight）
- *   - run：3~5 轮双分身对话 + 四类红娘仲裁 + 硬预算 + 结果卡
+ *   - run：默认 9 轮双分身对话 + 四类红娘仲裁 + 硬预算 + 结果卡
  * 全部离线：确定性 fake llm，clock 注入，不真实 sleep。
  */
 
@@ -115,6 +115,18 @@ test('run：3~5 轮、A/B 交替、判据结果三态、verdict 结构完整', a
   assert.equal(result.verdict.decisionSupport.source, 'heuristic');
 });
 
+test('默认至少 9 轮：不配置轮数时跑满 9 轮，A/B 各 9 次发言', async () => {
+  const llm = createFakeLlm({ mode: 'normal' });
+  const engine = createDialogueEngine({ llm, clock: CLOCK });
+  const { a, b } = profiles();
+  const result = await engine.run({ a, b });
+
+  assert.equal(result.status, 'done');
+  assert.equal(result.rounds, 9);
+  const agentTurns = result.turns.filter(turn => turn.speaker === 'a_agent' || turn.speaker === 'b_agent');
+  assert.equal(agentTurns.length, 18);
+});
+
 test('结果卡：≤3 条、含判据通过项 + 一个不确定项、无文学化空话', async () => {
   const { engine } = build();
   const { a, b } = profiles();
@@ -144,8 +156,10 @@ test('unknown 不算通过：全部 unknown 时 score=0、insufficientInfo=true�
   assert.ok(result.criteriaResults.every(item => item.result === CRITERION_RESULT.UNKNOWN));
   assert.equal(result.verdict.score, 0);
   assert.equal(result.verdict.insufficientInfo, true);
-  assert.equal(result.reasonCard.hasPass, false);
-  assert.equal(result.reasonCard.hasUncertainty, true);
+  // 双方分身没有都同意，红娘不触发总结：没有理由卡、没有 summary。
+  assert.equal(result.reasonCard, null);
+  assert.equal(result.verdict.summary, null);
+  assert.equal(result.verdict.agentConsent.mutual, false);
   assert.ok(result.unresolved.length >= 3);
   for (const item of result.unresolved) {
     assert.ok(hasCriterion(item.id));
@@ -167,7 +181,9 @@ test('红娘①无进展：连续两轮 no_info 触发 no_progress，留痕且�
     assertNoScoring(entry.message);
     assert.ok(entry.evidence && typeof entry.evidence === 'object');
   }
-  assert.ok(result.turns.some(turn => turn.speaker === 'moderator'));
+  // 红娘默认不出现在对话里：内部提示只进 interventionLog，不写 turns。
+  assert.ok(!result.turns.some(turn => turn.speaker === 'moderator'));
+  assert.ok(result.interventionLog.every(entry => entry.visible === false));
 });
 
 test('红娘②互相回避：双方连续 deflect 触发 mutual_avoidance，同类只介入一次', async () => {
@@ -208,7 +224,7 @@ test('红娘④信息缺口：≥2 条 unknown 触发 info_gap，并进入 unres
 });
 
 test('预算熔断：每对 token >20000 立即出 verdict，最多 2 次调用', async () => {
-  const { engine, llm } = build({ mode: 'budget' });
+  const { engine, llm } = build({ mode: 'budget', config: { 'dialogue.token_budget': 20000 } });
   const { a, b } = profiles();
   const result = await engine.run({ a, b });
 
@@ -216,8 +232,10 @@ test('预算熔断：每对 token >20000 立即出 verdict，最多 2 次调用'
   assert.ok(result.tokens.tokens >= 20000, String(result.tokens.tokens));
   assert.equal(result.tokens.calls <= 2, true);
   assert.equal(llm.calls.length <= 2, true);
-  assert.ok(result.verdict, '超预算必须立即给出 verdict');
-  assert.ok(result.reasonCard.items.length >= 2);
+  assert.ok(result.verdict, '超预算仍保留审计用 verdict');
+  // 预算熔断时拿不到双方完整表态，不触发红娘总结。
+  assert.equal(result.reasonCard, null);
+  assert.equal(result.verdict.agentConsent.mutual, false);
 });
 
 test('单轮超时：clock 驱动（不真实 sleep），连续超时返回 timeout 且不伪造 verdict', async () => {

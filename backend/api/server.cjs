@@ -173,7 +173,7 @@ async function main() {
         repos: runtime.repos,
         matchingEngine: runtime.engines.matching,
         logger,
-        clock,
+        clock: runtime.clock,
         limit: Number.parseInt(env.MATCHER_LIMIT || '50', 10)
       });
       logger.info('每周匹配调度已启用（Asia/Shanghai 周一 00:00）', {
@@ -199,7 +199,7 @@ async function main() {
     const sweep = async () => {
       try {
         if (runtime.engines.matching && typeof runtime.engines.matching.expireStale === 'function') {
-          await runtime.engines.matching.expireStale({ now: clock() });
+          await runtime.engines.matching.expireStale({ now: runtime.clock() });
         }
         if (runtime.repos.matching && typeof runtime.repos.matching.expireCancelledMatches === 'function') {
           const cfg = await runtime.config.get('matching.cancelled_expiry_hours', null);
@@ -210,7 +210,11 @@ async function main() {
           }
         }
       } catch (error) {
-        logger.warn('match_sweep_failed', { code: error && error.code });
+        logger.warn('match_sweep_failed', {
+          code: error && error.code,
+          name: error && error.name,
+          message: error && error.message ? String(error.message).slice(0, 200) : undefined
+        });
       }
     };
     const sweepTimer = setInterval(sweep, 10 * 60 * 1000);

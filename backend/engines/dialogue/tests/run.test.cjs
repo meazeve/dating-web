@@ -112,7 +112,7 @@ test('判据全部未谈清时不默认通过：unknown → insufficientInfo，�
 });
 
 test('红娘介入①无进展：连续两轮 no_info 触发，写 intervention_log 且不打分', async () => {
-  const { engine, llm } = buildEngine({ mode: 'stall' });
+  const { engine, llm, repos } = buildEngine({ mode: 'stall' });
   const result = await engine.runPair({ matchId: 'match-1' });
 
   assert.equal(result.status, 'done');
@@ -121,8 +121,12 @@ test('红娘介入①无进展：连续两轮 no_info 触发，写 intervention_
   assert.equal(result.interventions[0].round, 2);
   assert.equal(result.interventions[0].scored, false);
   assert.equal(result.interventions[0].spokeForUser, false);
+  assert.equal(result.interventions[0].visible, false);
   assert.ok(!/%|匹配度|成功率/.test(result.interventions[0].message));
-  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.moderator').length, result.interventions.length);
+  assert.equal(llm.calls.filter(item => item.purpose === 'dialogue.coach').length, result.interventions.length);
+  const stored = await repos.dialogue.getSession('match-1');
+  const rows = await repos.dialogue.listMessages({ sessionId: stored.id });
+  assert.ok(rows.every(item => item.speaker !== 'moderator'));
 });
 
 test('红娘介入②互相回避与③意愿分歧：类型可区分，且每类只介入一次', async () => {
@@ -156,7 +160,7 @@ test('单轮超时：立即返回 timeout，verdict 为 null（不伪造结论�
 });
 
 test('token 预算：超过 20000 立即停止，最多 2 次调用', async () => {
-  const { engine, llm } = buildEngine({ mode: 'budget' });
+  const { engine, llm } = buildEngine({ mode: 'budget', config: { 'dialogue.token_budget': 20000 } });
   const result = await engine.runPair({ matchId: 'match-1' });
 
   assert.equal(result.status, 'budget_exceeded');
@@ -275,4 +279,61 @@ test('投影安全：dialogue_plan 里的画像不含出生日期/性别', async
   const serialized = JSON.stringify({ a: session.plan.sides.a, b: session.plan.sides.b });
   assertProjectionSafe({ a: session.plan.sides.a, b: session.plan.sides.b });
   assert.ok(!/birth_date|birthDate|gender_preference|"gender"/.test(serialized));
+});
+
+test('缺资料回问：分身承认没资料不编造，并给本人留一条幂等提问线程', async () => {
+  const threads = new Map();
+  const threadMessages = [];
+  let seq = 0;
+  const repos = seed();
+  repos.agent = {
+    async findThreadByMatch({ userId, matchId }) {
+      for (const row of threads.values()) {
+        if (row.userId === userId && row.matchId === matchId) return row;
+      }
+      return null;
+    },
+    async createThread({ userId, matchId = null, origin, title }) {
+      seq += 1;
+      const row = { id: `thread-${seq}`, userId, matchId, origin, title, status: 'open' };
+      threads.set(row.id, row);
+      return row;
+    },
+    async appendThreadMessage({ userId, threadId, role, content, meta = null }) {
+      const row = { id: String(threadMessages.length + 1), threadId, role, content, meta };
+      threadMessages.push(row);
+      return row;
+    }
+  };
+
+  const { engine, repos: used } = buildEngine({ mode: 'missing_info', repositories: repos });
+  const result = await engine.runPair({ matchId: 'match-1' });
+
+  assert.equal(result.status, 'done');
+  assert.deepEqual(result.verdict.meta.ownerQuestions.a, ['老家', '过去的感情经历']);
+  assert.deepEqual(result.verdict.meta.ownerQuestions.b, ['老家']);
+
+  assert.equal(threads.size, 2);
+  const forA = [...threads.values()].find(row => row.userId === 'u-a');
+  const forB = [...threads.values()].find(row => row.userId === 'u-b');
+  assert.equal(forA.title, '和小 B匹配时，分身想问你');
+  assert.equal(forB.title, '和小 A匹配时，分身想问你');
+  assert.equal(forA.origin, 'match');
+
+  assert.equal(threadMessages.length, 2);
+  const messageA = threadMessages.find(row => row.threadId === forA.id);
+  assert.equal(messageA.role, 'agent');
+  assert.deepEqual(messageA.meta.topics, ['老家', '过去的感情经历']);
+  assert.match(messageA.content, /对方问到「老家」「过去的感情经历」/);
+  assert.match(messageA.content, /没敢替你编/);
+
+  // 外层话术承认没提过，不补细节
+  const session = await used.dialogue.getSession('match-1');
+  const rows = await used.dialogue.listMessages({ sessionId: session.id });
+  assert.ok(rows.some(item => /还没跟你提过/.test(item.content)));
+
+  // 同一 match 重复运行不再建线程
+  await engine.runPair({ matchId: 'match-1' });
+  assert.equal(threads.size, 2);
+  assert.equal(threadMessages.length, 2);
 });

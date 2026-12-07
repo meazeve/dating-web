@@ -374,6 +374,11 @@ function decisionSupportVerdict() {
     score: 0.78,
     reasons: [{ kind: 'criterion', text: '作息相近' }],
     summary: '双方在生活节奏上高度一致。',
+    agentConsent: { a: true, b: true, mutual: true },
+    privateThinking: {
+      a: [{ round: 1, text: '对方对家庭的期待需要再确认。' }],
+      b: [{ round: 2, text: '对方工作强度较高，想再看看。' }]
+    },
     criteria: [{ id: 'c_rhythm', result: 'pass' }],
     decisionSupport: {
       version: 1,
@@ -470,6 +475,60 @@ test('决策辅助：A 只看到关于 B 的推断，B 只看到关于 A 的推�
     assert.equal(asA.body.data.dialogue.status, 'done');
     assert.equal(asA.body.data.dialogue.criteria.length, 1);
     assert.equal(asA.body.data.dialogue.messages.length, 2);
+  });
+});
+
+test('对话可见性：过滤红娘消息，只下发本人思考与是否双向同意', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await seedUsers(api.repos, [USER_A, USER_B, USER_C]);
+    await seedProfile(api.repos, USER_B);
+    const match = await seedMatch(api.repos, { userA: USER_A, userB: USER_B, status: 'awaiting_decision' });
+    const session = await seedDoneDialogue(api, match, decisionSupportVerdict());
+    await api.repos.dialogue.appendMessage({
+      sessionId: session.id,
+      round: 2,
+      speaker: 'moderator',
+      content: '内部提示：换一个还没聊到的具体点。'
+    });
+
+    const asA = await api.request('GET', '/api/matches/' + match.id, { user: USER_A });
+    assert.equal(asA.status, 200);
+    const dialogueA = asA.body.data.dialogue;
+    assert.ok(dialogueA.messages.every(item => item.speaker !== 'moderator'));
+    assert.equal(asA.text.includes('内部提示'), false);
+    assert.deepEqual(dialogueA.thinking, [{ round: 1, text: '对方对家庭的期待需要再确认。' }]);
+    assert.deepEqual(dialogueA.agentConsent, { mutual: true, mine: true });
+    assert.equal(asA.text.includes('对方工作强度较高'), false, '对方思考不可见');
+    assert.equal(asA.text.includes('mutual_yes'), false);
+
+    const asB = await api.request('GET', '/api/matches/' + match.id, { user: USER_B });
+    assert.deepEqual(asB.body.data.dialogue.thinking, [{ round: 2, text: '对方工作强度较高，想再看看。' }]);
+    assert.equal(asB.text.includes('对方对家庭的期待'), false);
+  });
+});
+
+test('非双向同意：summary 不下发，agentConsent.mutual=false，本人思考仍可见', async () => {
+  await withApi({ clock: fixedClock }, async api => {
+    await seedUsers(api.repos, [USER_A, USER_B, USER_C]);
+    await seedProfile(api.repos, USER_B);
+    const match = await seedMatch(api.repos, { userA: USER_A, userB: USER_B, status: 'pending_dialogue' });
+    await seedDoneDialogue(api, match, {
+      score: 0.4,
+      reasons: [{ kind: 'criterion', text: '作息相近' }],
+      summary: null,
+      agentConsent: { a: true, b: false, mutual: false },
+      privateThinking: {
+        a: [{ round: 1, text: '想再确认一下对方对婚育的看法。' }],
+        b: [{ round: 1, text: '关键问题还没谈清，先保留。' }]
+      }
+    });
+    await api.repos.matching.updateMatchStatus({ matchId: match.id, status: 'awaiting_decision' });
+
+    const asA = await api.request('GET', '/api/matches/' + match.id, { user: USER_A });
+    assert.equal(asA.status, 200);
+    assert.equal(asA.body.data.dialogue.summary, null);
+    assert.deepEqual(asA.body.data.dialogue.agentConsent, { mutual: false, mine: true });
+    assert.deepEqual(asA.body.data.dialogue.thinking, [{ round: 1, text: '想再确认一下对方对婚育的看法。' }]);
   });
 });
 

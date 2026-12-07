@@ -414,6 +414,34 @@
         return client.put('/api/profile', { expectedVersion: expectedVersion, fields: fields || {}, tags: tags });
       },
 
+      /* 我的分身：近期记忆 / 指令 / 知识库（第一期） */
+      listAgentMemories: function () { return client.get('/api/agent/memories'); },
+      addAgentMemory: function (text) { return client.post('/api/agent/memories', { text: text }); },
+      updateAgentMemory: function (id, text) {
+        return client.put('/api/agent/memories/' + encodeURIComponent(id), { text: text });
+      },
+      deleteAgentMemory: function (id) {
+        return client.delete('/api/agent/memories/' + encodeURIComponent(id));
+      },
+      getAgentInstruction: function () { return client.get('/api/agent/instruction'); },
+      putAgentInstruction: function (text) { return client.put('/api/agent/instruction', { text: text }); },
+      listAgentKnowledge: function () { return client.get('/api/agent/knowledge'); },
+      addAgentKnowledge: function (item) { return client.post('/api/agent/knowledge', item || {}); },
+      deleteAgentKnowledge: function (id) {
+        return client.delete('/api/agent/knowledge/' + encodeURIComponent(id));
+      },
+
+      /* 对话记录：用户 ↔ 本人分身（资料收集 + 配对缺资料回问） */
+      listAgentThreads: function () { return client.get('/api/agent/threads'); },
+      getAgentThread: function (id) { return client.get('/api/agent/threads/' + encodeURIComponent(id)); },
+      getOnboardingThread: function (id) { return client.get('/api/agent/onboarding/' + encodeURIComponent(id)); },
+      replyAgentThread: function (id, content) {
+        return client.post('/api/agent/threads/' + encodeURIComponent(id) + '/messages', { content: content });
+      },
+      closeAgentThread: function (id) {
+        return client.post('/api/agent/threads/' + encodeURIComponent(id) + '/close', {});
+      },
+
       startOnboarding: function (forceNew, mode) {
         return client.post('/api/onboarding/sessions', { forceNew: !!forceNew, mode: mode || 'standard' });
       },
@@ -426,15 +454,16 @@
           clientMessageId: o.clientMessageId || uuid(),
           content: content,
           intent: o.intent || 'self_intro'
-        }, { idempotencyKey: o.idempotencyKey, timeoutMs: 45000 });
+        }, { idempotencyKey: o.idempotencyKey, timeoutMs: 90000 });
       },
       confirmOnboarding: function (sessionId, payload) {
-        return client.post('/api/onboarding/sessions/' + encodeURIComponent(sessionId) + '/confirm', payload, { timeoutMs: 45000 });
+        return client.post('/api/onboarding/sessions/' + encodeURIComponent(sessionId) + '/confirm', payload, { timeoutMs: 90000 });
       },
 
       home: function () { return client.get('/api/home'); },
       matchingRun: function (scope, userId) {
-        return client.post('/api/matching/run', { scope: scope || 'all', userId: userId || null, limit: 50, dryRun: false });
+        /* 9 轮双分身对话是长任务：默认 15s 一定会超时。 */
+        return client.post('/api/matching/run', { scope: scope || 'all', userId: userId || null, limit: 50, dryRun: false }, { timeoutMs: 300000 });
       },
       currentMatch: function () { return client.get('/api/matches/current'); },
       /* 活跃匹配池：本周报名状态 + 自动每周报名偏好 */

@@ -212,7 +212,7 @@
         await KB.setPrimaryPhoto(row);
         await refreshAndRender();
         toast('已设为首图');
-      } catch (err) { toast('设置失败：' + ((err && err.message) || '未知错误')); }
+      } catch (err) { if (typeof window.toastError === 'function') window.toastError('设置失败：' + ((err && err.message) || '未知错误'), { requestId: err && err.requestId, code: err && err.code }); else toast('设置失败：' + ((err && err.message) || '未知错误')); }
     }
 
     async function removePhoto(id) {
@@ -225,7 +225,7 @@
         if (typeof KB.revokePhotoUrl === 'function') KB.revokePhotoUrl(row);
         await refreshAndRender();
         toast('已删除');
-      } catch (err) { toast('删除失败：' + ((err && err.message) || '未知错误')); }
+      } catch (err) { if (typeof window.toastError === 'function') window.toastError('删除失败：' + ((err && err.message) || '未知错误'), { requestId: err && err.requestId, code: err && err.code }); else toast('删除失败：' + ((err && err.message) || '未知错误')); }
     }
 
     function retry(key) {

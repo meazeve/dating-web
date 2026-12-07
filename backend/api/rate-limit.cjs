@@ -60,6 +60,7 @@ const RATE_RULES = Object.freeze({
   USER_WRITE: Object.freeze({ limit: 60, windowMs: 60_000 }),
   AUTH_FAILURE_IP: Object.freeze({ limit: 30, windowMs: 5 * 60_000 }),
   AUTH_CONFIRM: Object.freeze({ limit: 10, windowMs: 60_000 }),
+  INCIDENT_REPORT: Object.freeze({ limit: 12, windowMs: 60 * 60_000 }),
   MATCHING_RUN: Object.freeze({ limit: 5, windowMs: 60 * 60_000 })
 });
 

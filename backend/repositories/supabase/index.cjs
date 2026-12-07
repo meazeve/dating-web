@@ -827,6 +827,21 @@ function createSupabaseRepositories(deps) {
       return sessionBundle(session, messages || [], draft);
     },
 
+    /* 资料收集历史：供「分身对话」归档以只读线程展示（不复制数据）。 */
+    async listSessions({ userId, limit } = {}) {
+      requireUuid(userId, 'userId');
+      const size = Math.max(1, Math.min(20, Number(limit) || 10));
+      const rows = await rest('GET', '/onboarding_session', {
+        query: {
+          user_id: `eq.${userId}`,
+          select: 'id,user_id,state,turn_count,terms_accepted_at,terms_version,started_at,completed_at,created_time',
+          order: 'created_time.desc',
+          limit: size
+        }
+      });
+      return (rows || []).map(map.session);
+    },
+
     /* 单轮合并：begin（幂等+读+写用户消息）→ 引擎调 LLM → finish（写草稿+分身消息+幂等） */
     async beginTurn({ userId, sessionId, clientMessageId, content, intent, requestHash } = {}) {
       requireUuid(userId, 'userId');
@@ -2195,6 +2210,306 @@ function createSupabaseRepositories(deps) {
     }
   };
 
+  // ---------------- agent（我的分身） ----------------
+  const AGENT_MEMORY_SOURCES = ['user', 'dialogue', 'onboarding'];
+  const AGENT_KNOWLEDGE_KINDS = ['text', 'image', 'document'];
+  const AGENT_KNOWLEDGE_STATUSES = ['parsed', 'received', 'pending_parse'];
+
+  function mapAgentMemory(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      userId: row.user_id,
+      text: row.text,
+      source: row.source,
+      archivedAt: row.archived_at || null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  }
+
+  function mapAgentKnowledge(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      userId: row.user_id,
+      name: row.name,
+      kind: row.kind,
+      status: row.status,
+      excerpt: row.excerpt || null,
+      sizeBytes: row.size_bytes === undefined ? null : row.size_bytes,
+      createdAt: row.created_at
+    };
+  }
+
+  function mapAgentThread(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      userId: row.user_id,
+      matchId: row.match_id || null,
+      origin: row.origin,
+      title: row.title,
+      status: row.status,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  }
+
+  function mapAgentThreadMessage(row) {
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      threadId: row.thread_id,
+      role: row.role,
+      content: row.content,
+      meta: row.meta || null,
+      createdAt: row.created_at
+    };
+  }
+
+  const agent = {
+    async listMemories({ userId, limit } = {}) {
+      requireUuid(userId, 'userId');
+      const size = Math.max(1, Math.min(100, Number(limit) || 50));
+      const rows = await rest('GET', '/mvp_agent_memory', {
+        query: {
+          user_id: `eq.${userId}`,
+          archived_at: 'is.null',
+          select: '*', order: 'created_at.desc', limit: size
+        }
+      });
+      return { items: (rows || []).map(mapAgentMemory), nextCursor: null };
+    },
+
+    async createMemory({ userId, text, source = 'user' } = {}) {
+      requireUuid(userId, 'userId');
+      requireString(text, 'text', { min: 1, max: 500 });
+      requireOneOf(source, AGENT_MEMORY_SOURCES, 'source');
+      const at = nowIso();
+      const row = await insertOne('mvp_agent_memory', {
+        user_id: userId,
+        text: String(text).trim(),
+        source,
+        created_at: at,
+        updated_at: at
+      });
+      return mapAgentMemory(row);
+    },
+
+    async updateMemory({ userId, id, text } = {}) {
+      requireUuid(userId, 'userId');
+      requireUuid(id, 'id');
+      requireString(text, 'text', { min: 1, max: 500 });
+      const row = await patchOne('mvp_agent_memory', {
+        id: `eq.${id}`, user_id: `eq.${userId}`, select: '*'
+      }, { text: String(text).trim(), updated_at: nowIso() });
+      if (!row) throw repoError('NOT_FOUND', '记忆不存在', { id });
+      return mapAgentMemory(row);
+    },
+
+    async deleteMemory({ userId, id } = {}) {
+      requireUuid(userId, 'userId');
+      requireUuid(id, 'id');
+      const rows = await rest('DELETE', '/mvp_agent_memory', {
+        query: { id: `eq.${id}`, user_id: `eq.${userId}`, select: 'id' },
+        prefer: 'return=representation'
+      });
+      const removed = Array.isArray(rows) ? rows.length : 0;
+      if (!removed) throw repoError('NOT_FOUND', '记忆不存在', { id });
+      return { removed };
+    },
+
+    async archiveOldMemories({ userId, keep = 30 } = {}) {
+      requireUuid(userId, 'userId');
+      const rows = await rest('GET', '/mvp_agent_memory', {
+        query: {
+          user_id: `eq.${userId}`, archived_at: 'is.null',
+          select: 'id', order: 'created_at.desc'
+        }
+      });
+      const overflow = (rows || []).slice(Math.max(1, Number(keep) || 30)).map((row) => row.id);
+      if (!overflow.length) return { archived: 0 };
+      const at = nowIso();
+      await rest('PATCH', '/mvp_agent_memory', {
+        query: { user_id: `eq.${userId}`, id: `in.${inList(overflow)}` },
+        body: { archived_at: at, archived_summary: `${overflow.length} 条较早记忆已压缩归档`, updated_at: at }
+      });
+      return { archived: overflow.length };
+    },
+
+    async getInstruction({ userId } = {}) {
+      requireUuid(userId, 'userId');
+      const row = await selectOne('mvp_agent_instruction', { user_id: `eq.${userId}`, select: '*' });
+      return row ? { userId: row.user_id, text: row.text || '', updatedAt: row.updated_at } : null;
+    },
+
+    async setInstruction({ userId, text } = {}) {
+      requireUuid(userId, 'userId');
+      if (typeof text !== 'string') throw repoError('VALIDATION_ERROR', 'text 必须是字符串', { field: 'text' });
+      const value = text.trim();
+      if (value.length > 2000) throw repoError('VALIDATION_ERROR', '指令过长（≤2000 字）', { field: 'text' });
+      const at = nowIso();
+      const row = await rest('POST', '/mvp_agent_instruction', {
+        query: { on_conflict: 'user_id' },
+        body: { user_id: userId, text: value, updated_at: at },
+        prefer: 'resolution=merge-duplicates,return=representation'
+      });
+      const saved = Array.isArray(row) ? row[0] : row;
+      return { userId, text: (saved && saved.text) || value, updatedAt: (saved && saved.updated_at) || at };
+    },
+
+    async listKnowledge({ userId, limit } = {}) {
+      requireUuid(userId, 'userId');
+      const size = Math.max(1, Math.min(100, Number(limit) || 50));
+      const rows = await rest('GET', '/mvp_agent_knowledge', {
+        query: { user_id: `eq.${userId}`, select: '*', order: 'created_at.desc', limit: size }
+      });
+      return { items: (rows || []).map(mapAgentKnowledge), nextCursor: null };
+    },
+
+    async createKnowledge({ userId, name, kind, status, excerpt = null, sizeBytes = null } = {}) {
+      requireUuid(userId, 'userId');
+      requireString(name, 'name', { min: 1, max: 120 });
+      requireOneOf(kind, AGENT_KNOWLEDGE_KINDS, 'kind');
+      requireOneOf(status, AGENT_KNOWLEDGE_STATUSES, 'status');
+      const row = await insertOne('mvp_agent_knowledge', {
+        user_id: userId,
+        name: String(name).trim(),
+        kind,
+        status,
+        excerpt: excerpt === null || excerpt === undefined ? null : String(excerpt).slice(0, 1200),
+        size_bytes: sizeBytes === null || sizeBytes === undefined ? null : Number(sizeBytes),
+        created_at: nowIso()
+      });
+      return mapAgentKnowledge(row);
+    },
+
+    async deleteKnowledge({ userId, id } = {}) {
+      requireUuid(userId, 'userId');
+      requireUuid(id, 'id');
+      const rows = await rest('DELETE', '/mvp_agent_knowledge', {
+        query: { id: `eq.${id}`, user_id: `eq.${userId}`, select: 'id' },
+        prefer: 'return=representation'
+      });
+      const removed = Array.isArray(rows) ? rows.length : 0;
+      if (!removed) throw repoError('NOT_FOUND', '知识库条目不存在', { id });
+      return { removed };
+    },
+
+    // ---- 用户 ↔ 本人分身的对话线程（配对缺资料回问） ----
+
+    async listThreads({ userId, limit } = {}) {
+      requireUuid(userId, 'userId');
+      const size = Math.max(1, Math.min(100, Number(limit) || 30));
+      const rows = await rest('GET', '/mvp_agent_thread', {
+        query: { user_id: `eq.${userId}`, select: '*', order: 'updated_at.desc', limit: size }
+      });
+      const items = (rows || []).map(mapAgentThread);
+      if (!items.length) return { items, nextCursor: null };
+      // 每条线程带一句最后消息预览（一次批量查询，避免 N+1）。
+      const latest = await rest('GET', '/mvp_agent_thread_message', {
+        query: {
+          thread_id: `in.${inList(items.map((item) => item.id))}`,
+          select: 'thread_id,role,content,created_at',
+          order: 'id.desc',
+          limit: Math.min(500, items.length * 20)
+        }
+      });
+      const lastByThread = new Map();
+      for (const row of latest || []) {
+        if (!lastByThread.has(row.thread_id)) lastByThread.set(row.thread_id, row);
+      }
+      return {
+        items: items.map((item) => {
+          const row = lastByThread.get(item.id);
+          return {
+            ...item,
+            lastMessage: row
+              ? { role: row.role, content: row.content, createdAt: row.created_at }
+              : null
+          };
+        }),
+        nextCursor: null
+      };
+    },
+
+    async getThread({ userId, threadId } = {}) {
+      requireUuid(userId, 'userId');
+      requireUuid(threadId, 'threadId');
+      const row = await selectOne('mvp_agent_thread', {
+        id: `eq.${threadId}`, user_id: `eq.${userId}`, select: '*'
+      });
+      if (!row) throw repoError('NOT_FOUND', '对话不存在', { threadId });
+      const messages = await rest('GET', '/mvp_agent_thread_message', {
+        query: { thread_id: `eq.${threadId}`, select: '*', order: 'id.asc', limit: 200 }
+      });
+      return { thread: mapAgentThread(row), messages: (messages || []).map(mapAgentThreadMessage) };
+    },
+
+    async findThreadByMatch({ userId, matchId } = {}) {
+      requireUuid(userId, 'userId');
+      requireUuid(matchId, 'matchId');
+      const row = await selectOne('mvp_agent_thread', {
+        user_id: `eq.${userId}`, match_id: `eq.${matchId}`, origin: 'eq.match', select: '*'
+      });
+      return mapAgentThread(row);
+    },
+
+    async createThread({ userId, matchId = null, origin = 'match', title } = {}) {
+      requireUuid(userId, 'userId');
+      if (matchId !== null && matchId !== undefined) requireUuid(matchId, 'matchId');
+      requireOneOf(origin, ['match', 'manual'], 'origin');
+      requireString(title, 'title', { min: 1, max: 120 });
+      const at = nowIso();
+      const row = await insertOne('mvp_agent_thread', {
+        user_id: userId,
+        match_id: matchId === undefined ? null : matchId,
+        origin,
+        title: String(title).trim(),
+        status: 'open',
+        created_at: at,
+        updated_at: at
+      });
+      return mapAgentThread(row);
+    },
+
+    async appendThreadMessage({ userId, threadId, role = 'agent', content, meta = null } = {}) {
+      requireUuid(userId, 'userId');
+      requireUuid(threadId, 'threadId');
+      requireOneOf(role, ['owner', 'agent'], 'role');
+      requireString(content, 'content', { min: 1, max: 2000 });
+      const thread = await selectOne('mvp_agent_thread', {
+        id: `eq.${threadId}`, user_id: `eq.${userId}`, select: 'id,status'
+      });
+      if (!thread) throw repoError('NOT_FOUND', '对话不存在', { threadId });
+      if (thread.status !== 'open') throw repoError('CONFLICT', '对话已结束', { threadId });
+      const at = nowIso();
+      const row = await insertOne('mvp_agent_thread_message', {
+        thread_id: threadId,
+        role,
+        content: String(content).trim(),
+        meta: meta || null,
+        created_at: at
+      });
+      await rest('PATCH', '/mvp_agent_thread', {
+        query: { id: `eq.${threadId}` },
+        body: { updated_at: at }
+      });
+      return mapAgentThreadMessage(row);
+    },
+
+    async closeThread({ userId, threadId } = {}) {
+      requireUuid(userId, 'userId');
+      requireUuid(threadId, 'threadId');
+      const row = await patchOne('mvp_agent_thread', {
+        id: `eq.${threadId}`, user_id: `eq.${userId}`, select: '*'
+      }, { status: 'closed', updated_at: nowIso() });
+      if (!row) throw repoError('NOT_FOUND', '对话不存在', { threadId });
+      return mapAgentThread(row);
+    }
+  };
+
   // ---------------- config ----------------
   const config = {
     async get(key) {
@@ -2345,7 +2660,7 @@ function createSupabaseRepositories(deps) {
 
   return {
     users, profiles, onboarding, matching, dialogue, dates, feedback, safety, reviews,
-    notifications, consents, config, llmConfig, audit, idempotency
+    notifications, consents, agent, config, llmConfig, audit, idempotency
   };
 }
 

@@ -114,7 +114,8 @@ function toCriterionEntry(criterion) {
  */
 function buildPlan({ a, b, config = {}, promptVersions = null }) {
   const versions = promptVersions || require('../../prompts/dialogue/index.cjs').PROMPT_VERSIONS;
-  const maxRounds = Math.max(3, Math.min(5, numberConfig(config, 'dialogue.max_rounds', 5)));
+  const maxRounds = Math.max(3, Math.min(12, numberConfig(config, 'dialogue.max_rounds', 9)));
+  const minRounds = Math.min(maxRounds, Math.max(3, numberConfig(config, 'dialogue.min_rounds', 9)));
   const selected = selectCriteria({ a, b, config });
   if (selected.length < 3) throw new Error('dialogue plan requires at least 3 criteria from kb');
   const entries = selected.map(toCriterionEntry);
@@ -126,7 +127,7 @@ function buildPlan({ a, b, config = {}, promptVersions = null }) {
     promptVersions: Object.freeze({ ...versions }),
     kb: Object.freeze({ criteria: kb.meta().criteriaVersion, topics: kb.meta().topicsVersion }),
     maxRounds,
-    minRounds: Math.min(3, maxRounds),
+    minRounds,
     rounds: Object.freeze(rounds),
     sides: Object.freeze({
       a: Object.freeze({

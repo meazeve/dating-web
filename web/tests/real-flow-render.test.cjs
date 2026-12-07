@@ -258,6 +258,67 @@ test('AI 分身对话：401 只给行内重新登录入口，不自动换页', a
   assert.doesNotMatch(html, /暂时无法加载|返回心动|req-401/);
 });
 
+test('分身对话：按用户名署名，红娘消息不下发，不再出现 A/B 代号', () => {
+  const harness = loadRealFlow({
+    screens: [{ id: 'home', html: () => 'home' }, { id: 'dialogue', html: () => '' }]
+  });
+  const { window } = harness;
+  window.RealState.status.matchDetail = 'ready';
+  window.RealState.data.me = { id: 'u-a', displayName: '阿岚' };
+  window.RealState.data.matchDetail = {
+    match: { id: 'm-1', status: 'awaiting_decision' },
+    me: { userId: 'u-a', side: 'a', decision: 'pending', displayName: '阿岚' },
+    peer: { userId: 'u-b', displayName: '亦辰' },
+    dialogue: {
+      status: 'done',
+      rounds: 9,
+      messages: [
+        { round: 1, speaker: 'a_agent', content: '你好' },
+        { round: 1, speaker: 'b_agent', content: '你也好' },
+        { round: 1, speaker: 'moderator', content: '双方再说具体一点。' }
+      ]
+    }
+  };
+
+  const html = harness.getScreen('dialogue').html();
+  assert.match(html, /<p class="speaker">阿岚<\/p>/);
+  assert.match(html, /<p class="speaker">亦辰<\/p>/);
+  assert.doesNotMatch(html, /<p class="speaker">红娘<\/p>/);
+  assert.doesNotMatch(html, /双方再说具体一点/);
+  assert.doesNotMatch(html, /AI 分身 [AB]|我的 AI 分身|对方的 AI 分身/);
+});
+
+test('分身对话：只展示本人思考与双向同意状态，非 mutual 不显示结论', () => {
+  const harness = loadRealFlow({
+    screens: [{ id: 'home', html: () => 'home' }, { id: 'dialogue', html: () => '' }]
+  });
+  const { window } = harness;
+  window.RealState.status.matchDetail = 'ready';
+  window.RealState.data.me = { id: 'u-a', displayName: '阿岚' };
+  window.RealState.data.matchDetail = {
+    match: { id: 'm-1', status: 'awaiting_decision' },
+    me: { userId: 'u-a', side: 'a', decision: 'pending', displayName: '阿岚' },
+    peer: { userId: 'u-b', displayName: '亦辰' },
+    dialogue: {
+      status: 'done',
+      rounds: 9,
+      summary: '双方都很合适。',
+      agentConsent: { mutual: false, mine: true },
+      thinking: [{ round: 3, text: '对方的家庭观需要再确认。' }],
+      messages: [
+        { round: 1, speaker: 'a_agent', content: '你好' },
+        { round: 1, speaker: 'b_agent', content: '你也好' }
+      ]
+    }
+  };
+
+  const html = harness.getScreen('dialogue').html();
+  assert.match(html, /你的分身在判断什么/);
+  assert.match(html, /对方的家庭观需要再确认/);
+  assert.match(html, /对方的分身这次还有顾虑/);
+  assert.doesNotMatch(html, /双方都很合适/);
+});
+
 test('匹配等待页：状态文案轮换，离开页面时清掉定时器', () => {
   const harness = loadRealFlow({
     screens: [{ id: 'home', html: () => 'home' }, { id: 'matching', html: () => 'matching' }],
@@ -499,4 +560,109 @@ test('注册引导：头像步「完成」与「跳过」都写 dating.onboarded
   elements['ob-photos-continue'].listeners.click();
   assert.equal(harness.state.active, 'home');
   assert.equal(storage.store['dating.onboarded'], '1');
+});
+
+test('我的分身：三分区可用；游客态提示登录', () => {
+  const harness = loadRealFlow({
+    screens: [{ id: 'home', html: () => 'home' }, { id: 'agent-profile', html: () => '' }]
+  });
+  const { window } = harness;
+  window.RealState.status.agentProfile = 'ready';
+  window.RealState.data.agentProfile = {
+    memories: [{ id: 'm-1', text: '不喜欢烟味', createdAt: '2026-12-01T00:00:00Z' }],
+    knowledge: [
+      { id: 'k-1', name: '关于我.md', kind: 'text', status: 'parsed', excerpt: '周末喜欢爬山。' },
+      { id: 'k-2', name: '简历.docx', kind: 'document', status: 'pending_parse' }
+    ],
+    instruction: '回答简短一点'
+  };
+
+  const html = harness.getScreen('agent-profile').html();
+  assert.match(html, /近期记忆/);
+  assert.match(html, /知识库/);
+  assert.match(html, /指令/);
+  assert.match(html, /不喜欢烟味/);
+  assert.match(html, /关于我.md/);
+  assert.match(html, /待解析/);
+  assert.match(html, /回答简短一点/);
+
+  const guestHarness = loadRealFlow({
+    screens: [{ id: 'home', html: () => 'home' }, { id: 'agent-profile', html: () => '' }],
+    kb: { guestMode: true, session: null }
+  });
+  const guestHtml = guestHarness.getScreen('agent-profile').html();
+  assert.match(guestHtml, /登录后可以使用「我的分身」/);
+});
+
+test('对话记录：列表合并资料收集与配对提问，回复区只给进行中的配对线程', () => {
+  const harness = loadRealFlow({
+    screens: [
+      { id: 'home', html: () => 'home' },
+      { id: 'agent-threads', html: () => '' },
+      { id: 'agent-thread', html: () => '' }
+    ]
+  });
+  const { window } = harness;
+  window.RealState.status.agentThreads = 'ready';
+  window.RealState.data.agentThreads = {
+    items: [
+      {
+        id: 't-1', kind: 'match', title: '和小 B匹配时，分身想问你', status: 'open',
+        updatedAt: '2026-12-07T10:00:00Z',
+        lastMessage: { role: 'agent', content: '对方问到「老家」，我这边没有你的真实信息。' }
+      },
+      { id: 's-1', kind: 'onboarding', title: '资料收集', status: 'closed', updatedAt: null, lastMessage: null }
+    ]
+  };
+  const listHtml = harness.getScreen('agent-threads').html();
+  assert.match(listHtml, /配对提问/);
+  assert.match(listHtml, /资料收集/);
+  assert.match(listHtml, /data-open-thread="t-1"/);
+  assert.match(listHtml, /对方问到「老家」/);
+  assert.match(listHtml, /可以回复/);
+
+  window.RealState.status.agentThread = 'ready';
+  window.RealState.data.agentThread = {
+    thread: { id: 't-1', kind: 'match', title: '和小 B匹配时，分身想问你', status: 'open' },
+    messages: [
+      { id: 'm-1', role: 'agent', content: '对方问到「老家」，方便跟我说说吗？' },
+      { id: 'm-2', role: 'owner', content: '老家在苏州' }
+    ]
+  };
+  const detailHtml = harness.getScreen('agent-thread').html();
+  assert.match(detailHtml, /id="at-input"/);
+  assert.match(detailHtml, /老家在苏州/);
+  assert.match(detailHtml, /自动记进分身记忆/);
+
+  window.RealState.data.agentThread = {
+    thread: { id: 's-1', kind: 'onboarding', title: '资料收集', status: 'closed' },
+    messages: [{ id: 'm-1', role: 'owner', content: '我在上海做产品经理' }]
+  };
+  const readonlyHtml = harness.getScreen('agent-thread').html();
+  assert.ok(!/id="at-input"/.test(readonlyHtml));
+  assert.match(readonlyHtml, /只读/);
+});
+
+test('匹配详情：有配对提问线程时，心动→约会之间露出「你的分身想问你」卡片', () => {
+  const harness = loadRealFlow({
+    screens: [
+      { id: 'home', html: () => 'home' },
+      { id: 'recommendation', html: () => '' }
+    ]
+  });
+  const { window } = harness;
+  window.RealState.matchId = 'match-1';
+  window.RealState.status.matchDetail = 'ready';
+  window.RealState.data.matchDetail = {
+    match: { id: 'match-1', status: 'awaiting_decision', reasons: ['作息相近'], score: 0.8 },
+    peer: { displayName: '小 B' },
+    ownerThread: {
+      id: 't-1', status: 'open', title: '和小 B匹配时，分身想问你',
+      lastMessage: { role: 'agent', content: '对方问到「老家」，没敢替你编。' }
+    }
+  };
+  const html = harness.getScreen('recommendation').html();
+  assert.match(html, /你的分身想问你/);
+  assert.match(html, /去回复分身/);
+  assert.match(html, /对方问到「老家」/);
 });

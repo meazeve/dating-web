@@ -392,7 +392,6 @@ test('deprecated deepseek ids are refused at config time with a pointer to the r
   for (const [old, replacement] of [
     ['deepseek-chat', 'deepseek-flash'],
     ['deepseek-reasoner', 'deepseek-v4-pro'],
-    ['deepseek-v4-flash', 'deepseek-flash'],
   ]) {
     assert.throws(
       () =>

@@ -43,7 +43,7 @@ function text(value, usage = { totalTokens: 60 }) {
 }
 
 /**
- * @param {{mode?:'normal'|'stall'|'avoid'|'willingness_gap'|'info_gap'|'bad_moderator'|'hang'|'throw'|'budget'|'error_once'|'express_fail'|'express_empty'}} [options]
+ * @param {{mode?:'normal'|'stall'|'avoid'|'willingness_gap'|'info_gap'|'repeat'|'low_density'|'bad_moderator'|'missing_info'|'hang'|'throw'|'budget'|'error_once'|'express_fail'|'express_empty'}} [options]
  */
 function createFakeLlm(options = {}) {
   const mode = options.mode || 'normal';
@@ -83,16 +83,23 @@ function createFakeLlm(options = {}) {
       // 内层判定也要带 signal / willingness：引擎的收敛与死锁判定读这两个字段。
       const signal = mode === 'stall' ? 'no_info'
         : mode === 'avoid' ? 'deflect'
+        : mode === 'low_density' ? (isA ? 'no_info' : 'new_info')
         : mode === 'willingness_gap' ? (isA ? 'new_info' : 'no_info')
         : 'new_info';
       const willingness = mode === 'willingness_gap' ? (isA ? 1 : 0)
         : mode === 'stall' || mode === 'avoid' ? 0.5
         : 1;
+      const consent = mode === 'willingness_gap' ? isA
+        : mode === 'info_gap' || mode === 'stall' || mode === 'avoid' ? false
+        : true;
       return json({
         extracted: [],
-        judged: judgement ? [judgement] : [],
+        judged: mode === 'repeat' ? [] : (judgement ? [judgement] : []),
+        thinking: mode === 'info_gap' ? '关键信息还没问到，先不表态。' : '已确认对方的生活习惯，还想再核一个点。',
+        consent,
         next_action: nextAction,
         open_questions: ['平时遇到临时变动怎么处理'],
+        missing_self: mode === 'missing_info' ? (isA ? ['老家', '过去的感情经历'] : ['老家']) : [],
         intervention: null,
         signal,
         willingness
@@ -112,6 +119,9 @@ function createFakeLlm(options = {}) {
       if (mode === 'stall') return text(isA ? '好像也说不太清楚。' : '嗯，差不多吧。');
       if (mode === 'avoid') return text(isA ? '这个先跳过吧。' : '换个话题可以不。');
       if (mode === 'willingness_gap') return text(isA ? '我还挺想见面聊聊的。' : '先线上聊着吧。');
+      if (mode === 'repeat') return text('我平时喜欢爬山。');
+      if (mode === 'low_density') return text(isA ? '嗯。' : '好。');
+      if (mode === 'missing_info') return text(isA ? '老家的细节我还没跟你提过，先不瞎说。你周末一般怎么过？' : '这个我还没提过，先聊别的吧。你平时看展吗？');
       return text(isA ? '我周末一般去爬山，你呢？' : '我也喜欢，最近在练抱石。');
     }
 
@@ -142,6 +152,13 @@ function createFakeLlm(options = {}) {
         signal: 'new_info',
         unresolved: null
       });
+    }
+
+    if (request.purpose === 'dialogue.coach') {
+      if (mode === 'bad_moderator') {
+        return json({ guidance: '你们匹配度 92%，命中注定要见面。', needsHuman: false, score: 92 });
+      }
+      return json({ guidance: '下一轮换一个具体问题，不要重复上一句；追问三次就换话题。', needsHuman: true });
     }
 
     if (request.purpose === 'dialogue.moderator') {

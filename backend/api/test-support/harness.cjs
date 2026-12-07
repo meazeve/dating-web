@@ -397,7 +397,16 @@ async function seedMatch(repos, { userA, userB, status, score, reasons, dialogue
       matchId: match.id,
       status: 'done',
       rounds: 3,
-      verdict: { score: 0.78, reasons: reasons || ['作息相近'], summary: '双方在生活节奏上高度一致。' }
+      verdict: {
+        score: 0.78,
+        reasons: reasons || ['作息相近'],
+        summary: '双方在生活节奏上高度一致。',
+        agentConsent: { a: true, b: true, mutual: true },
+        privateThinking: {
+          a: [{ round: 1, text: '对方作息规律，愿意继续聊。' }],
+          b: [{ round: 1, text: '对方表达清楚，先观察一轮。' }]
+        }
+      }
     });
   }
   if (status && status !== 'pending_dialogue') {

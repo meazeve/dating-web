@@ -5,8 +5,8 @@
  * 契约：docs/MVP_CONTRACT.md §11.4、§4.2、§4.7；docs/筛选清单与提示词.md ③。
  *
  * 状态机（显式，不是自由聊天）：
- *   pending → running → (round 1..N) → verdict → done | failed
- * 预算：每对 20000 token（可配），单轮 8s 超时（clock/llm 注入，测试可用假实现）。
+ *   pending → running → (round 1..N，N≥9) → verdict → done | failed
+ * 预算：每对 80000 token（可配），单轮 30s 超时（clock/llm 注入，测试可用假实现）。
  * 超限语义（与契约 §11.4「对话失败/超时：返回失败，不伪造 verdict」一致）：
  *   - 预算超限：立即停止，status='budget_exceeded'，verdict=null；
  *   - 单轮超时：该轮记 timeout 继续；连续 2 轮超时或全部轮次超时 → status='timeout'，verdict=null。
@@ -21,7 +21,7 @@ const {
   RUN_STATUS, SESSION_STATUS, CRITERION_RESULT, SPEAKERS, INTERVENTION_KIND,
   numberConfig, readConfig
 } = require('./constants.cjs');
-const { detectDeadlock, guardModeratorReply, fallbackIntervention, interventionLogEntry } = require('./moderator.cjs');
+const { detectDialogueIssue, guardCoachReply, coachLogEntry } = require('./moderator.cjs');
 const { buildVerdict, buildReasonCard, sanitizeText } = require('./verdict.cjs');
 const { buildHeuristicDecisionSupport, decisionSupportReviewItems, validateDecisionSupport } = require('./decision-support.cjs');
 const prompts = require('../../prompts/dialogue/index.cjs');
@@ -60,6 +60,17 @@ function clipText(text, maxChars) {
   if (typeof text !== 'string') return null;
   const value = text.trim().replace(/\s+/g, ' ');
   return value ? value.slice(0, maxChars) : null;
+}
+
+/** 缺资料主题：清洗、去重；每场每人最多记 3 个（回问不刷屏）。 */
+function mergeMissingTopics(target, value) {
+  if (!Array.isArray(value)) return target;
+  for (const item of value) {
+    if (target.length >= 3) break;
+    const text = clipText(item, 20);
+    if (text && !target.includes(text)) target.push(text);
+  }
+  return target;
 }
 
 function estimateTokens(request, response) {  const usage = response && response.usage;
@@ -111,6 +122,9 @@ function toExpressInner(parsed) {
     next_action: typeof inner.next_action === 'string' ? inner.next_action : 'followup',
     open_questions: Array.isArray(inner.open_questions)
       ? inner.open_questions.filter(item => typeof item === 'string' && item).slice(0, 3)
+      : [],
+    missing_self: Array.isArray(inner.missing_self)
+      ? inner.missing_self.filter(item => typeof item === 'string' && item).slice(0, 3)
       : [],
     intervention: typeof inner.intervention === 'string' ? inner.intervention : null,
     judged
@@ -168,10 +182,13 @@ function createDialogueEngine(options = {}) {
   /** 注入 clock 的定时器不 unref：否则测试进程可能在超时回调前就退出。 */
   const injectedTimers = typeof clock.setTimeout === 'function';
 
-  const maxRounds = Math.max(3, Math.min(5, numberConfig(config, 'dialogue.max_rounds', 5)));
-  const tokenBudget = Math.max(1000, numberConfig(config, 'dialogue.token_budget', 20000));
-  const roundTimeoutMs = Math.max(1, numberConfig(config, 'dialogue.round_timeout_ms', 8000));
+  // 产品硬约束：至少 9 轮；上限 12 只给运维调参留余量，不改算法。
+  const maxRounds = Math.max(3, Math.min(12, numberConfig(config, 'dialogue.max_rounds', 9)));
+  const minRounds = Math.min(maxRounds, Math.max(3, numberConfig(config, 'dialogue.min_rounds', 9)));
+  const tokenBudget = Math.max(1000, numberConfig(config, 'dialogue.token_budget', 80000));
+  const roundTimeoutMs = Math.max(1, numberConfig(config, 'dialogue.round_timeout_ms', 30000));
   const maxInterventions = Math.max(0, numberConfig(config, 'dialogue.max_interventions', 3));
+  const coachMaxNotes = Math.max(0, numberConfig(config, 'dialogue.coach.max_notes', 2));
   const historyChars = Math.max(120, numberConfig(config, 'dialogue.history_summary_chars', 600));
   const decisionSupportEnabled = readConfig(config, 'dialogue.decision_support.enabled', true) !== false;
   const decisionMaxInferences = Math.max(0, numberConfig(config, 'dialogue.decision_support.max_inferences', 3));
@@ -407,6 +424,89 @@ function createDialogueEngine(options = {}) {
     throw new Error(`profile not found for ${userId}`);
   }
 
+  /**
+   * 本人私有资料：近期记忆 + 指令 + 知识库摘录。
+   * 仓储未实现时返回 null，对话照常跑（不因为新功能缺表而中断）。
+   */
+  async function loadOwnerContext(userId) {
+    if (!repos.agent) return null;
+    try {
+      const [memories, instruction, knowledge] = await Promise.all([
+        typeof repos.agent.listMemories === 'function'
+          ? repos.agent.listMemories({ userId, limit: 8, includeArchived: false })
+          : [],
+        typeof repos.agent.getInstruction === 'function' ? repos.agent.getInstruction(userId) : null,
+        typeof repos.agent.listKnowledge === 'function'
+          ? repos.agent.listKnowledge({ userId, limit: 3 })
+          : []
+      ]);
+      const context = {
+        memories: (memories || [])
+          .map(item => (typeof item === 'string' ? item : item && item.content))
+          .filter(text => typeof text === 'string' && text.trim())
+          .slice(0, 8),
+        instruction: instruction && typeof instruction.content === 'string' ? instruction.content.trim() : null,
+        knowledge: (knowledge || [])
+          .filter(item => item && item.status === 'ready' && item.textContent)
+          .map(item => ({ name: item.name || '知识库文件', excerpt: String(item.textContent).slice(0, 300) }))
+          .slice(0, 3)
+      };
+      if (!context.memories.length && !context.instruction && !context.knowledge.length) return null;
+      return context;
+    } catch (error) {
+      logger.warn('dialogue.owner_context_failed', { code: error && error.code });
+      return null;
+    }
+  }
+
+  /**
+   * 配对中分身缺本人资料 → 给本人留一条提问线程（「我的分身 → 对话记录」）。
+   * 同匹配幂等；任何失败只记日志，不影响对话主链路。
+   */
+  async function enqueueOwnerQuestions({ matchId, userId, peerName, topics } = {}) {
+    if (!Array.isArray(topics) || !topics.length) return null;
+    const agentRepo = repos.agent;
+    if (!agentRepo
+      || typeof agentRepo.createThread !== 'function'
+      || typeof agentRepo.appendThreadMessage !== 'function') return null;
+    try {
+      if (typeof agentRepo.findThreadByMatch === 'function') {
+        const existing = await agentRepo.findThreadByMatch({ userId, matchId });
+        if (existing) return existing;
+      }
+      const peer = peerName ? String(peerName).slice(0, 20) : '对方';
+      const list = topics.slice(0, 3);
+      const thread = await agentRepo.createThread({
+        userId,
+        matchId,
+        origin: 'match',
+        title: `和${peer}匹配时，分身想问你`
+      });
+      const content = `刚才和${peer}的分身聊到时，对方问到「${list.join('」「')}」，这些我这边没有你的真实信息，没敢替你编。方便跟我说说吗？`;
+      await agentRepo.appendThreadMessage({
+        userId,
+        threadId: thread.id,
+        role: 'agent',
+        content,
+        meta: { matchId, topics: list }
+      });
+      return thread;
+    } catch (error) {
+      logger.warn('dialogue.owner_questions_failed', {
+        matchId, code: error && error.code, message: error && error.message ? String(error.message).slice(0, 120) : undefined
+      });
+      return null;
+    }
+  }
+
+  function normalizeConsent(value, willingness) {
+    if (typeof value === 'boolean') return value;
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+    // 旧提示词没有 consent：用最后一轮明确意愿（1）兜底，含糊不算同意。
+    return willingness === 1;
+  }
+
   function historySummary(messages) {
     if (!messages.length) return null;
     const parts = messages.slice(-8).map(item => {
@@ -443,6 +543,8 @@ function createDialogueEngine(options = {}) {
     const fallbackB = criteriaSnapshot.profiles && criteriaSnapshot.profiles.b ? criteriaSnapshot.profiles.b : null;
     const profileA = await loadProfile(userA, fallbackA);
     const profileB = await loadProfile(userB, fallbackB);
+    const ownerA = await loadOwnerContext(userA);
+    const ownerB = await loadOwnerContext(userB);
 
     const existing = await repos.dialogue.getSession(matchId);
     if (existing && existing.status === SESSION_STATUS.DONE && existing.verdict) {
@@ -451,6 +553,7 @@ function createDialogueEngine(options = {}) {
         rounds: existing.round_count || existing.roundCount || 0,
         verdict: existing.verdict,
         summary: existing.verdict.summary || null,
+        agentConsent: existing.verdict.agentConsent || null,
         reused: true
       };
     }
@@ -518,6 +621,13 @@ function createDialogueEngine(options = {}) {
     let lastAnswerFromB = null;
     let willingnessA = null;
     let willingnessB = null;
+    let consentA = null;
+    let consentB = null;
+    const thinkingA = [];
+    const thinkingB = [];
+    const missingA = [];
+    const missingB = [];
+    const coachNotes = [];
 
     const selfA = projectPeer(profileA, 'after_mutual');
     const selfB = projectPeer(profileB, 'after_mutual');
@@ -544,7 +654,9 @@ function createDialogueEngine(options = {}) {
         criterion: criterionForA,
         topic,
         historySummary: summary,
-        pending: pendingForA
+        pending: pendingForA,
+        ownerContext: ownerA,
+        coachNotes
       });
       const outA = await generateTurn({
         context: {
@@ -555,7 +667,9 @@ function createDialogueEngine(options = {}) {
           criterion: criterionForA,
           topic,
           historySummary: summary,
-          pending: pendingForA
+          pending: pendingForA,
+          ownerContext: ownerA,
+          coachNotes
         },
         pending: pendingForA,
         requestId,
@@ -573,7 +687,11 @@ function createDialogueEngine(options = {}) {
         const parsed = outA.parsed || {};
         const judgement = parseJudgement(parsed, criteria, pendingForA);
         if (judgement) mergeJudgement(criteria, judgement);
+        mergeMissingTopics(missingA, parsed.missing_self);
         willingnessA = normalizeWillingness(parsed.willingness) ?? willingnessA;
+        consentA = normalizeConsent(parsed.consent, willingnessA);
+        const thinking = sanitizeText(parsed.thinking, 50);
+        if (thinking) thinkingA.push({ round, text: thinking });
         const utterance = clipText(outA.utterance, 200) || '（本轮没有产出可读内容）';
         await repos.dialogue.appendMessage({ sessionId, round, speaker: SPEAKERS[0], content: utterance });
         messages.push({ round, speaker: SPEAKERS[0], content: utterance });
@@ -599,7 +717,9 @@ function createDialogueEngine(options = {}) {
         criterion: criterionForB,
         topic,
         historySummary: historySummary(messages),
-        pending: pendingForB
+        pending: pendingForB,
+        ownerContext: ownerB,
+        coachNotes
       });
       const outB = await generateTurn({
         context: {
@@ -610,7 +730,9 @@ function createDialogueEngine(options = {}) {
           criterion: criterionForB,
           topic,
           historySummary: historySummary(messages),
-          pending: pendingForB
+          pending: pendingForB,
+          ownerContext: ownerB,
+          coachNotes
         },
         pending: pendingForB,
         requestId,
@@ -628,7 +750,11 @@ function createDialogueEngine(options = {}) {
         const parsed = outB.parsed || {};
         const judgement = parseJudgement(parsed, criteria, pendingForB);
         if (judgement) mergeJudgement(criteria, judgement);
+        mergeMissingTopics(missingB, parsed.missing_self);
         willingnessB = normalizeWillingness(parsed.willingness) ?? willingnessB;
+        consentB = normalizeConsent(parsed.consent, willingnessB);
+        const thinking = sanitizeText(parsed.thinking, 50);
+        if (thinking) thinkingB.push({ round, text: thinking });
         const utterance = clipText(outB.utterance, 200) || '（本轮没有产出可读内容）';
         await repos.dialogue.appendMessage({ sessionId, round, speaker: SPEAKERS[1], content: utterance });
         messages.push({ round, speaker: SPEAKERS[1], content: utterance });
@@ -648,38 +774,37 @@ function createDialogueEngine(options = {}) {
 
       roundRecords.push(record);
 
-      // 死锁 → 红娘介入（每类最多一次，总量受 maxInterventions 限制）
-      const deadlock = detectDeadlock({ rounds: roundRecords, criteria, interventions });
-      if (deadlock && interventions.length < maxInterventions && !budget.exceeded()) {
-        const requestM = prompts.moderator.build({
-          kind: deadlock.kind,
-          evidence: deadlock.evidence,
+      // 红娘静默监测：只在循环/低密度/重复三次/试探过多时给分身内部提示。
+      // 不发言、不写对话记录；guidance 只注入后续轮次。
+      const issue = detectDialogueIssue({ rounds: roundRecords, criteria, interventions });
+      if (issue && interventions.length < maxInterventions && !budget.exceeded()) {
+        const requestC = prompts.coach.build({
+          kind: issue.kind,
+          evidence: issue.evidence,
           plan: { criteria: criteria.map(item => ({ id: item.id, result: item.result })) },
           historySummary: historySummary(messages),
           rounds: round
         });
-        const outM = await callWithTimeout({ ...requestM, requestId });
-        const guard = outM.ok
-          ? guardModeratorReply(parseJson(outM.value) || {})
-          : { ok: false, dropped: [outM.reason] };
-        if (outM.ok) budget.add(estimateTokens(requestM, outM.value));
-        const reply = guard.ok ? guard : fallbackIntervention(deadlock.kind, deadlock.kind === INTERVENTION_KIND.INFO_GAP);
-        const entry = interventionLogEntry({
-          kind: deadlock.kind,
-          evidence: deadlock.evidence,
-          reply,
+        const outC = await callWithTimeout({ ...requestC, requestId });
+        if (outC.ok) budget.add(estimateTokens(requestC, outC.value));
+        const coached = guardCoachReply(outC.ok ? parseJson(outC.value) : null, issue.kind);
+        const entry = coachLogEntry({
+          kind: issue.kind,
+          evidence: issue.evidence,
+          guidance: coached.guidance,
+          needsHuman: coached.needsHuman,
           round,
           at: now()
         });
         interventions.push(entry);
-        await repos.dialogue.appendMessage({ sessionId, round, speaker: SPEAKERS[2], content: entry.message });
-        messages.push({ round, speaker: SPEAKERS[2], content: entry.message });
+        coachNotes.push(coached.guidance);
+        while (coachNotes.length > coachMaxNotes) coachNotes.shift();
       }
     }
 
     const roundsPlayed = roundRecords.length;
     if (!stopReason && timedOutRounds >= maxRounds) stopReason = RUN_STATUS.TIMEOUT;
-    if (!stopReason && roundsPlayed < Math.min(3, maxRounds)) stopReason = RUN_STATUS.FAILED;
+    if (!stopReason && roundsPlayed < minRounds) stopReason = RUN_STATUS.FAILED;
 
     if (stopReason === RUN_STATUS.BUDGET_EXCEEDED || stopReason === RUN_STATUS.TIMEOUT || stopReason === RUN_STATUS.FAILED) {
       await repos.dialogue.finishSession({
@@ -700,10 +825,13 @@ function createDialogueEngine(options = {}) {
       };
     }
 
-    // 终局：理由卡（尽量调 LLM；失败则用确定性模板，不编造结论）
+    // 分身独立表态：双方都同意才触发红娘总结（各自理由不落 verdict，也不给对方看）。
+    const mutualConsent = consentA === true && consentB === true;
+
+    // 终局：只有双方都同意才让红娘做总结/理由卡；否则 summary 留空，不伪造结论。
     let verdictSource = 'llm';
     let parsedVerdict = null;
-    if (!budget.exceeded()) {
+    if (mutualConsent && !budget.exceeded()) {
       const requestV = prompts.reasonCard.build({
         criteria: criteria.map(item => ({ ...item })),
         judgements: criteria.filter(item => item.note).map(item => ({ criterionId: item.id, result: item.result, note: item.note })),
@@ -753,14 +881,19 @@ function createDialogueEngine(options = {}) {
       // 理由卡 LLM 失败（verdictSource=template）时用亲友口吻的确定性兜底，不让 summary 变成空模板。
       summary: parsedVerdict && typeof parsedVerdict.summary === 'string' && parsedVerdict.summary.trim()
         ? parsedVerdict.summary
-        : prompts.reasonCard.fallbackSummary({
-          commonGrounds,
-          unknownLabels: criteria
-            .filter(item => item.result === CRITERION_RESULT.UNKNOWN)
-            .map(item => item.question || item.group || item.id),
-          passCount: criteria.filter(item => item.result === CRITERION_RESULT.PASS).length,
-          total: criteria.length
-        }),
+        : (mutualConsent
+          ? prompts.reasonCard.fallbackSummary({
+            commonGrounds,
+            unknownLabels: criteria
+              .filter(item => item.result === CRITERION_RESULT.UNKNOWN)
+              .map(item => item.question || item.group || item.id),
+            passCount: criteria.filter(item => item.result === CRITERION_RESULT.PASS).length,
+            total: criteria.length
+          })
+          : null),
+      summarySuppressed: !mutualConsent,
+      agentConsent: { a: consentA === true, b: consentB === true, mutual: mutualConsent },
+      privateThinking: { a: thinkingA, b: thinkingB },
       meta: {
         verdictSource,
         rounds: roundsPlayed,
@@ -768,19 +901,23 @@ function createDialogueEngine(options = {}) {
         startedAt: startedAt.toISOString(),
         promptVersions: prompts.PROMPT_VERSIONS,
         kb: plan.kb || null,
+        ownerQuestions: { a: missingA.slice(), b: missingB.slice() },
         interventions: interventions.map(item => ({ ...item }))
       }
     });
 
     // 决策辅助只追加字段：score / reasons / willingness / criteria 一律沿用上面的 verdict。
-    const decisionSupport = await resolveDecisionSupport({
-      messages,
-      criteria,
-      verdict,
-      budget,
-      requestId,
-      allowLlm: true
-    });
+    // 只有双方分身都同意、红娘已触发总结时才生成，避免把未成立的匹配包装成结论。
+    const decisionSupport = mutualConsent
+      ? await resolveDecisionSupport({
+        messages,
+        criteria,
+        verdict,
+        budget,
+        requestId,
+        allowLlm: true
+      })
+      : null;
     const enrichedVerdict = withDecisionSupport(verdict, decisionSupport);
 
     await repos.dialogue.finishSession({
@@ -802,14 +939,19 @@ function createDialogueEngine(options = {}) {
       });
     }
 
+    // 缺资料回问本人：只在「分身确实没资料可答」时生成，软提示、不拦截约会。
+    await enqueueOwnerQuestions({ matchId, userId: userA, peerName: profileB.displayName, topics: missingA });
+    await enqueueOwnerQuestions({ matchId, userId: userB, peerName: profileA.displayName, topics: missingB });
+
     return {
       status: RUN_STATUS.DONE,
       rounds: roundsPlayed,
       verdict: enrichedVerdict,
-      summary: enrichedVerdict.summary,
+      summary: mutualConsent ? enrichedVerdict.summary : null,
       tokens: budget.snapshot(),
       interventions: interventions.map(item => ({ ...item })),
-      degraded: verdictSource !== 'llm'
+      degraded: verdictSource !== 'llm',
+      agentConsent: { a: consentA === true, b: consentB === true, mutual: mutualConsent }
     };
   }
 
@@ -849,18 +991,26 @@ function createDialogueEngine(options = {}) {
       throw error;
     }
     const session = await repos.dialogue.getSession(matchId);
-    if (!session) return { messages: [], summary: null };
-    const messages = await repos.dialogue.listMessages({ sessionId: session.id, limit: 200 });
+    if (!session) return { messages: [], summary: null, thinking: [] };
+    const rows = await repos.dialogue.listMessages({ sessionId: session.id, limit: 200 });
+    const viewerSide = userId === userA ? 'a' : 'b';
+    const verdict = session.verdict || null;
     return {
-      messages: (messages || []).map(item => ({
-        round: item.round,
-        speaker: item.speaker,
-        content: item.content,
-        createdAt: item.created_at || item.createdAt || null
-      })),
-      summary: session.verdict ? session.verdict.summary : null,
+      // 红娘默认不出现在对话里；旧会话里残留的 moderator 消息也在这里过滤掉。
+      messages: (rows || [])
+        .filter(item => item.speaker !== 'moderator')
+        .map(item => ({
+          round: item.round,
+          speaker: item.speaker,
+          content: item.content,
+          createdAt: item.created_at || item.createdAt || null
+        })),
+      summary: verdict ? verdict.summary : null,
       status: session.status,
-      interventions: session.verdict && session.verdict.meta ? session.verdict.meta.interventions || [] : []
+      agentConsent: verdict && verdict.agentConsent ? verdict.agentConsent : null,
+      thinking: verdict && verdict.privateThinking && Array.isArray(verdict.privateThinking[viewerSide])
+        ? verdict.privateThinking[viewerSide]
+        : []
     };
   }
 
@@ -888,10 +1038,10 @@ function createDialogueEngine(options = {}) {
   }
 
   /**
-   * 双分身对话（纯函数式，可无仓储）：3~5 轮，A/B 各一次 + 红娘最多一次/类。
+   * 双分身对话（纯函数式，可无仓储）：默认 9 轮（至少 min_rounds），A/B 各一次 + 红娘最多一次/类。
    * - 判据来自 planA/planB（各自 3~5 条，必须存在于 kb/data/criteria.json）；
    * - unknown 不通过；红娘不打分、不替用户表态、每次介入写 interventionLog；
-   * - 预算 20000 token/对、单轮 8s（clock 驱动）；超预算立即出 verdict；
+   * - 预算 80000 token/对、单轮 30s（clock 驱动）；超预算立即出 verdict；
    * - 结果卡最多 3 条，含判据通过项 + 一个不确定项。
    *
    * @param {{a:object,b:object,planA?:Array,planB?:Array,matchId?:string,requestId?:string}} input
@@ -947,6 +1097,15 @@ function createDialogueEngine(options = {}) {
     const commonGrounds = profileCommonGrounds(profileA, profileB);
     let willingnessA = null;
     let willingnessB = null;
+    let consentA = null;
+    let consentB = null;
+    const thinkingA = [];
+    const thinkingB = [];
+    const missingA = [];
+    const missingB = [];
+    const coachNotes = [];
+    const ownerA = a.ownerContext || null;
+    const ownerB = b.ownerContext || null;
     let lastAskedByA = null;
     let lastAskedByB = null;
     let lastAnswerFromB = null;
@@ -990,6 +1149,8 @@ function createDialogueEngine(options = {}) {
         criterionId: criterion.id,
         judgement: merged,
         willingness,
+        consent: normalizeConsent(parsed.consent, willingness),
+        thinking: sanitizeText(parsed.thinking, 50),
         signal: typeof parsed.signal === 'string' ? parsed.signal : 'new_info'
       };
     }
@@ -1031,7 +1192,9 @@ function createDialogueEngine(options = {}) {
         criterion: criterionForA,
         topic,
         historySummary: summary,
-        pending: pendingForA
+        pending: pendingForA,
+        ownerContext: ownerA,
+        coachNotes
       });
       const outA = await generateTurn({
         context: {
@@ -1042,7 +1205,9 @@ function createDialogueEngine(options = {}) {
           criterion: criterionForA,
           topic,
           historySummary: summary,
-          pending: pendingForA
+          pending: pendingForA,
+          ownerContext: ownerA,
+          coachNotes
         },
         pending: pendingForA,
         requestId,
@@ -1060,9 +1225,11 @@ function createDialogueEngine(options = {}) {
         const turn = parseTurnPayload({ json: outA.parsed }, pendingForA, criterionForA, 'a_agent');
         turn.content = outA.utterance;
         if (turn.willingness !== null) willingnessA = turn.willingness;
+        if (typeof turn.consent === 'boolean') consentA = turn.consent;
+        if (turn.thinking) thinkingA.push({ round, text: turn.thinking });
         turns.push({ round, speaker: 'a_agent', ...turn, timedOut: false, failed: false });
         messages.push({ round, speaker: SPEAKERS[0], content: turn.content || '（本轮没有产出可读内容）' });
-        roundRecord.a = { signal: turn.signal, willingness: willingnessA, utterance: turn.content };
+        roundRecord.a = { signal: turn.signal, willingness: willingnessA, utterance: turn.content, criterionId: criterionForA.id };
       }
       if (stopReason) break;
       if (budget.exceeded()) { roundRecords.push(roundRecord); stopReason = RUN_STATUS.BUDGET_EXCEEDED; break; }
@@ -1078,7 +1245,9 @@ function createDialogueEngine(options = {}) {
         criterion: criterionForB,
         topic,
         historySummary: historySummary(messages),
-        pending: pendingForB
+        pending: pendingForB,
+        ownerContext: ownerB,
+        coachNotes
       });
       const outB = await generateTurn({
         context: {
@@ -1089,7 +1258,9 @@ function createDialogueEngine(options = {}) {
           criterion: criterionForB,
           topic,
           historySummary: historySummary(messages),
-          pending: pendingForB
+          pending: pendingForB,
+          ownerContext: ownerB,
+          coachNotes
         },
         pending: pendingForB,
         requestId,
@@ -1107,9 +1278,11 @@ function createDialogueEngine(options = {}) {
         const turn = parseTurnPayload({ json: outB.parsed }, pendingForB, criterionForB, 'b_agent');
         turn.content = outB.utterance;
         if (turn.willingness !== null) willingnessB = turn.willingness;
+        if (typeof turn.consent === 'boolean') consentB = turn.consent;
+        if (turn.thinking) thinkingB.push({ round, text: turn.thinking });
         turns.push({ round, speaker: 'b_agent', ...turn, timedOut: false, failed: false });
         messages.push({ round, speaker: SPEAKERS[1], content: turn.content || '（本轮没有产出可读内容）' });
-        roundRecord.b = { signal: turn.signal, willingness: willingnessB, utterance: turn.content };
+        roundRecord.b = { signal: turn.signal, willingness: willingnessB, utterance: turn.content, criterionId: criterionForB.id };
         lastAnswerFromB = turn.content;
       }
       if (stopReason) break;
@@ -1117,38 +1290,35 @@ function createDialogueEngine(options = {}) {
       roundRecords.push(roundRecord);
       if (budget.exceeded()) { stopReason = RUN_STATUS.BUDGET_EXCEEDED; break; }
 
-      // 红娘：四类死锁 → 介入一次；意愿分歧直接终止判定（5.2「终止判定」）
-      const deadlock = detectDeadlock({ rounds: roundRecords, criteria, interventions: interventionLog });
-      if (deadlock && interventionLog.length < maxInterventions) {
-        const requestM = prompts.moderator.build({
-          kind: deadlock.kind,
-          evidence: deadlock.evidence,
+      // 红娘静默监测：只给分身内部提示，不进入 turns/messages。
+      const issue = detectDialogueIssue({ rounds: roundRecords, criteria, interventions: interventionLog });
+      if (issue && interventionLog.length < maxInterventions) {
+        const requestC = prompts.coach.build({
+          kind: issue.kind,
+          evidence: issue.evidence,
           plan: { criteria: criteria.map(item => ({ id: item.id, result: item.result })) },
           historySummary: historySummary(messages),
           rounds: round
         });
-        const outM = await callLlm({ ...requestM, requestId });
-        const guard = outM.ok
-          ? guardModeratorReply(parseJson(outM.value) || {})
-          : { ok: false, dropped: [outM.reason] };
-        if (outM.ok) budget.add(estimateTokens(requestM, outM.value));
-        const reply = guard.ok ? guard : fallbackIntervention(deadlock.kind, deadlock.kind === INTERVENTION_KIND.INFO_GAP);
-        const entry = interventionLogEntry({ kind: deadlock.kind, evidence: deadlock.evidence, reply, round, at: now() });
+        const outC = await callLlm({ ...requestC, requestId });
+        if (outC.ok) budget.add(estimateTokens(requestC, outC.value));
+        const coached = guardCoachReply(outC.ok ? parseJson(outC.value) : null, issue.kind);
+        const entry = coachLogEntry({ kind: issue.kind, evidence: issue.evidence, guidance: coached.guidance, needsHuman: coached.needsHuman, round, at: now() });
         interventionLog.push(entry);
-        turns.push({ round, speaker: 'moderator', content: entry.message, interventionKind: entry.kind, judgement: null, signal: 'intervention' });
-        messages.push({ round, speaker: SPEAKERS[2], content: entry.message });
-        if (deadlock.kind === INTERVENTION_KIND.WILLINGNESS_GAP) willingnessGapSeen = true;
+        coachNotes.push(coached.guidance);
+        while (coachNotes.length > coachMaxNotes) coachNotes.shift();
+        if (issue.kind === INTERVENTION_KIND.WILLINGNESS_GAP) willingnessGapSeen = true;
         if (budget.exceeded()) { stopReason = RUN_STATUS.BUDGET_EXCEEDED; break; }
       }
 
-      // 意愿分歧：至少聊满 3 轮再终止判定（5.2「终止判定」），避免 2 轮就下结论
-      if (willingnessGapSeen && round >= 3) {
+      // 意愿分歧：聊满 min_rounds（默认 9）再终止判定（5.2「终止判定」），避免提前下结论
+      if (willingnessGapSeen && round >= minRounds) {
         stopReason = 'willingness_gap';
         break;
       }
 
-      // 判据全部有结论且已满 3 轮：可以收敛，不必耗满 5 轮
-      if (round >= 3 && criteria.every(item => item.result !== null)) break;
+      // 判据全部有结论且已满 min_rounds：可以收敛，不必耗满 maxRounds
+      if (round >= minRounds && criteria.every(item => item.result !== null)) break;
     }
 
     // 未判定一律 unknown（不默认通过）
@@ -1158,7 +1328,7 @@ function createDialogueEngine(options = {}) {
 
     const roundsPlayed = roundRecords.length;
     const infraFailure = stopReason === RUN_STATUS.TIMEOUT || stopReason === RUN_STATUS.FAILED;
-    if (!stopReason && roundsPlayed < 3) stopReason = RUN_STATUS.TIMEOUT;
+    if (!stopReason && roundsPlayed < minRounds) stopReason = RUN_STATUS.TIMEOUT;
     if (!stopReason && timedOutRounds >= maxRounds) stopReason = RUN_STATUS.TIMEOUT;
 
     const tokens = budget.snapshot();
@@ -1175,19 +1345,23 @@ function createDialogueEngine(options = {}) {
       .filter(item => item.result === CRITERION_RESULT.UNKNOWN)
       .map(item => Object.freeze({ id: item.id, question: item.question, handling: kb.getCriterion(item.id).unknown_handling }));
 
+    // 只有双方分身都同意，红娘才触发总结；否则不给 summary / 理由卡。
+    const mutualConsent = consentA === true && consentB === true;
     let verdict = null;
     let reasonCard = null;
     if (!infraFailure) {
       // 给用户看的叙事 summary 走亲友口吻的确定性兜底模板（此路径不调 LLM），
       // 经 verdict.summary 一路带到 API 的 dialogue.summary。
-      const summaryText = prompts.reasonCard.fallbackSummary({
-        commonGrounds,
-        unknownLabels: criteria
-          .filter(item => item.result === CRITERION_RESULT.UNKNOWN)
-          .map(item => item.question || item.group || item.id),
-        passCount: criteria.filter(item => item.result === CRITERION_RESULT.PASS).length,
-        total: criteria.length
-      });
+      const summaryText = mutualConsent
+        ? prompts.reasonCard.fallbackSummary({
+          commonGrounds,
+          unknownLabels: criteria
+            .filter(item => item.result === CRITERION_RESULT.UNKNOWN)
+            .map(item => item.question || item.group || item.id),
+          passCount: criteria.filter(item => item.result === CRITERION_RESULT.PASS).length,
+          total: criteria.length
+        })
+        : null;
       verdict = buildVerdict({
         criteria,
         willingness: { a: willingnessA, b: willingnessB },
@@ -1196,6 +1370,9 @@ function createDialogueEngine(options = {}) {
         uncertainty: null,
         risks: [],
         summary: summaryText,
+        summarySuppressed: !mutualConsent,
+        agentConsent: { a: consentA === true, b: consentB === true, mutual: mutualConsent },
+        privateThinking: { a: thinkingA, b: thinkingB },
         meta: {
           source: 'deterministic',
           rounds: roundsPlayed,
@@ -1206,9 +1383,11 @@ function createDialogueEngine(options = {}) {
           interventions: interventionLog.map(item => ({ ...item }))
         }
       });
-      reasonCard = buildReasonCard({ criteria, verdict, commonGrounds });
+      reasonCard = mutualConsent ? buildReasonCard({ criteria, verdict, commonGrounds }) : null;
       // 确定性路径只挂 heuristic（不调 LLM），保证同输入同输出。
-      verdict = withDecisionSupport(verdict, heuristicDecisionSupport({ messages, criteria, verdict, at: startedAt }));
+      if (mutualConsent) {
+        verdict = withDecisionSupport(verdict, heuristicDecisionSupport({ messages, criteria, verdict, at: startedAt }));
+      }
     }
 
     let status = RUN_STATUS.DONE;
@@ -1243,7 +1422,7 @@ function createDialogueEngine(options = {}) {
     runPair,
     getTranscript,
     evaluate,
-    _internals: Object.freeze({ maxRounds, tokenBudget, roundTimeoutMs, maxInterventions })
+    _internals: Object.freeze({ maxRounds, minRounds, tokenBudget, roundTimeoutMs, maxInterventions })
   });
 }
 

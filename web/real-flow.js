@@ -18,6 +18,8 @@
     error: {},
     matchId: null,
     dateId: null,
+    threadId: null,
+    threadKind: null,
     onboard: null,
     lastAction: null
   };
@@ -41,6 +43,17 @@
   const { MATCH_TEXT, DATE_TEXT, ADMISSION_TEXT, REPORT_TEXT } = FL;
   const errText = FL.errText;
   const { fmtDate, fmtClock, fmtWhen } = FL;
+
+  /* 错误 toast 统一带“反馈给运维”：自动带上 requestId / code，方便运维定位。 */
+  function errDetail(err) {
+    const e = err || {};
+    return { errorText: errText(err), requestId: e.requestId || null, code: e.code || null, status: e.status || null };
+  }
+  function toastError(text, err) {
+    if (typeof window.toastError !== 'function') return toast(text);
+    /* 只有文案没有 err（比如逐文件上传失败的字符串）时，别让 errDetail 覆盖成“未知错误” */
+    window.toastError(text, err ? errDetail(err) : { requestId: null });
+  }
 
   /* ---------- 通用工具 ---------- */
 
@@ -101,6 +114,7 @@
         <div class="status-symbol">${ICON('clock', 30)}</div>
         <h2>暂时无法加载</h2>
         <p>${esc(errText(err))}</p>
+        ${window.OpsFeedback ? `<p class="tiny muted" style="text-align:center">${window.OpsFeedback.link('反馈给运维', errDetail(err))}</p>` : ''}
       </div>
       ${extra}
       ${consent}
@@ -139,14 +153,34 @@
     optin: () => API.optInStatus(),
     profile: () => API.getProfile(),
     currentMatch: () => API.currentMatch(),
-    matchDetail: () => API.getMatch(RS.matchId),
+    matchDetail: () => Promise.all([
+      API.getMatch(RS.matchId),
+      API.listAgentThreads().catch(() => null)
+    ]).then(([detail, threads]) => {
+      const items = (threads && threads.items) || [];
+      const ownerThread = items.find(item => item.kind === 'match' && item.matchId === RS.matchId) || null;
+      return Object.assign({}, detail, { ownerThread });
+    }),
+    agentThreads: () => API.listAgentThreads(),
+    agentThread: () => (RS.threadKind === 'onboarding'
+      ? API.getOnboardingThread(RS.threadId)
+      : API.getAgentThread(RS.threadId)),
     matches: () => API.listMatches({ status: 'all', limit: 20 }),
     datesUpcoming: () => API.listDates('upcoming'),
     datesCompleted: () => API.listDates('completed'),
     datesCancelled: () => API.listDates('cancelled'),
     dateDetail: () => API.getDate(RS.dateId),
     feedbackList: () => API.listFeedback(),
-    notifications: () => API.notifications({ limit: 20 })
+    notifications: () => API.notifications({ limit: 20 }),
+    agentProfile: () => Promise.all([
+      API.listAgentMemories(),
+      API.listAgentKnowledge(),
+      API.getAgentInstruction()
+    ]).then(([memories, knowledge, instruction]) => ({
+      memories: (memories && memories.items) || [],
+      knowledge: (knowledge && knowledge.items) || [],
+      instruction: (instruction && instruction.instruction && instruction.instruction.text) || ''
+    }))
   };
   const inflight = {};
 
@@ -209,7 +243,7 @@
           const key = refresh ? refresh() : null;
           if (key) { RS.status[key] = 'idle'; retry(key); }
         } catch (err) {
-          toast(errText(err));
+          toastError(errText(err), err);
         } finally {
           btn.disabled = false;
         }
@@ -299,7 +333,7 @@
     if (KB.guestMode) {
       return `<section class="stack home-real">
         <header class="row between">
-          <div><p class="tiny muted">我的分身</p><h1 class="page-title">欢迎来到 Match</h1></div>
+          <div><p class="tiny muted">我的分身</p><h1 class="page-title">欢迎来到千寻</h1></div>
         </header>
         <div class="records-empty-state">
           <h2>还没有匹配，快来开启你的心动吧</h2>
@@ -415,7 +449,7 @@
       render();
       return true;
     } catch (err) {
-      toast(errText(err));
+      toastError(errText(err), err);
       return false;
     } finally {
       if (btn) btn.disabled = false;
@@ -453,7 +487,7 @@
           render();
         } catch (err) {
           cb.checked = !next;
-          toast(errText(err));
+          toastError(errText(err), err);
         } finally {
           cb.disabled = false;
         }
@@ -472,6 +506,14 @@
 
   /* 统一绑定「点开某个匹配 / 约会」，首页与记录页共用 */
   function bindOpeners() {
+    document.querySelectorAll('[data-open-thread]').forEach(node => {
+      node.onclick = () => {
+        RS.threadId = node.dataset.openThread;
+        RS.threadKind = node.dataset.threadKind || 'match';
+        RS.status.agentThread = 'idle';
+        openScreen('agent-thread');
+      };
+    });
     document.querySelectorAll('[data-open-match]').forEach(node => {
       node.onclick = () => {
         RS.matchId = node.dataset.openMatch;
@@ -491,7 +533,7 @@
           render();
         } catch (err) {
           node.disabled = false;
-          toast(errText(err));
+          toastError(errText(err), err);
         }
       };
     });
@@ -767,6 +809,14 @@
     const peer = detail.peer || {};
     const match = detail.match || {};
     const photo = firstPhoto(peer);
+    const ownerThread = detail.ownerThread || null;
+    const ownerThreadCard = ownerThread
+      ? `<aside class="attention">
+          <div class="attention-title">${ICON('message', 15)}<strong>你的分身想问你</strong></div>
+          <p>${esc((ownerThread.lastMessage && ownerThread.lastMessage.content) || '分身替你聊天时遇到了没有资料的问题，想跟你确认。')}</p>
+          <button class="text-link" data-open-thread="${esc(ownerThread.id)}" data-thread-kind="match">${ownerThread.status === 'open' ? '去回复分身' : '查看记录'}</button>
+        </aside>`
+      : '';
     return `<div class="stack">
       <article class="recommend-card recommend-refined">
         ${photo ? `<img class="recommend-photo" src="${esc(photo)}" alt="${esc(peer.displayName || '对方')}的照片">` : `<div class="recommend-photo peer-photo-empty">${ICON('person', 42)}</div>`}
@@ -777,8 +827,9 @@
         <div class="recommend-body">
           ${match.score ? `<p class="tiny muted">匹配度 ${Math.round(Number(match.score) * 100)}%</p>` : ''}
           ${reasonsList(match.reasons)}
+          ${ownerThreadCard}
           ${decisionSupportHtml(detail.dialogue && detail.dialogue.decisionSupport)}
-          ${detail.dialogue && detail.dialogue.summary ? `<aside class="attention"><div class="attention-title">${ICON('message', 15)}<strong>分身对话的结论</strong></div>${dialogueVerdictHtml(detail.dialogue)}<p>${esc(detail.dialogue.summary)}</p></aside>` : ''}
+          ${detail.dialogue && detail.dialogue.summary && !(detail.dialogue.agentConsent && detail.dialogue.agentConsent.mutual === false) ? `<aside class="attention"><div class="attention-title">${ICON('message', 15)}<strong>分身对话的结论</strong></div>${dialogueVerdictHtml(detail.dialogue)}<p>${esc(detail.dialogue.summary)}</p></aside>` : ''}
           ${decisionBlock(detail)}
         </div>
       </article>
@@ -813,7 +864,7 @@
       else if (decision === 'accept') openScreen('waiting');
       else openScreen('records');
     } catch (err) {
-      toast(errText(err));
+      toastError(errText(err), err);
       if (err.code === 'DECISION_CLOSED' || err.code === 'CONFLICT' || err.code === 'STATE_INVALID') {
         RS.status.matchDetail = 'idle';
         ensureMatchDetail(true);
@@ -833,25 +884,34 @@
     const peer = detail.peer || {};
     const match = detail.match || {};
     const dialogue = detail.dialogue || {};
-    const messages = Array.isArray(dialogue.messages) ? dialogue.messages : [];
-    /* speaker 是 a_agent/b_agent，对应 match 的 user_a/user_b。契约里没有回传
-       “我是 a 还是 b”，只有能被证实时才标「我的/对方」，否则用中性代号，不猜。 */
+    const messages = (Array.isArray(dialogue.messages) ? dialogue.messages : [])
+      .filter(m => String(m.speaker || '').toLowerCase() !== 'moderator');
+    const consent = dialogue.agentConsent && typeof dialogue.agentConsent === 'object' ? dialogue.agentConsent : null;
+    const thinking = Array.isArray(dialogue.thinking) ? dialogue.thinking.filter(item => item && item.text) : [];
+    const summaryVisible = Boolean(dialogue.summary) && !(consent && consent.mutual === false);
+    /* speaker 是 a_agent/b_agent/moderator：两侧都按用户名署名（后端 me.side + me.displayName
+       给出本方是哪一边），红娘固定叫「红娘」，不再出现 A/B 代号。 */
     const myId = (detail.me && detail.me.userId) || (RS.data.me && RS.data.me.id) || null;
     const aId = match.userA || match.user_a || null;
     const bId = match.userB || match.user_b || null;
-    let mySide = match.mySide || (detail.me && detail.me.side) || null;
+    let mySide = (detail.me && detail.me.side) || match.mySide || null;
     if (!mySide && myId && aId) mySide = myId === aId ? 'a' : (myId === bId ? 'b' : null);
+    const meName = (detail.me && detail.me.displayName)
+      || (RS.data.me && RS.data.me.displayName) || '我';
+    const peerName = peer.displayName || '对方';
     const speakerLabel = speaker => {
-      const side = String(speaker || '').charAt(0).toLowerCase();
-      if (!(side === 'a' || side === 'b')) return '分身';
-      if (mySide === 'a' || mySide === 'b') return side === mySide ? '我的 AI 分身' : '对方的 AI 分身';
-      return `AI 分身 ${side.toUpperCase()}`;
+      const raw = String(speaker || '').toLowerCase();
+      if (raw === 'moderator') return '红娘';
+      const side = raw.charAt(0);
+      if (side !== 'a' && side !== 'b') return '红娘';
+      if (mySide === 'a' || mySide === 'b') return side === mySide ? meName : peerName;
+      return side === 'a' ? '一方' : '另一方';
     };
     const body = messages.length
       ? messages.map(m => {
         const side = String(m.speaker || '').charAt(0).toLowerCase();
-        const mine = mySide && side === mySide;
-        return `<div class="chat-message${mine ? ' right' : ''}">
+        const mine = (mySide === 'a' || mySide === 'b') && side === mySide;
+        return `<div class="chat-message${mine ? ' right' : ''}${String(m.speaker || '').toLowerCase() === 'moderator' ? ' moderator' : ''}">
           <p class="speaker">${speakerLabel(m.speaker)}</p>
           <div class="chat-bubble"><p>${esc(m.content || '')}</p></div>
         </div>`;
@@ -860,9 +920,16 @@
     return `<div class="dialogue-screen">
       <div class="dialogue-intro"><h1>先听听彼此的期待</h1><p class="tiny muted">${esc(peer.displayName || '对方')} · 共 ${dialogue.rounds || 0} 轮</p></div>
       <div class="dialogue-controls"><div class="dialogue-state"><i></i><span>${esc(dialogue.status === 'done' ? '对话结束' : (dialogue.status || '准备中'))}</span></div></div>
-      ${mySide ? '' : '<p class="tiny muted">A / B 是两个 AI 分身的代号，顺序不对外暴露。</p>'}
-      <div class="dialogue-chat" role="log" aria-label="AI 分身对话">${body}${decisionSupportHtml(dialogue.decisionSupport)}</div>
-      ${dialogue.summary ? `<aside class="attention"><strong>结论</strong>${dialogueVerdictHtml(dialogue)}<p>${esc(dialogue.summary)}</p></aside>` : ''}
+      <p class="tiny muted">两个分身先替你聊一轮。你的想法只有你自己看得到，对方看不到；只有双方分身都愿意见面时，红娘才会给出结论。</p>
+      <div class="dialogue-chat" role="log" aria-label="分身对话">${body}${decisionSupportHtml(dialogue.decisionSupport)}</div>
+      ${thinking.length ? `<details class="agent-thinking">
+        <summary>你的分身在判断什么</summary>
+        <ul>${thinking.map(item => `<li>${item.round ? `<span class="tiny muted">第 ${esc(item.round)} 轮</span> ` : ''}${esc(item.text)}</li>`).join('')}</ul>
+        <p class="tiny muted">这是你的分身写给你的判断依据，对方看不到。</p>
+      </details>` : ''}
+      ${consent && consent.mutual ? `<div class="notice ok">双方分身都表示愿意见面，红娘已给出结论；最终是否见面仍由你们本人决定。</div>` : ''}
+      ${consent && consent.mutual === false ? `<div class="notice warn">${consent.mine === false ? '你的分身这次还有顾虑，暂时没有同意见面。' : '对方的分身这次还有顾虑，暂时没有同意见面。'}红娘不做总结，也不替任何人表态。</div>` : ''}
+      ${summaryVisible ? `<aside class="attention"><strong>结论</strong>${dialogueVerdictHtml(dialogue)}<p>${esc(dialogue.summary)}</p></aside>` : ''}
       <div class="dialogue-footer"><button class="btn btn-primary" data-go="recommendation">认识真实的对方</button></div>
       <button class="btn btn-ghost" data-go="safety" style="margin-top:10px">举报 / 拉黑</button>
     </div>`;
@@ -871,6 +938,318 @@
   window.ScreenHooks.dialogue = () => {
     bindRetries(() => 'matchDetail');
     ensureMatchDetail().catch(() => {});
+  };
+
+  /* ---------- 我的分身（近期记忆 / 知识库 / 指令） ---------- */
+
+  const KNOWLEDGE_STATUS_TEXT = { parsed: '已解析', received: '已接收', pending_parse: '待解析' };
+  const KNOWLEDGE_KIND_TEXT = { text: '文本', image: '图片', document: '文档' };
+
+  function agentProfileHtml() {
+    if (window.DEMO_MODE) {
+      return `<div class="stack">${D.head('我的分身')}
+        <div class="card stack-sm"><p class="small muted">演示模式：登录后可以查看和修改你分身的近期记忆、知识库与指令。</p></div>
+      </div>`;
+    }
+    if (KB.guestMode) {
+      return `<div class="stack">${D.head('我的分身')}
+        <div class="notice">登录后可以使用「我的分身」。</div>
+      </div>`;
+    }
+    const status = RS.status.agentProfile;
+    if (status === 'offline') return offlineBlock('agentProfile');
+    if (status === 'error') return errorBlock(RS.error.agentProfile, 'agentProfile');
+    if (status !== 'ready') return `<div class="stack">${D.head('我的分身')}${loadingBlock('正在读取分身的记忆…')}</div>`;
+
+    const data = RS.data.agentProfile || {};
+    const memories = Array.isArray(data.memories) ? data.memories : [];
+    const knowledge = Array.isArray(data.knowledge) ? data.knowledge : [];
+    const editId = RS.data.agentEditMemoryId || null;
+
+    const memoryRows = memories.length ? memories.map(item => {
+      if (item.id === editId) {
+        return `<div class="card stack-sm">
+          <textarea class="field" id="ap-mem-edit" maxlength="500" rows="3">${esc(item.text)}</textarea>
+          <div class="row" style="gap:8px">
+            <button class="btn btn-primary btn-sm" data-ap-save-memory="${esc(item.id)}">保存</button>
+            <button class="btn btn-ghost btn-sm" data-ap-cancel-edit>取消</button>
+          </div>
+        </div>`;
+      }
+      return `<div class="card stack-sm">
+        <p class="small" style="margin:0">${esc(item.text)}</p>
+        <div class="row between">
+          <span class="tiny muted">${esc(String(item.createdAt || '').slice(0, 10))}</span>
+          <span class="row" style="gap:8px">
+            <button class="text-link" data-ap-edit-memory="${esc(item.id)}">修改</button>
+            <button class="text-link" data-ap-delete-memory="${esc(item.id)}">删除</button>
+          </span>
+        </div>
+      </div>`;
+    }).join('') : '<p class="small muted">还没有近期记忆。可以把「不喜欢烟味」这类事写下来，分身聊天时会参考。</p>';
+
+    const knowledgeRows = knowledge.length ? knowledge.map(item => `<div class="card stack-sm">
+      <div class="row between"><strong class="small">${esc(item.name)}</strong><span class="tag">${esc(KNOWLEDGE_KIND_TEXT[item.kind] || item.kind)} · ${esc(KNOWLEDGE_STATUS_TEXT[item.status] || item.status)}</span></div>
+      ${item.excerpt ? `<p class="tiny muted" style="margin:0">${esc(item.excerpt)}</p>` : ''}
+      ${item.status === 'pending_parse' ? '<p class="tiny muted" style="margin:0">文件已接收，解析能力稍后开放；暂时不会用于对话。</p>' : ''}
+      ${item.status === 'received' ? '<p class="tiny muted" style="margin:0">图片已接收，内容解析稍后开放。</p>' : ''}
+      <button class="text-link" data-ap-delete-knowledge="${esc(item.id)}">删除</button>
+    </div>`).join('') : '<p class="small muted">还没有知识库内容。可以上传 txt / md 文本，jpg / png 图片，或 docx / pdf 文档。</p>';
+
+    return `<div class="stack">
+      ${D.head('我的分身', '记忆 · 知识库 · 指令')}
+      <p class="tiny muted">分身只把你的记忆和指令用于理解你本人；对方看不到你的记忆、指令和思考。</p>
+
+      <button class="menu-row" data-go="agent-threads" style="width:100%"><span>对话记录 · 我和分身聊过的</span>${ICON('chevron-right', 16)}</button>
+
+      <div class="section-title">近期记忆</div>
+      ${memoryRows}
+      <div class="row" style="gap:8px;align-items:flex-start">
+        <input class="input" id="ap-mem-input" maxlength="500" placeholder="例如：不喜欢烟味、周末想休息">
+        <button class="btn btn-soft btn-sm" id="ap-mem-add">添加</button>
+      </div>
+      <p class="tiny muted">更早的记忆会被压缩归档，不再展示，也不需要你手动清理。</p>
+
+      <div class="section-title">知识库</div>
+      ${knowledgeRows}
+      <input type="file" id="ap-kb-file" hidden accept=".txt,.md,.jpg,.jpeg,.png,.pdf,.docx">
+      <button class="btn btn-soft btn-sm" id="ap-kb-upload">＋ 上传知识</button>
+
+      <div class="section-title">指令</div>
+      <textarea class="field" id="ap-instruction" maxlength="2000" rows="5" placeholder="例如：回答简短一点；遇到拿不准的直接说不确定，不要替我保证。">${esc(data.instruction || '')}</textarea>
+      <button class="btn btn-primary" id="ap-instruction-save">保存指令</button>
+    </div>`;
+  }
+
+  window.ScreenHooks['agent-profile'] = () => {
+    bindRetries(() => 'agentProfile');
+    ensure('agentProfile', FETCHERS.agentProfile);
+
+    const reload = () => {
+      RS.status.agentProfile = 'idle';
+      ensure('agentProfile', FETCHERS.agentProfile);
+    };
+
+    document.getElementById('ap-mem-add')?.addEventListener('click', async () => {
+      const input = document.getElementById('ap-mem-input');
+      const text = (input && input.value || '').trim();
+      if (!text) return toast('先写一句想记住的事');
+      try {
+        await API.addAgentMemory(text);
+        reload();
+        toast('已记住');
+      } catch (err) { toastError(errText(err), err); }
+    });
+
+    document.querySelectorAll('[data-ap-edit-memory]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        RS.data.agentEditMemoryId = btn.dataset.apEditMemory;
+        render();
+      });
+    });
+    document.querySelectorAll('[data-ap-cancel-edit]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        RS.data.agentEditMemoryId = null;
+        render();
+      });
+    });
+    document.querySelectorAll('[data-ap-save-memory]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const field = document.getElementById('ap-mem-edit');
+        const text = (field && field.value || '').trim();
+        if (!text) return toast('记忆不能为空');
+        try {
+          await API.updateAgentMemory(btn.dataset.apSaveMemory, text);
+          RS.data.agentEditMemoryId = null;
+          reload();
+        } catch (err) { toastError(errText(err), err); }
+      });
+    });
+    document.querySelectorAll('[data-ap-delete-memory]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          await API.deleteAgentMemory(btn.dataset.apDeleteMemory);
+          reload();
+          toast('已删除');
+        } catch (err) { toastError(errText(err), err); }
+      });
+    });
+    document.querySelectorAll('[data-ap-delete-knowledge]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        try {
+          await API.deleteAgentKnowledge(btn.dataset.apDeleteKnowledge);
+          reload();
+          toast('已删除');
+        } catch (err) { toastError(errText(err), err); }
+      });
+    });
+
+    document.getElementById('ap-instruction-save')?.addEventListener('click', async () => {
+      const field = document.getElementById('ap-instruction');
+      try {
+        await API.putAgentInstruction((field && field.value) || '');
+        reload();
+        toast('指令已保存');
+      } catch (err) { toastError(errText(err), err); }
+    });
+
+    document.getElementById('ap-kb-upload')?.addEventListener('click', () => {
+      const input = document.getElementById('ap-kb-file');
+      if (input) input.click();
+    });
+    document.getElementById('ap-kb-file')?.addEventListener('change', async event => {
+      const file = event.target && event.target.files && event.target.files[0];
+      if (!file) return;
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      const isText = ext === 'txt' || ext === 'md';
+      const isImage = ext === 'jpg' || ext === 'jpeg' || ext === 'png';
+      const kind = isText ? 'text' : isImage ? 'image' : 'document';
+      try {
+        const excerpt = isText ? String(await file.text()).slice(0, 1200) : null;
+        await API.addAgentKnowledge({ name: file.name, kind, excerpt, sizeBytes: file.size });
+        reload();
+        toast(isText ? '已加入知识库' : '文件已接收');
+      } catch (err) { toastError(errText(err), err); }
+      event.target.value = '';
+    });
+  };
+
+  /* ---------- 对话记录（用户 ↔ 本人分身） ---------- */
+
+  function threadRoleLabel(role) { return role === 'owner' ? '我' : '我的分身'; }
+  function threadKindLabel(kind) { return kind === 'onboarding' ? '资料收集' : '配对提问'; }
+
+  function agentThreadsHtml() {
+    if (window.DEMO_MODE) {
+      return `<div class="stack">${D.head('对话记录')}
+        <div class="card stack-sm"><p class="small muted">演示模式：登录后可以查看你和分身的每次对话。</p></div>
+      </div>`;
+    }
+    if (KB.guestMode) {
+      return `<div class="stack">${D.head('对话记录')}<div class="notice">登录后可以查看你和分身的对话。</div></div>`;
+    }
+    const status = RS.status.agentThreads;
+    if (status === 'offline') return offlineBlock('agent-threads');
+    if (status === 'error') return errorBlock(RS.error.agentThreads, 'agentThreads');
+    if (status !== 'ready') return `<div class="stack">${D.head('对话记录')}${loadingBlock('正在读取对话记录…')}</div>`;
+
+    const items = (RS.data.agentThreads && RS.data.agentThreads.items) || [];
+    if (!items.length) {
+      return emptyBlock({
+        icon: 'message',
+        title: '还没有对话记录',
+        text: '资料收集时会留档；配对中分身遇到没有资料的问题，也会在这里问你。',
+        actions: '<button class="btn btn-outline" data-go="agent-profile">返回我的分身</button>'
+      });
+    }
+    const rows = items.map(item => {
+      const last = item.lastMessage;
+      return `<button type="button" class="record-card" data-open-thread="${esc(item.id)}" data-thread-kind="${esc(item.kind || 'match')}">
+        <div class="record-main">
+          <div class="record-identity">
+            <div class="record-name-line"><strong class="record-name">${esc(item.title || '对话')}</strong></div>
+            <time class="record-time">${esc(fmtWhen(item.updatedAt))}</time>
+          </div>
+          <span class="record-trailing">${ICON('chevron-right', 16)}</span>
+        </div>
+        <div class="record-summary">
+          <span class="record-intent">${esc(threadKindLabel(item.kind))}</span>
+          <span class="record-state">${item.status === 'open' ? '可以回复' : '已结束'}</span>
+        </div>
+        ${last ? `<p class="tiny muted" style="margin:0">${esc(threadRoleLabel(last.role))}：${esc(String(last.content || '').slice(0, 60))}</p>` : ''}
+      </button>`;
+    }).join('');
+    return `<div class="stack">
+      ${D.head('对话记录', '资料收集 · 配对提问')}
+      <p class="tiny muted">这里只留你和自己分身的对话，对方看不到。</p>
+      <div class="stack-sm" aria-label="对话记录">${rows}</div>
+    </div>`;
+  }
+
+  function agentThreadHtml() {
+    if (window.DEMO_MODE) {
+      return `<div class="stack">${D.head('和分身的对话')}
+        <div class="card stack-sm"><p class="small muted">演示模式：登录后可以查看和回复分身。</p></div>
+      </div>`;
+    }
+    if (KB.guestMode) {
+      return `<div class="stack">${D.head('和分身的对话')}<div class="notice">登录后可以查看和回复分身。</div></div>`;
+    }
+    const status = RS.status.agentThread;
+    if (status === 'offline') return offlineBlock('agent-thread');
+    if (status === 'error') return errorBlock(RS.error.agentThread, 'agentThread');
+    if (status !== 'ready') return `<div class="stack">${D.head('和分身的对话')}${loadingBlock('正在读取对话…')}</div>`;
+
+    const data = RS.data.agentThread || {};
+    const thread = data.thread || {};
+    const messages = Array.isArray(data.messages) ? data.messages : [];
+    const isOnboarding = thread.kind === 'onboarding';
+    const canReply = !isOnboarding && thread.status === 'open';
+    const body = messages.length
+      ? messages.map(item => {
+        const mine = item.role === 'owner';
+        return `<div class="chat-message${mine ? ' right' : ''}">
+          <p class="speaker">${esc(threadRoleLabel(item.role))}</p>
+          <div class="chat-bubble"><p>${esc(item.content || '')}</p></div>
+        </div>`;
+      }).join('')
+      : '<div class="notice">还没有消息。</div>';
+    return `<div class="dialogue-screen">
+      <div class="dialogue-intro"><h1>${esc(thread.title || '和分身的对话')}</h1><p class="tiny muted">${isOnboarding ? '资料收集时的对话，只读' : (canReply ? '你的回答会自动记进分身记忆，下次配对能参考' : '这个话题已结束')}</p></div>
+      <div class="dialogue-chat" role="log" aria-label="和分身的对话">${body}</div>
+      ${isOnboarding ? '<div class="notice">资料收集的对话只读；想补充资料，可以在「我的资料」里修改。</div>' : ''}
+      ${canReply ? `<div class="stack-sm">
+        <textarea class="field" id="at-input" maxlength="500" rows="3" placeholder="告诉分身真实情况，比如老家在哪、过去经历过什么"></textarea>
+        <button class="btn btn-primary" id="at-send">回复分身</button>
+        <button class="btn btn-ghost" id="at-close">这个话题聊完了</button>
+      </div>` : ''}
+      <button class="btn btn-ghost" data-go="agent-threads">返回对话记录</button>
+    </div>`;
+  }
+
+  window.ScreenHooks['agent-threads'] = () => {
+    bindRetries(() => 'agentThreads');
+    bindOpeners();
+    ensure('agentThreads', FETCHERS.agentThreads);
+  };
+
+  window.ScreenHooks['agent-thread'] = () => {
+    bindRetries(() => 'agentThread');
+    ensure('agentThread', FETCHERS.agentThread);
+
+    const reload = () => {
+      RS.status.agentThread = 'idle';
+      RS.status.agentThreads = 'idle';
+      RS.status.agentProfile = 'idle';
+      ensure('agentThread', FETCHERS.agentThread);
+    };
+
+    document.getElementById('at-send')?.addEventListener('click', async () => {
+      const input = document.getElementById('at-input');
+      const content = (input && input.value || '').trim();
+      if (!content) return toast('先写一句想告诉分身的事');
+      const btn = document.getElementById('at-send');
+      if (btn) btn.disabled = true;
+      try {
+        const result = await API.replyAgentThread(RS.threadId, content);
+        if (input) input.value = '';
+        toast(result && result.memory ? '已记进分身记忆' : '已回复分身');
+        reload();
+      } catch (err) {
+        toastError(errText(err), err);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById('at-close')?.addEventListener('click', async () => {
+      if (!window.confirm('结束后这个话题不能再回复，确定吗？')) return;
+      try {
+        await API.closeAgentThread(RS.threadId);
+        toast('已结束这个话题');
+        reload();
+      } catch (err) { toastError(errText(err), err); }
+    });
   };
 
   /* ---------- 见面进展（waiting / female-ready / male-waiting） ---------- */
@@ -1056,7 +1435,7 @@
         openScreen('date-success');
       } catch (err) {
         if (hint) hint.textContent = errText(err);
-        toast(errText(err));
+        toastError(errText(err), err);
       } finally {
         submit.disabled = false;
       }
@@ -1246,7 +1625,7 @@
     document.getElementById('date-confirm')?.addEventListener('click', async event => {
       event.target.disabled = true;
       try { await API.confirmDate(RS.dateId, true); done('约会已确认'); }
-      catch (err) { toast(errText(err)); }
+      catch (err) { toastError(errText(err), err); }
       finally { event.target.disabled = false; }
     });
     document.getElementById('date-complete')?.addEventListener('click', async event => {
@@ -1258,7 +1637,7 @@
         invalidateDates();
         toast('已标记完成，可以填写反馈');
         openScreen('feedback-list');
-      } catch (err) { toast(errText(err)); }
+      } catch (err) { toastError(errText(err), err); }
       finally { event.target.disabled = false; }
     });
     const checkin = async status => {
@@ -1270,14 +1649,14 @@
         invalidateDates();
         if (status === 'need_help') openScreen('safety');
         else ensureDateDetail();
-      } catch (err) { toast(errText(err)); }
+      } catch (err) { toastError(errText(err), err); }
     };
     document.getElementById('checkin-safe')?.addEventListener('click', () => checkin('safe'));
     document.getElementById('checkin-help')?.addEventListener('click', () => checkin('need_help'));
     document.getElementById('checkin-cancel')?.addEventListener('click', () => checkin('cancel'));
     document.getElementById('date-cancel-by-proposer')?.addEventListener('click', async () => {
       try { await API.confirmDate(RS.dateId, false); done('约会已取消'); }
-      catch (err) { toast(errText(err)); }
+      catch (err) { toastError(errText(err), err); }
     });
   }
 
@@ -1329,7 +1708,7 @@
         invalidateHome();
         invalidateDates();
         openScreen('date-confirmed');
-      } catch (err) { toast(errText(err)); }
+      } catch (err) { toastError(errText(err), err); }
       finally { event.target.disabled = false; }
     });
   };
@@ -1510,7 +1889,7 @@
         invalidateHome();
         toast('反馈已提交');
         openScreen('feedback-saved');
-      } catch (err) { toast(errText(err)); }
+      } catch (err) { toastError(errText(err), err); }
       finally { event.target.disabled = false; }
     });
   }
@@ -1627,7 +2006,7 @@
             RS.status.matchDetail = 'idle';
             openScreen('match-detail');
           }
-        } catch (err) { toast(errText(err)); }
+        } catch (err) { toastError(errText(err), err); }
       };
     });
     document.getElementById('notif-read-all')?.addEventListener('click', async () => {
@@ -1636,7 +2015,7 @@
         RS.status.notifications = 'idle';
         ensure('notifications', FETCHERS.notifications);
         toast('已全部标为已读');
-      } catch (err) { toast(errText(err)); }
+      } catch (err) { toastError(errText(err), err); }
     });
   };
 
@@ -1712,7 +2091,7 @@
         toast('举报已提交');
       } catch (err) {
         if (hint) hint.textContent = errText(err);
-        toast(errText(err));
+        toastError(errText(err), err);
       } finally { event.target.disabled = false; }
     });
     document.getElementById('block-submit')?.addEventListener('click', async event => {
@@ -1728,7 +2107,7 @@
         invalidateHome();
         invalidateDates();
         openScreen('records');
-      } catch (err) { toast(errText(err)); }
+      } catch (err) { toastError(errText(err), err); }
       finally { event.target.disabled = false; }
     });
     document.getElementById('emergency-save')?.addEventListener('click', () => {
@@ -1783,9 +2162,10 @@
       });
     } catch (_) { /* console 不可用不影响主流程 */ }
   }
-  function chatInline(text, action, kind) {
+  function chatInline(text, action, kind, detail) {
     if (!text) return '';
-    return `<div class="notice ${kind || 'warn'} chat-inline" role="status" aria-live="polite">${esc(text)}${action ? ' ' + action : ''}</div>`;
+    const feedback = detail && window.OpsFeedback ? ' ' + window.OpsFeedback.link('反馈给运维', detail) : '';
+    return `<div class="notice ${kind || 'warn'} chat-inline" role="status" aria-live="polite">${esc(text)}${action ? ' ' + action : ''}${feedback}</div>`;
   }
   /* 401 时只给按钮，沿用 app.js 已有的 data-auth-return，不重做登录逻辑 */
   function chatAuthAction() {
@@ -1844,12 +2224,12 @@
   function onboardInlineStatus(ob) {
     if (ob.session && ob.session.id) return '';
     if (ob.error) {
-      if (isAuthError(ob.error)) return chatInline(CHAT_COPY.auth, chatAuthAction());
+      if (isAuthError(ob.error)) return chatInline(CHAT_COPY.auth, chatAuthAction(), 'warn', errDetail(ob.error));
       const retrying = !!onboardRetryTimer;
       const text = retrying
         ? (ob.error.network || ob.error.code === 'NETWORK' ? CHAT_COPY.network : 'AI 分身刚刚没回复，正在重试…')
         : chatErrorCopy(ob.error);
-      return chatInline(text, '<button class="btn btn-outline btn-sm" id="onboard-inline-retry" type="button">重试</button>');
+      return chatInline(text, '<button class="btn btn-outline btn-sm" id="onboard-inline-retry" type="button">重试</button>', 'warn', errDetail(ob.error));
     }
     if (ob.starting) return chatInline('正在连接 AI 分身…', '', '');
     return chatInline('正在准备你的 AI 分身对话…', '', '');
@@ -1907,7 +2287,7 @@
       </details>
       ${ob.confirmResult ? `<div class="notice ${ob.confirmResult.admitted ? 'ok' : 'warn'}">${ob.confirmResult.admitted ? '已入池，可以去心动看看匹配。' : `还不能入池：${esc(ADMISSION_TEXT[ob.confirmResult.admissionReason] || ob.confirmResult.admissionReason || '资料不足')}`}</div>` : ''}
       <div class="onboard-chat" role="log" aria-label="AI 分身对话">${chat || '<p class="small muted">开始聊聊你自己吧。</p>'}</div>
-      ${ob.error && ob.session ? chatInline(chatErrorCopy(ob.error)) : ''}
+      ${ob.error && ob.session ? chatInline(chatErrorCopy(ob.error), '', 'warn', errDetail(ob.error)) : ''}
       <div class="onboard-composer">
         <textarea class="textarea" id="onboard-input" maxlength="2000" rows="1" aria-label="输入消息" placeholder="${canConfirm ? '资料已整理好，请点上方「确认资料并进入匹配池」' : '输入消息…'}" ${canConfirm ? 'disabled' : ''}>${esc(ob.draft || '')}</textarea>
         <div class="row" style="gap:10px">
@@ -2051,7 +2431,7 @@
         ob.pendingClientId = clientMessageId;
         scheduleOnboardRetry();
       }
-      if (err.code === 'UPSTREAM_LLM') toast('AI 分身暂时没回复，消息已保留，可以重试');
+      if (err.code === 'UPSTREAM_LLM') toastError('AI 分身暂时没回复，消息已保留，可以重试', err);
     } finally {
       ob.sending = false;
       render();
@@ -2070,7 +2450,7 @@
     } catch (err) {
       ob.sending = false;
       render();
-      return toast('授权失败：' + errText(err));
+      return toastError('授权失败：' + errText(err), err);
     }
     try {
       const fields = {};
@@ -2095,7 +2475,7 @@
       if (result.admitted) openScreen('home');
       else render();
     } catch (err) {
-      toast(errText(err));
+      toastError(errText(err), err);
       if (err.code === 'CONFLICT') { ob.draftVersion = null; toast('草稿已更新，正在重新读取'); await startOnboarding(false); }
     } finally {
       ob.sending = false;
@@ -2301,7 +2681,7 @@
       openScreen('profile-input');
     } catch (err) {
       /* 保存成功才进入下一步；失败留在本页重试，或点「先跳过」稍后再填 */
-      toast('保存失败：' + onboardErrText(err));
+      toastError('保存失败：' + onboardErrText(err), err);
     } finally {
       OB.saving = false;
       syncSaveButton('ob-gender-continue', false, '确认并继续');
@@ -2375,7 +2755,7 @@
       openScreen('photos');
     } catch (err) {
       /* 保存成功才进入下一步；失败时内容仍在输入框，可重试或点「先跳过」 */
-      toast('保存失败：' + onboardErrText(err));
+      toastError('保存失败：' + onboardErrText(err), err);
     } finally {
       OB.saving = false;
       syncSaveButton('ob-profile-continue', false, '下一步');
@@ -2453,9 +2833,9 @@
       OB.photosLoaded = false;
       await loadOnboardPhotos(true);
       if (uploaded) toast(`已上传 ${uploaded} 张`);
-      if (failed) toast(failed.name + '：' + failed.error);
+      if (failed) toastError(failed.name + '：' + failed.error);
     } catch (err) {
-      toast('上传失败：' + (err.message || '请重试'));
+      toastError('上传失败：' + (err.message || '请重试'), err);
     } finally {
       OB.photoUploading = false;
       if (state.active === 'photos') render();
@@ -2473,7 +2853,7 @@
       await loadOnboardPhotos(true);
       toast('已删除');
     } catch (err) {
-      toast('删除失败：' + (err.message || '请重试'));
+      toastError('删除失败：' + (err.message || '请重试'), err);
     }
   }
 
@@ -2625,7 +3005,7 @@
         RS.data = {};
         window.renderAuth();
       } catch (err) {
-        toast('删除失败：' + errText(err));
+        toastError('删除失败：' + errText(err), err);
         btn.disabled = false;
       }
     };
@@ -2706,6 +3086,9 @@
     'feedback-saved': feedbackSavedHtml,
     'feedback-list': feedbackListHtml,
     notifications: notificationsHtml,
+    'agent-profile': agentProfileHtml,
+    'agent-threads': agentThreadsHtml,
+    'agent-thread': agentThreadHtml,
     safety: safetyHtml,
     'onboard-chat': onboardHtml,
     gender: genderHtml,
@@ -2724,6 +3107,15 @@
   }
   if (!(window.SCREENS || []).some(s => s.id === 'safety')) {
     window.SCREENS.push({ id: 'safety', group: 'account', title: '安全中心', route: 'safety', nav: '安全中心', back: true, tab: null, html: safetyHtml });
+  }
+  if (!(window.SCREENS || []).some(s => s.id === 'agent-profile')) {
+    window.SCREENS.push({ id: 'agent-profile', group: 'account', title: '我的分身', route: 'agent-profile', nav: '我的分身', back: true, tab: null, html: agentProfileHtml });
+  }
+  if (!(window.SCREENS || []).some(s => s.id === 'agent-threads')) {
+    window.SCREENS.push({ id: 'agent-threads', group: 'account', title: '对话记录', route: 'agent-threads', nav: '对话记录', back: true, tab: null, html: agentThreadsHtml });
+  }
+  if (!(window.SCREENS || []).some(s => s.id === 'agent-thread')) {
+    window.SCREENS.push({ id: 'agent-thread', group: 'account', title: '和分身的对话', route: 'agent-thread', nav: '和分身的对话', back: true, tab: null, html: agentThreadHtml });
   }
   if (!(window.SCREENS || []).some(s => s.id === 'onboard-chat')) {
     window.SCREENS.push({ id: 'onboard-chat', group: 'onboarding', title: 'AI 分身', route: 'onboard-chat', nav: 'AI 分身', back: true, tab: null, html: onboardHtml });

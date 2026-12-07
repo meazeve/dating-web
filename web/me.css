@@ -1,7 +1,7 @@
 /* Keep the personal page focused on the person and four useful destinations. */
 .phone[data-screen="me"] > .phone-content {
   padding: 14px 18px 24px;
-  background: #f6f8fc;
+  background: #FBF6FC;
 }
 
 .me-refined {
@@ -16,9 +16,9 @@
   flex-shrink: 0;
   gap: 17px;
   padding: 23px 20px;
-  border: 1px solid #e1ecf9;
+  border: 1px solid #F4E1F9;
   border-radius: 22px;
-  background: linear-gradient(120deg, #edf5ff, #f5faff);
+  background: linear-gradient(120deg, #FBEDFF, #FDF5FF);
 }
 
 .me-refined .me-profile .avatar {
@@ -28,7 +28,7 @@
   border-radius: 50%;
   object-fit: cover;
   object-position: center 24%;
-  box-shadow: 0 3px 12px #456f9b12;
+  box-shadow: 0 3px 12px #89459B12;
 }
 
 .me-refined .me-identity {
@@ -43,7 +43,7 @@
 
 .me-refined .me-name {
   margin: 0;
-  color: #214879;
+  color: #682179;
   font-size: 25px;
   font-weight: 650;
   line-height: 1.4;
@@ -58,10 +58,10 @@
   width: 25px;
   height: 25px;
   margin-top: 2px;
-  border: 1px solid #d6e5f7;
+  border: 1px solid #F0D6F7;
   border-radius: 50%;
-  color: #729aca;
-  background: #ffffffbd;
+  color: #B872CA;
+  background: #FFFFFFbd;
   line-height: 1;
 }
 
@@ -74,18 +74,18 @@
   flex-shrink: 0;
   overflow: hidden;
   padding: 3px 17px;
-  border: 1px solid #e4ecf5;
+  border: 1px solid #F2E4F5;
   border-radius: 20px;
   background: #fff;
-  box-shadow: 0 4px 18px #244b7905;
+  box-shadow: 0 4px 18px #68247905;
 }
 
 .me-refined .menu-row {
   min-height: 72px;
   gap: 13px;
   padding: 14px 0;
-  border-bottom: 1px solid #edf2f8;
-  color: #344d6b;
+  border-bottom: 1px solid #F6EDF8;
+  color: #60346B;
   background: transparent;
   text-align: left;
 }
@@ -102,8 +102,8 @@
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  color: #548dce;
-  background: #eef5ff;
+  color: #B554CE;
+  background: #FCEEFF;
 }
 
 .me-refined .me-menu-icon > .icon {
@@ -122,7 +122,7 @@
   width: 16px;
   height: 16px;
   margin-left: auto;
-  color: #a4b4c8;
+  color: #BBA9C3;
   stroke-width: 1.6;
 }
 
@@ -135,9 +135,9 @@
   min-height: 50px;
   margin: 0;
   gap: 9px;
-  border: 1px solid #dce5f0;
+  border: 1px solid #ECDCF0;
   border-radius: 15px;
-  color: #7b8da5;
+  color: #987CA4;
   background: #fff;
   font-size: 14px;
   font-weight: 500;
@@ -146,6 +146,6 @@
 .me-refined .me-logout > .icon {
   width: 18px;
   height: 18px;
-  color: #8a9fb9;
+  color: #A891B2;
   stroke-width: 1.6;
 }

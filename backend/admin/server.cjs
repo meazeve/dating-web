@@ -18,6 +18,7 @@ const {
 } = require('./auth.cjs');
 const { ROLES, PERMISSIONS, normalizeRoles, highestRole, canAccessApp, hasPermission } = require('./rbac.cjs');
 const { checkTransition, allowedNext, STATES, PRIORITIES } = require('./tickets.cjs');
+const incidents = require('./incidents.cjs');
 const { maskAuthUser, maskProfile } = require('./masking.cjs');
 const { createLlmBridge, deriveOverrides, legacySanitize, PURPOSES } = require('./llm-bridge.cjs');
 
@@ -1097,6 +1098,31 @@ function createAdminServer(options = {}) {
     });
   }
 
+  // ---- 用户报错反馈队列（“反馈给运维”入口提交的工单，文件存储）----
+
+  async function handleIncidentsList(ctx) {
+    const { res, url } = ctx;
+    const status = url.searchParams.get('status') || 'open';
+    if (!['open', 'resolved', 'all'].includes(status)) {
+      return json(res, 400, { error: 'bad_request', message: '未知状态' });
+    }
+    const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50) || 50));
+    try {
+      return json(res, 200, incidents.listIncidents({ status, limit }));
+    } catch (error) {
+      log('[admin-incidents]', error && error.message ? error.message : String(error));
+      return json(res, 500, { error: 'internal', message: '反馈队列读取失败' });
+    }
+  }
+
+  async function handleIncidentResolve(ctx) {
+    const { res, session, params } = ctx;
+    const result = incidents.resolveIncident(params.id, session.email || session.userId);
+    if (!result.ok) return json(res, 404, { error: 'not_found', message: '反馈不存在' });
+    await recordEvent(session, 'incident_resolve', 'incident', params.id, {}, 'result');
+    return json(res, 200, { ok: true, incident: result.incident });
+  }
+
   route('GET', '/api/session', null, handleSession);
 
   route('GET', '/api/model-config', 'model.read', handleModelConfigGet);
@@ -1133,6 +1159,9 @@ function createAdminServer(options = {}) {
   route('GET', '/api/tickets', 'ticket.read', handleTicketsList);
   route('GET', '/api/tickets/:id', 'ticket.read', handleTicketDetail);
   route('POST', '/api/tickets/:id/reply', 'ticket.write', handleTicketReply);
+
+  route('GET', '/api/incidents', 'ticket.read', handleIncidentsList);
+  route('POST', '/api/incidents/:id/resolve', 'ticket.write', handleIncidentResolve);
 
   // ---- 主循环 ----
 

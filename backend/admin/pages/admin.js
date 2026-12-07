@@ -217,8 +217,9 @@
   function setupTabs() {
     var tabs = $('tabs');
     if (!tabs) {
-      // 客服后台没有标签页，直接加载工单、举报与约会反馈。
+      // 客服后台没有标签页，直接加载工单、故障反馈、举报与约会反馈。
       loadTickets();
+      loadIncidents();
       loadReports();
       loadFeedback();
       return;
@@ -831,6 +832,62 @@
     }).catch(function (error) {
       $('tickets-body').innerHTML = '';
       notice('tickets-notice', notConnected(error, '工单表未接入'));
+    });
+  }
+
+  // ---- 用户报错反馈队列（“反馈给运维”）----
+
+  function loadIncidents() {
+    if (!$('incidents-body')) return;
+    notice('incidents-notice', '');
+    var status = ($('incidents-status') && $('incidents-status').value) || 'open';
+    api('/api/incidents?status=' + encodeURIComponent(status)).then(function (data) {
+      var html = '<table><thead><tr><th>时间</th><th>页面</th><th>错误文案</th>'
+        + '<th>请求编号</th><th>用户</th><th>备注</th><th>状态</th><th></th></tr></thead><tbody>';
+      (data.items || []).forEach(function (item) {
+        var statusBadge = item.status === 'resolved'
+          ? '<span class="badge closed">已处理</span>' + (item.resolvedBy ? '<div class="hint">' + esc(item.resolvedBy) + '</div>' : '')
+          : '<span class="badge open">待处理</span>';
+        html += '<tr><td>' + esc(fmtTime(item.at)) + '</td>'
+          + '<td>' + esc(item.screen || '—') + (item.route ? '<div class="hint">' + esc(item.route) + '</div>' : '') + '</td>'
+          + '<td style="white-space:pre-wrap;max-width:420px">' + esc(item.errorText) + '</td>'
+          + '<td><code>' + esc(item.requestId || '—') + '</code></td>'
+          + '<td><code>' + esc(item.userId ? item.userId.slice(0, 8) + '…' : '匿名') + '</code></td>'
+          + '<td>' + esc(item.note || '—') + '</td>'
+          + '<td>' + statusBadge + '</td>'
+          + '<td>' + (item.status === 'resolved'
+            ? ''
+            : '<button type="button" class="ghost" data-incident-resolve="' + esc(item.id) + '">标记已处理</button>') + '</td></tr>';
+      });
+      html += '</tbody></table>';
+      if (!data.items || !data.items.length) html = '<div class="empty">没有故障反馈。</div>';
+      $('incidents-body').innerHTML = html;
+    }).catch(function (error) {
+      $('incidents-body').innerHTML = '';
+      notice('incidents-notice', notConnected(error, '反馈队列读取失败'));
+    });
+  }
+
+  var incidentsBody = $('incidents-body');
+  if (incidentsBody) {
+    incidentsBody.addEventListener('click', function (event) {
+      var id = event.target && event.target.dataset ? event.target.dataset.incidentResolve : null;
+      if (!id) return;
+      var button = event.target;
+      button.disabled = true;
+      api('/api/incidents/' + encodeURIComponent(id) + '/resolve', { method: 'POST', body: {} }).then(function () {
+        loadIncidents();
+      }).catch(function (error) {
+        button.disabled = false;
+        notice('incidents-notice', notConnected(error, '标记失败'));
+      });
+    });
+  }
+  var incidentsForm = $('incidents-form');
+  if (incidentsForm) {
+    incidentsForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      loadIncidents();
     });
   }
 

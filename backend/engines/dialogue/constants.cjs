@@ -44,12 +44,15 @@ const CRITERION_RESULT = Object.freeze({
   UNKNOWN: 'unknown'
 });
 
-/** 红娘介入三类（+ 一个细分）：都不打分、不替用户表态。 */
+/** 红娘介入类型：都不打分、不替用户表态，且默认对用户不可见（只私下提示分身）。 */
 const INTERVENTION_KIND = Object.freeze({
   NO_PROGRESS: 'no_progress',
   MUTUAL_AVOIDANCE: 'mutual_avoidance',
   WILLINGNESS_GAP: 'willingness_gap',
-  INFO_GAP: 'info_gap'
+  INFO_GAP: 'info_gap',
+  LOW_DENSITY: 'low_density',
+  REPEAT_3: 'repeat_3',
+  OVER_PROBE: 'over_probe'
 });
 
 const SPEAKERS = Object.freeze(['a_agent', 'b_agent', 'moderator']);
@@ -62,13 +65,16 @@ const DECISION_USE = Object.freeze({ INFORMATIONAL: 'informational', HUMAN_REVIE
 
 const LOCAL_CONFIG_DEFAULTS = Object.freeze({
   'dialogue.max_rounds': LIMITS.DIALOGUE_MAX_ROUNDS,
-  'dialogue.min_rounds': 3,
+  'dialogue.min_rounds': LIMITS.DIALOGUE_MIN_ROUNDS,
   'dialogue.criteria_min': LIMITS.DIALOGUE_CRITERIA_MIN,
   'dialogue.criteria_max': LIMITS.DIALOGUE_CRITERIA_MAX,
-  'dialogue.token_budget': 20000,
-  'dialogue.round_timeout_ms': 8000,
+  // 9 轮 = 18 次分身发言（内层判定 + 外层表达各一次），20k 会在第 5 轮左右熔断。
+  'dialogue.token_budget': 80000,
+  'dialogue.round_timeout_ms': 30000,
   'dialogue.max_interventions': 3,
   'dialogue.history_summary_chars': 600,
+  // 红娘只在后台提示分身，最多保留最近两条提示注入后续轮次，避免提示词越滚越长。
+  'dialogue.coach.max_notes': 2,
   'dialogue.plan_via_llm': true,
   'dialogue.decision_support.enabled': true,
   'dialogue.decision_support.max_inferences': 3,

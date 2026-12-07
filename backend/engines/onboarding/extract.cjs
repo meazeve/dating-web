@@ -366,12 +366,26 @@ function extractRules(content, options = {}) {
  * @param {string} content 用户原话
  * @param {{now?:Date}} [options]
  */
+/** 模型有时把 extractedFields 输出成 [{field, ...}] 数组；按对象契约归一化，其余原样返回。 */
+function normalizeRawFields(rawFields) {
+  if (!Array.isArray(rawFields)) return rawFields;
+  const map = Object.create(null);
+  for (const item of rawFields) {
+    if (!item || typeof item !== 'object') continue;
+    const key = typeof item.field === 'string' ? item.field : item.key;
+    if (typeof key !== 'string' || !key) continue;
+    map[key] = item;
+  }
+  return map;
+}
+
 function sanitizeLlmFields(rawFields, content, options = {}) {
   const text = String(content || '');
   const compact = text.replace(/\s+/g, '');
   const accepted = Object.create(null);
   const dropped = [];
 
+  rawFields = normalizeRawFields(rawFields);
   if (!rawFields || typeof rawFields !== 'object') return { fields: accepted, dropped };
 
   for (const [key, raw] of Object.entries(rawFields)) {

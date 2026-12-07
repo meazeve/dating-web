@@ -605,7 +605,8 @@ function createOnboardingEngine(options = {}) {
       messages,
       responseFormat: 'json',
       jsonSchema: prompts.schema(),
-      maxTokens: 700,
+      /* glm-5.3-flash 是推理型：思考过程也占 max_tokens，700 会被截断成非法 JSON，实测 2000 稳定。 */
+      maxTokens: 2000,
       /* 采集话术要像人说话，0.4 太板正；抽取仍走 0.2（见 extract 调用）。 */
       temperature: TURN_TEMPERATURE,
       requestId: rid || requestId || undefined

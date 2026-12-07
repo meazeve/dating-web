@@ -266,12 +266,15 @@ async function getMatch(ctx) {
     const session = await ctx.repos.dialogue.getSession(match.id);
     if (session) {
       const rows = await ctx.repos.dialogue.listMessages({ sessionId: pick(session, 'id'), limit: 100 });
-      messages = (rows || []).map(row => ({
-        round: pick(row, 'round'),
-        speaker: pick(row, 'speaker'),
-        content: pick(row, 'content'),
-        createdAt: pick(row, 'createdAt', 'created_at')
-      }));
+      // 红娘只在后台/分身之间工作；旧会话里残留的 moderator 消息一律不展示给用户。
+      messages = (rows || [])
+        .filter(row => pick(row, 'speaker') !== 'moderator')
+        .map(row => ({
+          round: pick(row, 'round'),
+          speaker: pick(row, 'speaker'),
+          content: pick(row, 'content'),
+          createdAt: pick(row, 'createdAt', 'created_at')
+        }));
     }
   }
 
@@ -295,6 +298,8 @@ async function getMatch(ctx) {
     });
   }
 
+  const meDisplayName = viewerIsParticipant ? await ownDisplayName(ctx.repos, ctx.userId) : null;
+
   return {
     match: {
       id: match.id,
@@ -303,7 +308,13 @@ async function getMatch(ctx) {
       reasons: Array.isArray(match.reasons) ? match.reasons : [],
       decisionDueAt: pick(match, 'decisionDueAt', 'decision_due_at') || null
     },
-    me: { userId: ctx.userId, decision: myDecision },
+    /* side/displayName 只给参与者：对话转录按用户名署名，不再用 A/B 代号。 */
+    me: {
+      userId: ctx.userId,
+      decision: myDecision,
+      side: viewerIsParticipant ? viewerSide : null,
+      displayName: meDisplayName
+    },
     peer,
     dialogue: dialogue
       ? {
@@ -313,6 +324,8 @@ async function getMatch(ctx) {
         reasons: dialogue.reasons || [],
         criteria: dialogue.criteria || [],
         decisionSupport: dialogue.decisionSupport || null,
+        agentConsent: dialogue.agentConsent || null,
+        thinking: viewerIsParticipant ? (dialogue.thinking || []) : [],
         messages
       }
       : null,
@@ -327,6 +340,18 @@ function assertParticipantOrNull(match, userId) {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** 对话转录要按用户名署名：只取本人已答的显示名，取不到就留空。 */
+async function ownDisplayName(repos, userId) {
+  if (!repos.profiles || typeof repos.profiles.getOwn !== 'function') return null;
+  try {
+    const profile = await repos.profiles.getOwn(userId);
+    const field = profile && profile.fields && profile.fields.display_name;
+    return field && field.status === 'answered' ? field.value : null;
+  } catch {
+    return null;
   }
 }
 

@@ -80,6 +80,11 @@ function createMemoryRepositories(opts) {
   const reviewDedupe = new Map(); // dedupeKey -> id
   const notifications = new Map();
   const consents = new Map();
+  const agentMemories = new Map();
+  const agentInstructions = new Map();
+  const agentKnowledge = new Map();
+  const agentThreads = new Map();
+  const agentThreadMessages = [];
   const config = new Map();
   const auditLog = [];
   const idempotency = new Map();
@@ -373,6 +378,13 @@ function createMemoryRepositories(opts) {
       }
       if (Number.isInteger(limit) && limit > 0) list = list.slice(0, limit);
       return clone(list);
+    },
+    async listSessions({ userId, limit } = {}) {
+      const size = Math.max(1, Math.min(100, Number(limit) || 10));
+      return clone([...sessions.values()]
+        .filter(row => row.userId === userId)
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+        .slice(0, size));
     },
     async appendMessage(input) {
       const session = sessions.get(input.sessionId);
@@ -1241,6 +1253,161 @@ function createMemoryRepositories(opts) {
     }
   };
 
+  // ---------------- agent（我的分身） ----------------
+
+  const agentApi = {
+    async listMemories({ userId, limit } = {}) {
+      const size = Math.max(1, Math.min(100, Number(limit) || 50));
+      const items = [...agentMemories.values()]
+        .filter((row) => row.userId === userId && !row.archivedAt)
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+        .slice(0, size);
+      return { items: clone(items), nextCursor: null };
+    },
+    async createMemory({ userId, text, source = 'user' } = {}) {
+      if (!text || !String(text).trim()) throw new RepositoryError('VALIDATION_ERROR', 'text 必填');
+      const row = {
+        id: crypto.randomUUID(),
+        userId,
+        text: String(text).trim(),
+        source,
+        archivedAt: null,
+        createdAt: iso(),
+        updatedAt: iso()
+      };
+      agentMemories.set(row.id, row);
+      return clone(row);
+    },
+    async updateMemory({ userId, id, text } = {}) {
+      const row = agentMemories.get(id);
+      if (!row || row.userId !== userId) throw new RepositoryError('NOT_FOUND', '记忆不存在');
+      row.text = String(text || '').trim();
+      row.updatedAt = iso();
+      return clone(row);
+    },
+    async deleteMemory({ userId, id } = {}) {
+      const row = agentMemories.get(id);
+      if (!row || row.userId !== userId) throw new RepositoryError('NOT_FOUND', '记忆不存在');
+      agentMemories.delete(id);
+      return { removed: 1 };
+    },
+    async archiveOldMemories({ userId, keep = 30 } = {}) {
+      const active = [...agentMemories.values()]
+        .filter((row) => row.userId === userId && !row.archivedAt)
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+      const overflow = active.slice(Math.max(1, Number(keep) || 30));
+      for (const row of overflow) {
+        row.archivedAt = iso();
+        row.archivedSummary = `${overflow.length} 条较早记忆已压缩归档`;
+        row.updatedAt = iso();
+      }
+      return { archived: overflow.length };
+    },
+    async getInstruction({ userId } = {}) {
+      const row = agentInstructions.get(userId);
+      return row ? clone(row) : null;
+    },
+    async setInstruction({ userId, text } = {}) {
+      const row = { userId, text: String(text || '').trim(), updatedAt: iso() };
+      agentInstructions.set(userId, row);
+      return clone(row);
+    },
+    async listKnowledge({ userId, limit } = {}) {
+      const size = Math.max(1, Math.min(100, Number(limit) || 50));
+      const items = [...agentKnowledge.values()]
+        .filter((row) => row.userId === userId)
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+        .slice(0, size);
+      return { items: clone(items), nextCursor: null };
+    },
+    async createKnowledge({ userId, name, kind, status, excerpt = null, sizeBytes = null } = {}) {
+      const row = {
+        id: crypto.randomUUID(),
+        userId,
+        name,
+        kind,
+        status,
+        excerpt,
+        sizeBytes,
+        createdAt: iso()
+      };
+      agentKnowledge.set(row.id, row);
+      return clone(row);
+    },
+    async deleteKnowledge({ userId, id } = {}) {
+      const row = agentKnowledge.get(id);
+      if (!row || row.userId !== userId) throw new RepositoryError('NOT_FOUND', '知识库条目不存在');
+      agentKnowledge.delete(id);
+      return { removed: 1 };
+    },
+
+    async listThreads({ userId, limit } = {}) {
+      const size = Math.max(1, Math.min(100, Number(limit) || 30));
+      const items = [...agentThreads.values()]
+        .filter(row => row.userId === userId)
+        .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+        .slice(0, size)
+        .map(row => {
+          const last = agentThreadMessages.filter(message => message.threadId === row.id).slice(-1)[0] || null;
+          return Object.assign({}, row, {
+            lastMessage: last ? { role: last.role, content: last.content, createdAt: last.createdAt } : null
+          });
+        });
+      return { items: clone(items), nextCursor: null };
+    },
+    async getThread({ userId, threadId } = {}) {
+      const row = agentThreads.get(threadId);
+      if (!row || row.userId !== userId) throw new RepositoryError('NOT_FOUND', '对话不存在');
+      const list = agentThreadMessages.filter(message => message.threadId === threadId);
+      return { thread: clone(row), messages: clone(list) };
+    },
+    async findThreadByMatch({ userId, matchId } = {}) {
+      for (const row of agentThreads.values()) {
+        if (row.userId === userId && row.matchId === matchId && row.origin === 'match') return clone(row);
+      }
+      return null;
+    },
+    async createThread({ userId, matchId = null, origin = 'match', title } = {}) {
+      if (!title || !String(title).trim()) throw new RepositoryError('VALIDATION_ERROR', 'title 必填');
+      const row = {
+        id: crypto.randomUUID(),
+        userId,
+        matchId: matchId === undefined ? null : matchId,
+        origin,
+        title: String(title).trim(),
+        status: 'open',
+        createdAt: iso(),
+        updatedAt: iso()
+      };
+      agentThreads.set(row.id, row);
+      return clone(row);
+    },
+    async appendThreadMessage({ userId, threadId, role = 'agent', content, meta = null } = {}) {
+      const thread = agentThreads.get(threadId);
+      if (!thread || thread.userId !== userId) throw new RepositoryError('NOT_FOUND', '对话不存在');
+      if (thread.status !== 'open') throw new RepositoryError('CONFLICT', '对话已结束');
+      if (!content || !String(content).trim()) throw new RepositoryError('VALIDATION_ERROR', 'content 必填');
+      const row = {
+        id: crypto.randomUUID(),
+        threadId,
+        role,
+        content: String(content).trim(),
+        meta: meta || null,
+        createdAt: iso()
+      };
+      agentThreadMessages.push(row);
+      thread.updatedAt = iso();
+      return clone(row);
+    },
+    async closeThread({ userId, threadId } = {}) {
+      const row = agentThreads.get(threadId);
+      if (!row || row.userId !== userId) throw new RepositoryError('NOT_FOUND', '对话不存在');
+      row.status = 'closed';
+      row.updatedAt = iso();
+      return clone(row);
+    }
+  };
+
   // ---------------- config ----------------
 
   const configApi = {
@@ -1362,6 +1529,7 @@ function createMemoryRepositories(opts) {
     reviews: reviewsApi,
     notifications: notificationsApi,
     consents: consentsApi,
+    agent: agentApi,
     config: configApi,
     audit: auditApi,
     idempotency: idempotencyApi

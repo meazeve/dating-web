@@ -38,6 +38,8 @@ const matchesRoutes = require('./routes/matches.cjs');
 const datesRoutes = require('./routes/dates.cjs');
 const safetyRoutes = require('./routes/safety.cjs');
 const adminRoutes = require('./routes/admin.cjs');
+const incidentsRoutes = require('./routes/incidents.cjs');
+const agentRoutes = require('./routes/agent.cjs');
 const { createProviderRegistry } = require('../providers/index.cjs');
 
 const ROUTES = Object.freeze([
@@ -62,6 +64,16 @@ const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/notifications', handler: coreRoutes.listNotifications },
   { method: 'POST', path: '/api/notifications', write: true, handler: coreRoutes.markNotifications },
 
+  /* 报错一键反馈：登录页也可能用到，所以公开；按 IP 限流，有会话时附带 userId。 */
+  {
+    method: 'POST',
+    path: '/api/incident-reports',
+    public: true,
+    write: true,
+    rateLimit: 'incident_report',
+    handler: incidentsRoutes.createIncidentReport
+  },
+
   { method: 'POST', path: '/api/onboarding/sessions', write: true, handler: onboardingRoutes.startSession },
   { method: 'GET', path: '/api/onboarding/sessions/:id', handler: onboardingRoutes.getSession },
   {
@@ -81,6 +93,24 @@ const ROUTES = Object.freeze([
   },
 
   { method: 'GET', path: '/api/home', handler: homeRoutes.getHome },
+
+  /* 我的分身：近期记忆 / 指令 / 知识库（第一期可用优先） */
+  { method: 'GET', path: '/api/agent/memories', handler: agentRoutes.listMemories },
+  { method: 'POST', path: '/api/agent/memories', write: true, handler: agentRoutes.createMemory },
+  { method: 'PUT', path: '/api/agent/memories/:id', write: true, handler: agentRoutes.updateMemory },
+  { method: 'DELETE', path: '/api/agent/memories/:id', write: true, handler: agentRoutes.deleteMemory },
+  { method: 'GET', path: '/api/agent/instruction', handler: agentRoutes.getInstruction },
+  { method: 'PUT', path: '/api/agent/instruction', write: true, handler: agentRoutes.putInstruction },
+  { method: 'GET', path: '/api/agent/knowledge', handler: agentRoutes.listKnowledge },
+  { method: 'POST', path: '/api/agent/knowledge', write: true, handler: agentRoutes.createKnowledge },
+  { method: 'DELETE', path: '/api/agent/knowledge/:id', write: true, handler: agentRoutes.deleteKnowledge },
+
+  /* 分身对话：资料收集归档 + 配对缺资料回问 */
+  { method: 'GET', path: '/api/agent/threads', handler: agentRoutes.listThreads },
+  { method: 'GET', path: '/api/agent/onboarding/:id', handler: agentRoutes.getOnboardingThread },
+  { method: 'GET', path: '/api/agent/threads/:id', handler: agentRoutes.getThread },
+  { method: 'POST', path: '/api/agent/threads/:id/messages', write: true, handler: agentRoutes.replyThread },
+  { method: 'POST', path: '/api/agent/threads/:id/close', write: true, handler: agentRoutes.closeThread },
 
   {
     method: 'POST',
@@ -410,6 +440,7 @@ function createApp(opts) {
       providers,
       env,
       fetch: fetchImpl,
+      auth,
       authConfigured: auth.configured,
       devAuthEnabled: auth.devAuthEnabled
     };
@@ -423,6 +454,20 @@ function createApp(opts) {
           code: 'RATE_LIMITED',
           status: 429,
           message: '请求过于频繁',
+          details: null
+        }, { 'Retry-After': String(Math.ceil(gate.retryAfterMs / 1000)) });
+      }
+    }
+
+    /* 报错反馈是公开接口（登录页也可用），按来源 IP 限流。 */
+    if (route.rateLimit === 'incident_report') {
+      const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
+      const gate = limiter.hit('incident_report', ip, rateRules.INCIDENT_REPORT);
+      if (!gate.allowed) {
+        return sendFailure(res, requestId, {
+          code: 'RATE_LIMITED',
+          status: 429,
+          message: '反馈提交过于频繁',
           details: null
         }, { 'Retry-After': String(Math.ceil(gate.retryAfterMs / 1000)) });
       }

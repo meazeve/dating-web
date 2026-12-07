@@ -604,7 +604,8 @@ window.enterDemoLogin = function () { demoWrap(); if (window.APP_MODE !== 'demo'
  * KB.guestMode 标识当前没有 Supabase 会话。
  * 所有依赖 session 的方法在未登录时抛错，上层（real-flow.js）捕获后弹登录。 */
 Object.defineProperty(window.KB, 'guestMode', {
-  get() { return !this.session && this.configured; },
+  /* 开发者模式用 x-dev-user-id 标识身份，虽无 Supabase 会话也算已登录 */
+  get() { if (window.APP_MODE === 'dev' && window.DEV_USER_ID) return false; return !this.session && this.configured; },
   configurable: true
 });
 

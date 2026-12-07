@@ -528,7 +528,7 @@ test('config：公开配置白名单，不含准入阈值', async () => {
   const publicConfig = await repos.config.getPublic();
   assert.equal(publicConfig.matchingWeeklyQuota.count, 1);
   assert.equal(Object.prototype.hasOwnProperty.call(publicConfig, 'onboardingAdmissionMinAnswered'), false);
-  assert.equal(await repos.config.get('onboarding.admission_min_answered').then((v) => v.min), 9);
+  assert.equal(await repos.config.get('onboarding.admission_min_answered').then((v) => v.min), 5);
 });
 
 test('supabase driver：缺少密钥时抛 UPSTREAM_DB，错误中不含密钥', async () => {

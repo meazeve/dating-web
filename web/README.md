@@ -126,5 +126,5 @@ node --test web/tests/api-client.test.cjs # 只跑 API 客户端
 - 不提交 `config.local.js`、任何 `.env`、任何真实密钥；`config.js` 默认空 key。
 - 不把 `service_role`、JWT signing secret、数据库密码写入前端。
 - 候选卡只显示 `displayName`、`ageBand`、`city`、照片与匹配理由；不展示 `birth_date`、精确 `gender`、`gender_preference`（见 `docs/MVP_CONTRACT.md` §5）。
-- 不在前端猜测 AI 分身的 A/B 归属：接口没有回传“我是 a 还是 b”时，对话页用中性代号 `AI 分身 A/B`。
+- 对话转录按用户名署名（`GET /api/matches/:id` 的 `me.side`/`me.displayName` + `peer.displayName`），红娘发言固定署名「红娘」；不出现 `A/B` 代号。
 - 不保留假成功跳转；真实接口失败时展示失败态与重试。

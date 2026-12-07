@@ -227,10 +227,27 @@ async function dialogueSummary(repos, matchId, options = {}) {
   const session = await repos.dialogue.getSession(matchId);
   if (!session) return null;
   const verdict = session.verdict || null;
+  const side = options.viewerSide === 'a' || options.viewerSide === 'b' ? options.viewerSide : null;
+  const consent = verdict && verdict.agentConsent && typeof verdict.agentConsent === 'object'
+    ? verdict.agentConsent
+    : null;
+  const mutual = Boolean(consent && consent.mutual === true);
+  // 私有思考只投影本人一侧；对方思考与双方同意理由不出现。
+  const thinking = side && verdict && verdict.privateThinking && Array.isArray(verdict.privateThinking[side])
+    ? verdict.privateThinking[side]
+      .map(item => ({
+        round: item && Number.isFinite(Number(item.round)) ? Number(item.round) : null,
+        text: item && typeof item.text === 'string' ? item.text : ''
+      }))
+      .filter(item => item.text)
+    : [];
   return {
     status: pick(session, 'status') || 'pending',
     rounds: pick(session, 'roundCount', 'round_count') || 0,
-    summary: verdict && typeof verdict.summary === 'string' ? verdict.summary : null,
+    summary: mutual && verdict && typeof verdict.summary === 'string' ? verdict.summary : null,
+    // 只有双方分身都同意时，红娘才总结；对外只给「是否双向同意 + 我这一侧是否同意」。
+    agentConsent: consent ? { mutual, mine: side ? consent[side] === true : null } : null,
+    thinking,
     // 结论三选一（invest=投 / pass=不投 / conditional=满足条件才考虑）；旧会话没有该字段时是 null。
     recommendation: verdict && typeof verdict.recommendation === 'string' ? verdict.recommendation : null,
     conditions: verdict && Array.isArray(verdict.conditions)

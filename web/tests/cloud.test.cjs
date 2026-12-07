@@ -40,6 +40,13 @@ test('registration without session requires confirmation', async () => {
   assert.equal(kb.session, null);
 });
 
+test('guestMode：无会话为游客，开发者身份（x-dev-user-id）不算游客', async () => {
+  const cloudKb = setup({ auth: {} });
+  assert.equal(cloudKb.guestMode, true);
+  const devKb = setup({ auth: {} }, { APP_MODE: 'dev', DEV_USER_ID: '11111111-1111-4111-8111-111111111111' });
+  assert.equal(devKb.guestMode, false);
+});
+
 test('registration returns the user even without a session (auto-confirm needs id)', async () => {
   const user = { id: 'user-1', email: 'a@example.com' };
   const kb = setup({ auth: { signUp: async () => ({ data: { user, session: null }, error: null }) } });

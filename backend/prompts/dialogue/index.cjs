@@ -9,10 +9,11 @@
  */
 
 const criteriaPlan = require('./criteria-plan.v1.cjs');
-const agentTurn = require('./agent-turn.v1.cjs');
-const innerJudge = require('./inner-judge.v1.cjs');
-const outerExpress = require('./outer-express.v1.cjs');
+const agentTurn = require('./agent-turn.v2.cjs');
+const innerJudge = require('./inner-judge.v3.cjs');
+const outerExpress = require('./outer-express.v2.cjs');
 const moderator = require('./moderator.v1.cjs');
+const coach = require('./coach.v1.cjs');
 const reasonCard = require('./reason-card.v1.cjs');
 const decisionSupport = require('./decision-support.v1.cjs');
 
@@ -22,6 +23,7 @@ const PROMPTS = Object.freeze({
   [innerJudge.id]: innerJudge,
   [outerExpress.id]: outerExpress,
   [moderator.id]: moderator,
+  [coach.id]: coach,
   [reasonCard.id]: reasonCard,
   [decisionSupport.id]: decisionSupport
 });
@@ -48,6 +50,7 @@ module.exports = Object.freeze({
   innerJudge,
   outerExpress,
   moderator,
+  coach,
   reasonCard,
   decisionSupport
 });

@@ -37,6 +37,8 @@ export const AUDIT_ACTIONS = Object.freeze([
   'support.ticket.reopen',
   'support.ticket.forbidden',
   'support.ticket.rejected',
+  'support.incidents.forbidden',
+  'support.incident.resolve',
 ]);
 
 /**

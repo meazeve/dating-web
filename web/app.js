@@ -1,4 +1,4 @@
-/* 独立 APP：演示钥匙/真实登录 + 完整 Match 页面 + 我的知识库 + AI 知识边界 demo */
+/* 独立 APP：演示钥匙/真实登录 + 完整「千寻」页面 + 我的知识库 + AI 知识边界 demo */
 const ICON = window.D.icon.bind(window.D);
 
 /* ---------- 运行模式 ----------
@@ -96,14 +96,33 @@ function fmtSize(n) {
   if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
   return (n / 1048576).toFixed(1) + ' MB';
 }
-function toast(text) {
+/* detail 传入时视为「错误提示」：右侧带“反馈给运维”，停留时间也拉长，方便用户点。 */
+function toast(text, detail) {
   document.querySelector('.toast')?.remove();
   const node = document.createElement('div');
   node.className = 'toast';
   node.textContent = text;
+  if (detail && window.OpsFeedback) {
+    node.insertAdjacentHTML('beforeend', ' ' + window.OpsFeedback.link('反馈给运维', Object.assign({ errorText: text }, detail)));
+  }
   document.body.appendChild(node);
   clearTimeout(toast._timer);
-  toast._timer = setTimeout(() => node.remove(), 2400);
+  toast._timer = setTimeout(() => node.remove(), detail ? 8000 : 2400);
+}
+function toastError(text, detail) { toast(text, Object.assign({}, detail || {})); }
+window.toastError = toastError;
+/* 错误对象 → 反馈上下文（带上 requestId/code，运维接单后能直接定位） */
+function errDetail(err) {
+  const e = err || {};
+  return { errorText: e.message || String(e), requestId: e.requestId || null, code: e.code || null, status: e.status || null };
+}
+/* 表单/页面内联报错：文案旁挂「反馈给运维」，和 toast 行为保持一致 */
+function setStatus(node, text, detail) {
+  if (!node) return;
+  node.textContent = text;
+  if (detail && window.OpsFeedback) {
+    node.insertAdjacentHTML('beforeend', ' ' + window.OpsFeedback.link('反馈给运维', Object.assign({ errorText: text }, detail)));
+  }
 }
 
 /* 站点骨架：手机端 = 吸顶标题栏 + 整页滚动 + 固定底部标签栏；桌面端 = 左侧导航 + 右侧内容。
@@ -121,7 +140,7 @@ function shell(s) {
   const KB = window.KB || {};
   return `<div class="phone site-shell ${s.tab ? 'has-tab' : 'no-tab'}" data-screen="${s.id}">
     <aside class="site-side">
-      <div class="side-brand">Match</div>
+      <div class="side-brand">千寻</div>
       <nav class="phone-tabs" aria-label="主导航">${tabs}</nav>
       <div class="side-foot">${esc(KB.displayName())}</div>
     </aside>
@@ -140,7 +159,7 @@ function renderRecovery() {
   appEl.innerHTML = `<div class="phone site-shell auth-shell no-tab" data-screen="auth">
     <div class="site-main">
     <main class="phone-content auth-content"><div class="auth-wrap">
-      <div class="auth-brand">Match</div><h2 class="auth-title" id="auth-heading">设置新密码</h2>
+      <div class="auth-brand">千寻</div><h2 class="auth-title" id="auth-heading">设置新密码</h2>
       <p class="auth-sub">这是重置密码邮件里的安全链接，请为账号设置一个新密码。</p>
       <div id="auth-recovery-status" class="auth-notice" role="status" aria-live="polite"></div>
       <form id="auth-recovery-form" class="stack">
@@ -171,7 +190,7 @@ function renderRecovery() {
     try {
       const result = await withTimeout(KB.updatePassword(pass1.value), 15000, '更新超时，请重试');
       if (result && result.error) {
-        status.textContent = result.error.message || '更新失败，请重试';
+        setStatus(status, result.error.message || '更新失败，请重试', errDetail(result.error));
         submit.disabled = false;
         return;
       }
@@ -180,7 +199,7 @@ function renderRecovery() {
       status.textContent = '密码已更新';
       boot();
     } catch (error) {
-      status.textContent = (error && error.message) || '更新失败，请重试';
+      setStatus(status, (error && error.message) || '更新失败，请重试', errDetail(error));
       submit.disabled = false;
     }
   });
@@ -193,12 +212,13 @@ function renderRecoveryError() {
   appEl.innerHTML = `<div class="phone site-shell auth-shell no-tab" data-screen="auth">
     <div class="site-main">
     <main class="phone-content auth-content"><div class="auth-wrap">
-      <div class="auth-brand">Match</div><h2 class="auth-title" id="auth-heading">重置链接已失效</h2>
+      <div class="auth-brand">千寻</div><h2 class="auth-title" id="auth-heading">重置链接已失效</h2>
       <p class="auth-sub">邮件里的重置链接已过期或已被使用（每个链接只能用一次）。重新发送一封新邮件即可。</p>
       <div id="auth-recovery-err-status" class="auth-notice" role="status" aria-live="polite"></div>
       <form id="auth-recovery-err-form" class="stack">
         <div><label class="field-label" for="auth-recovery-err-email">注册邮箱</label><input class="field" id="auth-recovery-err-email" type="email" autocomplete="email" required></div>
         <button class="btn btn-primary" id="auth-recovery-err-submit" type="submit">重新发送重置邮件</button>
+        <p class="auth-forgot-status muted">如无邮件，请查看垃圾邮件箱。</p>
       </form>
       <p class="auth-note" id="auth-recovery-err-note" role="status" aria-live="polite"></p>
       <p class="auth-forgot-row"><button class="text-link" id="auth-recovery-err-back" type="button">返回</button></p>
@@ -215,10 +235,10 @@ function renderRecoveryError() {
     status.textContent = '正在发送…';
     try {
       const result = await withTimeout(KB.resetPassword(email), 15000, '发送超时，请检查网络后重试');
-      if (result && result.error) { status.textContent = result.error.message || '发送失败，请稍后重试。'; return; }
+      if (result && result.error) { setStatus(status, result.error.message || '发送失败，请稍后重试。', errDetail(result.error)); return; }
       status.textContent = '如果这个邮箱注册过，新邮件已发送，请查收（注意垃圾箱）。';
     } catch (error) {
-      status.textContent = (error && error.message) || '发送失败，请稍后重试。';
+      setStatus(status, (error && error.message) || '发送失败，请稍后重试。', errDetail(error));
     } finally {
       submit.disabled = false;
     }
@@ -238,7 +258,7 @@ function renderAuth(initialStatus) {
   appEl.innerHTML = `<div class="phone site-shell auth-shell no-tab" data-screen="auth">
     <div class="site-main">
     <main class="phone-content auth-content"><div class="auth-wrap">
-      <div class="auth-brand">Match</div><h2 class="auth-title" id="auth-heading">登录后使用你的分身</h2>
+      <div class="auth-brand">千寻</div><h2 class="auth-title" id="auth-heading">登录后使用你的分身</h2>
       <p class="auth-sub">使用邮箱和密码登录</p>
       <div id="auth-notice" class="auth-notice" role="status" aria-live="polite"></div>
       <div class="auth-switch" id="auth-switch"><button class="auth-tab active" id="auth-mode-login" type="button">登录</button><button class="auth-tab" id="auth-mode-register" type="button">注册</button></div>
@@ -251,6 +271,7 @@ function renderAuth(initialStatus) {
       <form id="auth-forgot-form" class="stack" hidden>
         <div><label class="field-label" for="auth-forgot-email">注册邮箱</label><input class="field" id="auth-forgot-email" type="email" autocomplete="email" required></div>
         <button class="btn btn-primary" id="auth-forgot-submit" type="submit">发送重置邮件</button>
+        <p class="auth-forgot-status muted">如无邮件，请查看垃圾邮件箱。</p>
         <p class="auth-forgot-status" id="auth-forgot-status" role="status" aria-live="polite"></p>
         <button class="text-link" id="auth-forgot-back" type="button">返回登录</button>
       </form>
@@ -307,7 +328,7 @@ function renderAuth(initialStatus) {
   register.onclick = () => selectMode('register');
   /* 注册后需要邮箱确认：明确告知 + 给一个可操作的重发按钮（不自动轮询）。 */
   function showConfirmNotice(email, text) {
-    status.innerHTML = `<span>${esc(text)}</span> <button class="text-link" id="auth-resend" type="button">重新发送确认邮件</button>`;
+    status.innerHTML = `<span>${esc(text)}</span> <button class="text-link" id="auth-resend" type="button">重新发送确认邮件</button> <span class="tiny muted">如无邮件，请查看垃圾邮件箱。</span>`;
     const resend = document.getElementById('auth-resend');
     if (!resend) return;
     resend.addEventListener('click', async event => {
@@ -315,10 +336,10 @@ function renderAuth(initialStatus) {
       if (button) button.disabled = true;
       try {
         const sent = await KB.resendConfirmation(email);
-        if (sent && sent.error) toast(sent.error.message || '发送失败，请稍后重试');
+        if (sent && sent.error) toastError(sent.error.message || '发送失败，请稍后重试', errDetail(sent.error));
         else toast('已重新发送');
-      } catch (_) {
-        toast('发送失败，请稍后重试');
+      } catch (resendErr) {
+        toastError('发送失败，请稍后重试', errDetail(resendErr));
       } finally {
         if (button) button.disabled = false;
       }
@@ -372,14 +393,14 @@ function renderAuth(initialStatus) {
     try {
       const ready = await withTimeout(KB.ready(), 8000, '登录服务加载超时');
       if (!ready) {
-        status.textContent = '登录服务加载失败，请检查网络后点「重试加载登录服务」。';
+        setStatus(status, '登录服务加载失败，请检查网络后点「重试加载登录服务」。', { code: 'SDK_LOAD_FAILED' });
         authNotice();
         return;
       }
       const email = document.getElementById('auth-account').value.trim();
       const password = document.getElementById('auth-pass').value;
       if (mode === 'register' && !(await emailAllowed(email))) {
-        status.textContent = '暂时只支持主流邮箱注册（如 QQ、163、Gmail、Outlook、iCloud）。请更换邮箱后再试。';
+        setStatus(status, '暂时只支持主流邮箱注册（如 QQ、163、Gmail、Outlook、iCloud）。请更换邮箱后再试。', { code: 'EMAIL_DOMAIN_BLOCKED' });
         submit.disabled = false;
         window.__authSubmitting = false;
         return;
@@ -394,7 +415,7 @@ function renderAuth(initialStatus) {
           showConfirmNotice(email, '这个邮箱还没完成确认，请查收确认邮件');
           return;
         }
-        status.textContent = result.error.message || '请求失败，请重试';
+        setStatus(status, result.error.message || '请求失败，请重试', errDetail(result.error));
         return;
       }
       if (result.needsConfirmation) {
@@ -404,13 +425,13 @@ function renderAuth(initialStatus) {
             || (result.data && result.data.user && result.data.user.id)
             || null;
           if (!userId) {
-            status.textContent = '注册成功，但账号确认失败，请稍后直接登录。';
+            setStatus(status, '注册成功，但账号确认失败，请稍后直接登录。', { code: 'SIGNUP_CONFIRM_FAILED' });
             return;
           }
           try {
             await withTimeout(window.API.confirmSignup(userId), 15000, '账号确认超时，请稍后重试');
           } catch (_) {
-            status.textContent = '注册成功，但账号确认失败，请稍后直接登录。';
+            setStatus(status, '注册成功，但账号确认失败，请稍后直接登录。', { code: 'SIGNUP_CONFIRM_FAILED' });
             return;
           }
           result = await withTimeout(
@@ -420,7 +441,7 @@ function renderAuth(initialStatus) {
           );
           if (result.error) {
             if (result.needsConfirmation) showConfirmNotice(email, '邮箱还没完成确认，请查收确认邮件');
-            else status.textContent = result.error.message || '登录失败，请重试';
+            else setStatus(status, result.error.message || '登录失败，请重试', errDetail(result.error));
             return;
           }
         } else {
@@ -431,7 +452,7 @@ function renderAuth(initialStatus) {
       status.textContent = mode === 'login' ? '登录成功，正在进入…' : '注册成功，正在进入…';
       toast(mode === 'login' ? '登录成功' : '注册成功');
       await boot();
-    } catch (err) { status.textContent = err.message || '请求失败，请检查网络并重试。'; }
+    } catch (err) { setStatus(status, err.message || '请求失败，请检查网络并重试。', errDetail(err)); }
     finally { window.__authSubmitting = false; submit.disabled = false; }
   };
   /* 忘记密码：切到邮箱输入 → 调 Supabase 发重置链接。
@@ -472,24 +493,24 @@ function renderAuth(initialStatus) {
     if (forgotStatus) forgotStatus.textContent = '正在发送…';
     try {
       if (typeof KB.resetPassword !== 'function') {
-        if (forgotStatus) forgotStatus.textContent = '登录服务未就绪，请刷新页面后重试。';
+        setStatus(forgotStatus, '登录服务未就绪，请刷新页面后重试。', { code: 'SDK_NOT_READY' });
         return;
       }
       const result = await withTimeout(KB.resetPassword(email), 15000, '发送超时，请检查网络后重试');
       if (result && result.error) {
-        if (forgotStatus) forgotStatus.textContent = result.error.message || '发送失败，请稍后重试。';
+        setStatus(forgotStatus, result.error.message || '发送失败，请稍后重试。', errDetail(result.error));
         return;
       }
       if (forgotStatus) forgotStatus.textContent = '如果这个邮箱注册过，重置链接已发送，请查收邮件（收件箱没有时请看垃圾箱）。';
     } catch (err) {
-      if (forgotStatus) forgotStatus.textContent = err.message || '发送失败，请稍后重试。';
+      setStatus(forgotStatus, err.message || '发送失败，请稍后重试。', errDetail(err));
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = '发送重置邮件'; }
     }
   });
   authNotice();
   document.getElementById('auth-demo')?.addEventListener('click', () => enterDemoMode('login-page-link'));
-  if (initialStatus) status.textContent = initialStatus;
+  if (initialStatus) setStatus(status, initialStatus, { errorText: initialStatus });
   /* SDK 懒加载完成后刷新提示（加载中 → 成功/失败），登录页不会一直转圈 */
   KB.onSdkChange = () => { if (document.querySelector('.auth-shell')) renderAuth(); };
 }
@@ -584,6 +605,7 @@ function profileContent() {
         ${window.ProfileExtrasHtml ? window.ProfileExtrasHtml() : ''}
         <div class="divider"></div>
         <div class="stack-sm">
+          <button class="menu-row" data-go="agent-profile"><span>我的分身</span>${ICON('chevron-right', 16)}</button>
           <button class="menu-row" data-go="records"><span>匹配记录</span>${ICON('chevron-right', 16)}</button>
           <button class="menu-row" data-go="dates"><span>我的约会</span>${ICON('chevron-right', 16)}</button>
           <button class="menu-row" data-go="feedback-list"><span>我的反馈</span>${ICON('chevron-right', 16)}</button>
@@ -642,20 +664,20 @@ function bindKbItems() {
     const f = state.files.find(x => x.id === btn.dataset.id);
     if (!f) return;
     if (btn.dataset.op === 'download') {
-      try { const url = f._url || await KB.signedUrl(f); if (url) window.open(url, '_blank'); else toast('没有拿到查看链接'); }
-      catch (err) { toast('打开失败：' + err.message); }
+      try { const url = f._url || await KB.signedUrl(f); if (url) window.open(url, '_blank'); else toastError('没有拿到查看链接'); }
+      catch (err) { toastError('打开失败：' + err.message, err); }
     } else if (btn.dataset.op === 'primary') {
       try { await KB.setPrimaryPhoto(f); await loadData(); render(); toast('已设为首图'); }
-      catch (err) { toast('设置失败：' + err.message); }
+      catch (err) { toastError('设置失败：' + err.message, err); }
     } else if (btn.dataset.op === 'rename') {
       const name = prompt('新的文件名', f.display_name);
       if (!name) return;
       try { await KB.renameFile(f, name); await loadData(); render(); toast('已重命名'); }
-      catch (err) { toast('重命名失败：' + err.message); }
+      catch (err) { toastError('重命名失败：' + err.message, err); }
     } else if (btn.dataset.op === 'delete') {
       if (!confirm(`确定删除「${f.display_name}」？此操作不可恢复。`)) return;
       try { await KB.deleteFile(f); await loadData(); render(); toast('已删除'); }
-      catch (err) { toast('删除失败：' + err.message); }
+      catch (err) { toastError('删除失败：' + err.message, err); }
     }
   });
 }
@@ -687,8 +709,8 @@ function mountProfile() {
       await loadData();
       if (state.active === 'me') render();
       if (ok) toast(`已上传 ${ok} 张`);
-      if (bad.length) toast(bad[0].name + '：' + bad[0].error);
-    } catch (err) { toast('上传失败：' + err.message); }
+      if (bad.length) toastError(bad[0].name + '：' + bad[0].error);
+    } catch (err) { toastError('上传失败：' + err.message, err); }
     e.target.value = '';
   });
   document.getElementById('kb-search')?.addEventListener('input', e => {
@@ -718,14 +740,14 @@ function mountProfile() {
     const btn = document.getElementById('me-pw-submit');
     if (btn) btn.disabled = true;
     try {
-      if (typeof KB.updatePassword !== 'function') return toast('登录服务未就绪，请刷新页面后重试');
+      if (typeof KB.updatePassword !== 'function') return toastError('登录服务未就绪，请刷新页面后重试', { code: 'SDK_NOT_READY' });
       const result = await KB.updatePassword(password);
-      if (result && result.error) return toast(result.error.message || '修改失败，请稍后重试');
+      if (result && result.error) return toastError(result.error.message || '修改失败，请稍后重试', errDetail(result.error));
       clearPwInputs();
       togglePwForm(false);
       toast('密码已更新');
     } catch (err) {
-      toast('修改失败：' + (err.message || '请稍后重试'));
+      toastError('修改失败：' + (err.message || '请稍后重试'), err);
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -748,7 +770,7 @@ function mountProfile() {
       location.href = url.toString();
       return;
     }
-    try { await KB.signOut(); } catch (err) { return toast('退出失败：' + err.message); }
+    try { await KB.signOut(); } catch (err) { return toastError('退出失败：' + err.message, err); }
     state.profile = null; state.files = []; state.qa = []; state.search = ''; state.history = [];
     window.RealState && (window.RealState.data = {});
     renderAuth();
@@ -768,7 +790,7 @@ function mountProfileEdit() {
       state.profile = await ProfileForm.submit();
       toast('资料已保存');
       openScreen('me', false);
-    } catch (e) { toast('保存失败：' + (e.message || '未知错误')); }
+    } catch (e) { toastError('保存失败：' + (e.message || '未知错误'), e); }
     finally { btn.disabled = false; }
   });
   document.getElementById('pf-cancel')?.addEventListener('click', () => openScreen('me', false));
@@ -815,7 +837,7 @@ function mountDemo() {
       state.qa = await KB.listQA();
       render();
       toast(KB.mode === 'preview' ? '已回灌（本页演示）' : '已回灌知识库');
-    } catch (e) { toast('保存失败：' + e.message); }
+    } catch (e) { toastError('保存失败：' + e.message, e); }
   });
   document.getElementById('demo-next')?.addEventListener('click', () => { state.demo.step += 1; render(); });
   document.getElementById('demo-restart')?.addEventListener('click', () => { state.demo = { step: 0 }; render(); });
@@ -833,7 +855,7 @@ const GUEST_ALLOWED = new Set([
 ]);
 function checkGuestRoute(screenId) {
   const KB = window.KB;
-  if (!KB || !KB.guestMode) return true;         // 已登录或 demo 模式，放行
+  if (!KB || !KB.guestMode) return true;         // 已登录（含开发者身份）或 demo 模式，放行
   if (GUEST_ALLOWED.has(screenId)) return true;  // 白名单页面，放行
   toast('请先登录');
   renderAuth();
@@ -859,7 +881,7 @@ function mountScreen(id) {
   if (window.DEMO_MODE) return;
   const mount = (window.ScreenHooks && window.ScreenHooks[id]) || builtinMounts[id];
   if (!mount) return;
-  try { mount(); } catch (err) { console.error('[mount]', id, err); toast('页面加载出错：' + (err.message || '未知错误')); }
+  try { mount(); } catch (err) { console.error('[mount]', id, err); toastError('页面加载出错：' + (err.message || '未知错误'), err); }
 }
 function openScreen(id, push = true) {
   if (!findScreen(id)) return;
@@ -1114,6 +1136,6 @@ window.ScreenHooks = window.ScreenHooks || {};
 /* 任何漏网的异步错误都要看得见，不能白屏或静默失败 */
 window.addEventListener('unhandledrejection', event => {
   console.error('[unhandled]', event.reason);
-  try { toast('操作失败：' + (event.reason?.message || '未知错误')); } catch (_) {}
+  try { toastError('操作失败：' + (event.reason?.message || '未知错误'), event.reason); } catch (_) {}
   if (event.preventDefault) event.preventDefault();
 });

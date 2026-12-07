@@ -37,6 +37,7 @@ window.__LOCALES.en = {
   '发送重置邮件': 'Send reset email',
   '返回登录': 'Back to login',
   '如果这个邮箱注册过，重置链接已发送，请查收邮件。': 'If this email is registered, a reset link has been sent. Please check your inbox.',
+  '如无邮件，请查看垃圾邮件箱。': 'If no email arrives, please check your spam folder.',
   '请输入有效的邮箱地址。': 'Please enter a valid email address.',
   '登录成功，正在进入…': 'Logging in…',
   '注册成功，正在进入…': 'Signed up, entering…',
@@ -95,6 +96,11 @@ window.__LOCALES.en = {
   '查看授权说明': 'View consent',
   '确认资料并进入匹配池': 'Confirm profile and join the matching pool',
   '重新来过（旧草稿会作废）': 'Start over (the old draft will be discarded)',
+
+  /* ---- error reporting ---- */
+  '反馈给运维': 'Report to support',
+  '反馈给运维，谢谢！': 'Thanks — sent to support!',
+  '已反馈给运维，谢谢！': 'Thanks — sent to support!',
 
   /* ---- dynamic placeholders ---- */
   '已填 {n}/{total}': '{n}/{total} filled',

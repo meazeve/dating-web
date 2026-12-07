@@ -15,7 +15,7 @@
 }
 
 .phone[data-screen="dates-empty"] .page-title {
-  color: #214879;
+  color: #682179;
   font-size: 26px;
   font-weight: 650;
   line-height: 1.4;
@@ -26,7 +26,7 @@
   flex-shrink: 0;
   gap: 33px;
   margin: 0;
-  border-bottom-color: #eaf0f7;
+  border-bottom-color: #F4EAF7;
 }
 
 .phone[data-screen="dates-empty"] .list-tab {
@@ -57,9 +57,9 @@
 .phone[data-screen="dates-empty"] .dates-empty-orbit {
   position: absolute;
   inset: 8px 11px;
-  border: 1px solid #e8f2ff;
+  border: 1px solid #FAE8FF;
   border-radius: 50%;
-  background: linear-gradient(155deg, #f2f8ff, #f8fbff);
+  background: linear-gradient(155deg, #FCF2FF, #FEF8FF);
 }
 
 .phone[data-screen="dates-empty"] .dates-empty-calendar {
@@ -68,11 +68,11 @@
   place-items: center;
   width: 80px;
   height: 82px;
-  border: 1px solid #dfebf9;
+  border: 1px solid #F4DFF9;
   border-radius: 22px;
-  color: #6399d8;
+  color: #C063D8;
   background: #fff;
-  box-shadow: 0 8px 24px #37699e0c;
+  box-shadow: 0 8px 24px #89379E0c;
   transform: rotate(-6deg);
 }
 
@@ -92,20 +92,20 @@
   height: 38px;
   border: 4px solid #fff;
   border-radius: 50%;
-  color: #4c8fdc;
-  background: #eaf3ff;
-  box-shadow: 0 4px 10px #3a70ac0a;
+  color: #BF4CDC;
+  background: #FBEAFF;
+  box-shadow: 0 4px 10px #953AAC0a;
 }
 
 .phone[data-screen="dates-empty"] .dates-empty-heart > .icon {
   width: 16px;
   height: 16px;
-  fill: #d5e8ff;
+  fill: #F7D5FF;
   stroke-width: 1.7;
 }
 
 .phone[data-screen="dates-empty"] .dates-empty-state > h2 {
-  color: #2d4b70;
+  color: #632D70;
   font-size: 20px;
   font-weight: 600;
   line-height: 1.5;
@@ -115,7 +115,7 @@
 .phone[data-screen="dates-empty"] .dates-empty-state > p {
   max-width: 246px;
   margin: 11px 0 0;
-  color: #8797ac;
+  color: #A187AC;
   font-size: 13px;
   line-height: 1.85;
 }
@@ -129,9 +129,9 @@
   min-height: 46px;
   margin: 0;
   padding: 11px 16px;
-  border-color: #cbdff7;
+  border-color: #EECBF7;
   border-radius: 14px;
-  color: #397bc9;
+  color: #AC39C9;
   background: #fff;
   font-size: 14px;
   font-weight: 550;
@@ -145,7 +145,7 @@
 .phone[data-screen="date-success"] .date-submit-success.success-overlay {
   inset: 0;
   padding: 28px 24px 34px;
-  background: #e9f0f9bd;
+  background: #F6E9F9bd;
   -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
 }
@@ -155,20 +155,20 @@
   max-width: 100%;
   gap: 0;
   padding: 33px 23px 24px;
-  border: 1px solid #ffffffec;
+  border: 1px solid #FFFFFFec;
   border-radius: 27px;
   background: #fff;
-  box-shadow: 0 18px 50px #23456e1c, 0 2px 8px #23456e05;
+  box-shadow: 0 18px 50px #5F236E1c, 0 2px 8px #5F236E05;
 }
 
 .phone[data-screen="date-success"] .success-dialog .success-mark {
   width: 66px;
   height: 66px;
   margin: 0 auto 24px;
-  border: 1px solid #e4efff;
-  color: #3786df;
-  background: #eef6ff;
-  box-shadow: 0 0 0 7px #f7fbff;
+  border: 1px solid #FAE4FF;
+  color: #BD37DF;
+  background: #FCEEFF;
+  box-shadow: 0 0 0 7px #FDF7FF;
 }
 
 .phone[data-screen="date-success"] .success-mark > .icon {
@@ -179,7 +179,7 @@
 
 .phone[data-screen="date-success"] .success-dialog .section-title {
   margin: 0;
-  color: #254a79;
+  color: #682579;
   font-size: 23px;
   font-weight: 650;
   line-height: 1.5;
@@ -188,7 +188,7 @@
 
 .phone[data-screen="date-success"] .success-dialog .success-title-note {
   margin-top: 10px;
-  color: #7b8da5;
+  color: #987CA4;
   font-size: 13px;
   line-height: 1.8;
 }
@@ -201,8 +201,8 @@
   align-self: stretch;
   margin-top: 23px;
   padding-top: 17px;
-  border-top: 1px solid #eef3f8;
-  color: #98a7ba;
+  border-top: 1px solid #F6EEF8;
+  color: #AF9AB8;
   font-size: 11px;
   line-height: 1.6;
 }
@@ -213,5 +213,5 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: #b6c9e0;
+  background: #D8B6E0;
 }

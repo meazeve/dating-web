@@ -162,7 +162,12 @@ test('对话失败：match 留在 pending_dialogue，不发布，计入 dialogue
 test('对话成功：发布为 awaiting_decision，写 decision_due_at 并通知双方', async () => {
   const okDialogue = {
     async runPair() {
-      return { status: 'done', rounds: 3, verdict: { score: 0.7, reasons: [{}, {}, {}], summary: '聊得还行' } };
+      return {
+        status: 'done',
+        rounds: 3,
+        verdict: { score: 0.7, reasons: [{}, {}, {}], summary: '聊得还行' },
+        agentConsent: { a: true, b: true, mutual: true }
+      };
     }
   };
   const { repos, engine } = buildEngine([person('f1', 'female'), person('m1', 'male')], { dialogue: okDialogue, requireDialogue: true });
@@ -174,6 +179,28 @@ test('对话成功：发布为 awaiting_decision，写 decision_due_at 并通知
   assert.equal(match.status, 'awaiting_decision');
   assert.equal(match.decision_due_at, new Date(NOW.getTime() + 72 * 3600 * 1000).toISOString());
   assert.equal(repos.state.notifications.filter(item => item.type === 'decision_needed').length, 2);
+});
+
+test('分身未双向同意：不发布、不通知，留 pending_dialogue 并计入 dialoguesNoConsent', async () => {
+  const noConsentDialogue = {
+    async runPair() {
+      return {
+        status: 'done',
+        rounds: 3,
+        verdict: { score: 0.4, reasons: [{}, {}, {}], summary: null },
+        agentConsent: { a: true, b: false, mutual: false }
+      };
+    }
+  };
+  const { repos, engine } = buildEngine([person('f1', 'female'), person('m1', 'male')], { dialogue: noConsentDialogue, requireDialogue: true });
+  const result = await engine.run({ scope: 'all' });
+
+  assert.equal(result.counts.matchesPublished, 0);
+  assert.equal(result.counts.dialoguesNoConsent, 1);
+  const match = [...repos.state.matches.values()][0];
+  assert.equal(match.status, 'pending_dialogue');
+  assert.equal(match.status_reason, 'dialogue_no_mutual_consent');
+  assert.equal(repos.state.notifications.length, 0);
 });
 
 test('decide：双方 accept → mutual_yes；重复提交幂等；decline → declined', async () => {

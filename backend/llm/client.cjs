@@ -9,9 +9,9 @@
  *   - 超时：不重试 —— 单轮预算只有 LLM_TIMEOUT_MS，重试会直接击穿业务侧的时延约束
  *
  * 两层超时：
- *   - LLM_TIMEOUT_MS（默认 8000）：**单次 HTTP 尝试**的超时
- *   - LLM_TOTAL_TIMEOUT_MS（默认 8000）：**首次尝试 + 全部重试 + 退避等待**的总墙钟上限。
- *     项目文档要求「单轮 LLM 调用超时 8s」，所以默认也是 8000。
+ *   - LLM_TIMEOUT_MS（默认 30000）：**单次 HTTP 尝试**的超时
+ *   - LLM_TOTAL_TIMEOUT_MS（默认 45000）：**首次尝试 + 全部重试 + 退避等待**的总墙钟上限。
+ *     默认值以 config.cjs 的 DEFAULT_* 为准，这里只是速览。
  *     超了抛 kind='timeout'。退避等待前会先检查剩余时间：不够完成下一次尝试就直接按
  *     timeout 失败，不开一个注定跑不完的请求。
  */
@@ -501,6 +501,10 @@ function createClient(config, deps = {}) {
       if (options.maxTokens !== undefined) body.max_tokens = options.maxTokens;
       if (options.responseFormat === 'json') body.response_format = { type: 'json_object' };
       if (options.extraBody) Object.assign(body, options.extraBody);
+      /* glm-5.x 是推理型：默认思考常 20s+ 且挤占 max_tokens；实测低思考 ~3s，JSON 与回复质量一致。 */
+      if (route.provider === 'zhipu' && /^glm-5/.test(route.model) && body.reasoning_effort === undefined) {
+        body.reasoning_effort = 'low';
+      }
 
       const path = endpoints.chat;
       let result;
@@ -528,6 +532,8 @@ function createClient(config, deps = {}) {
         for (const fb of candidates) {
           const fbRoute = { provider: fb.provider, model: fb.model, baseUrl: fb.baseUrl, apiKey: fb.apiKey };
           const fbBody = Object.assign({}, body, { model: fb.model });
+          // reasoning_effort 是智谱专有参数，备用 provider 不认
+          if (fbRoute.provider !== 'zhipu') delete fbBody.reasoning_effort;
           try {
             result = await call({
               purpose,

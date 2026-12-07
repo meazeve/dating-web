@@ -2,7 +2,7 @@
 .phone[data-screen="records"] > .phone-content,
 .phone[data-screen="records-empty"] > .phone-content {
   padding: 15px 18px 24px;
-  background: #f6f8fc;
+  background: #FBF6FC;
 }
 
 .records-refined {
@@ -14,7 +14,7 @@
 }
 
 .records-refined .records-heading h1 {
-  color: #244b7a;
+  color: #69247A;
   font-size: 26px;
   font-weight: 650;
   line-height: 1.45;
@@ -31,11 +31,11 @@
   display: block;
   width: 100%;
   padding: 18px;
-  border: 1px solid #e4ecf5;
+  border: 1px solid #F2E4F5;
   border-radius: 22px;
-  color: #2a4363;
+  color: #582A63;
   background: #fff;
-  box-shadow: 0 4px 18px #264b7a05;
+  box-shadow: 0 4px 18px #69267A05;
   text-align: left;
 }
 
@@ -50,11 +50,11 @@
   flex: 0 0 54px;
   width: 54px;
   height: 54px;
-  border: 1px solid #edf1f6;
+  border: 1px solid #F4EDF6;
   border-radius: 16px;
   object-fit: cover;
   object-position: center 24%;
-  background: #edf3fa;
+  background: #F7EDFA;
 }
 
 .records-refined .record-identity {
@@ -69,7 +69,7 @@
 }
 
 .records-refined .record-name {
-  color: #244365;
+  color: #582465;
   font-size: 17px;
   font-weight: 600;
   line-height: 1.5;
@@ -79,7 +79,7 @@
 .records-refined .record-gender {
   display: inline-flex;
   align-items: center;
-  color: #7ca2cf;
+  color: #BE7CCF;
   line-height: 1;
 }
 
@@ -91,7 +91,7 @@
 .records-refined .record-time {
   display: block;
   margin-top: 5px;
-  color: #97a6ba;
+  color: #AF99B8;
   font-size: 11px;
   line-height: 1.6;
   font-variant-numeric: tabular-nums;
@@ -109,7 +109,7 @@
 .records-refined .record-trailing > .icon {
   width: 16px;
   height: 16px;
-  color: #a4b5c9;
+  color: #BCA9C4;
   stroke-width: 1.6;
 }
 
@@ -117,8 +117,8 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #3188f3;
-  box-shadow: 0 0 0 3px #eff6ff;
+  background: #CC31F3;
+  box-shadow: 0 0 0 3px #FCEFFF;
 }
 
 .records-refined .record-summary {
@@ -128,7 +128,7 @@
   gap: 12px;
   margin-top: 17px;
   padding-top: 14px;
-  border-top: 1px solid #f0f3f8;
+  border-top: 1px solid #F7F0F8;
 }
 
 .records-refined .record-intent {
@@ -137,26 +137,26 @@
   min-height: 27px;
   padding: 4px 9px;
   border-radius: 7px;
-  color: #5b88c1;
-  background: #f0f6ff;
+  color: #AD5BC1;
+  background: #FCF0FF;
   font-size: 11px;
   font-weight: 500;
   line-height: 1.6;
 }
 
 .records-refined .record-state {
-  color: #7e94af;
+  color: #9E84A9;
   font-size: 12px;
   line-height: 1.7;
 }
 
 .records-refined .record-ended .record-intent {
-  color: #8f9eb2;
-  background: #f4f6f9;
+  color: #A78FB2;
+  background: #F7F5F8;
 }
 
 .records-refined .record-ended .record-state {
-  color: #9ba9bb;
+  color: #B19CBA;
 }
 
 .records-is-empty {
@@ -180,10 +180,10 @@
   width: 68px;
   height: 68px;
   margin-bottom: 23px;
-  border: 1px solid #e1ebf8;
+  border: 1px solid #F3E1F8;
   border-radius: 22px;
-  color: #7ea6d5;
-  background: #edf4fd;
+  color: #C37ED5;
+  background: #FAEDFD;
 }
 
 .records-refined .records-empty-mark > .icon {
@@ -191,7 +191,7 @@
 }
 
 .records-refined .records-empty-state h2 {
-  color: #526c8c;
+  color: #775B83;
   font-size: 18px;
   font-weight: 550;
   line-height: 1.6;
@@ -199,7 +199,7 @@
 
 .records-refined .records-empty-state p {
   margin-top: 11px;
-  color: #99a9bd;
+  color: #B19CBA;
   font-size: 12px;
   line-height: 1.9;
 }

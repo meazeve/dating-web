@@ -154,6 +154,7 @@ function createMatchingEngine(options = {}) {
       gatedOut: 0,
       dialoguesStarted: 0,
       dialoguesFailed: 0,
+      dialoguesNoConsent: 0,
       matchesPublished: 0
     };
     const skipped = [];
@@ -355,6 +356,17 @@ function createMatchingEngine(options = {}) {
           continue;
         }
 
+        // 双方分身都同意才算真的匹配成功；否则不发布、不通知、不生成总结。
+        if (!mutualConsent(dialogueResult)) {
+          counts.dialoguesNoConsent += 1;
+          await repos.matching.updateMatchStatus({
+            matchId,
+            status: MATCH_STATUSES.PENDING_DIALOGUE,
+            reason: 'dialogue_no_mutual_consent'
+          });
+          continue;
+        }
+
         counts.matchesPublished += 1;
         await publish({ matchId, ttlHours, profileA, profileB, dialogueResult });
       }
@@ -406,6 +418,12 @@ function createMatchingEngine(options = {}) {
         logger.warn('matching.notify_failed', { code: error && error.code });
       }
     }
+  }
+
+  function mutualConsent(dialogueResult) {
+    const consent = (dialogueResult && dialogueResult.agentConsent) ||
+      (dialogueResult && dialogueResult.verdict && dialogueResult.verdict.agentConsent) || null;
+    return Boolean(consent && consent.mutual === true);
   }
 
   async function assertParticipant(match, userId, viewerRole) {
@@ -480,16 +498,30 @@ function createMatchingEngine(options = {}) {
         const messages = typeof repos.dialogue.listMessages === 'function'
           ? await repos.dialogue.listMessages({ sessionId: session.id, limit: 200 })
           : [];
+        const verdict = session.verdict || null;
+        const side = isParticipant ? sideOf(match, userId) : null;
+        const consent = verdict && verdict.agentConsent && typeof verdict.agentConsent === 'object'
+          ? verdict.agentConsent
+          : null;
+        const mutual = Boolean(consent && consent.mutual === true);
+        const thinking = side && verdict && verdict.privateThinking && Array.isArray(verdict.privateThinking[side])
+          ? verdict.privateThinking[side].filter(item => item && item.text)
+          : [];
         dialoguePayload = {
           status: session.status,
           rounds: session.round_count || session.roundCount || 0,
-          summary: session.verdict && session.verdict.summary ? session.verdict.summary : null,
-          messages: (messages || []).map(item => ({
-            round: item.round,
-            speaker: item.speaker,
-            content: item.content,
-            createdAt: item.created_at || item.createdAt || null
-          }))
+          summary: mutual && verdict && verdict.summary ? verdict.summary : null,
+          agentConsent: consent ? { mutual, mine: side ? consent[side] === true : null } : null,
+          thinking,
+          // 红娘不出现在对话里：旧会话残留的 moderator 消息直接过滤。
+          messages: (messages || [])
+            .filter(item => item.speaker !== 'moderator')
+            .map(item => ({
+              round: item.round,
+              speaker: item.speaker,
+              content: item.content,
+              createdAt: item.created_at || item.createdAt || null
+            }))
         };
       }
     }
@@ -875,6 +907,7 @@ function createMatchingEngine(options = {}) {
       gatedOut: skipped.length,
       dialoguesStarted: 0,
       dialoguesFailed: 0,
+      dialoguesNoConsent: 0,
       matchesPublished: 0,
       matchesPlanned: finalPairs.length
     };
@@ -931,16 +964,21 @@ function createMatchingEngine(options = {}) {
 
       const dialogueDone = dialogueResult && dialogueResult.status === 'done' && dialogueResult.verdict;
       if (canRun && !dialogueDone) counts.dialoguesFailed += 1;
-      const status = dialogueDone || (!canRun && !requireDialogue)
+      const noConsent = dialogueDone && !mutualConsent(dialogueResult);
+      if (noConsent) counts.dialoguesNoConsent += 1;
+      const status = (dialogueDone && !noConsent) || (!canRun && !requireDialogue)
         ? MATCH_STATUSES.AWAITING_DECISION
         : MATCH_STATUSES.PENDING_DIALOGUE;
       const decisionDueAt = new Date(atDate.getTime() + ttlHours * 3600 * 1000).toISOString();
+      const reason = status === MATCH_STATUSES.PENDING_DIALOGUE
+        ? (noConsent ? 'dialogue_no_mutual_consent' : 'dialogue_pending')
+        : null;
 
       if (!dryRun && repos && typeof repos.matching.updateMatchStatus === 'function' && created) {
         await repos.matching.updateMatchStatus({
           matchId,
           status,
-          reason: status === MATCH_STATUSES.AWAITING_DECISION ? null : 'dialogue_pending',
+          reason,
           decisionDueAt: status === MATCH_STATUSES.AWAITING_DECISION ? decisionDueAt : undefined
         });
       }

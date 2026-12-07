@@ -104,8 +104,24 @@ function buildVerdict(input) {
   });
 
   const risks = (input.risks || []).map(item => sanitizeText(item, 40)).filter(Boolean).slice(0, 3);
-  const summary = sanitizeText(input.summary, SUMMARY_MAX_CHARS) ||
-    `${passCount}/${criteria.length} 条判据谈清楚，${unknownCount} 条还待确认`;
+  // 双方分身没有都点头时，红娘不触发总结：summary 必须留空，不给用户伪造结论。
+  const summary = input.summarySuppressed
+    ? null
+    : (sanitizeText(input.summary, SUMMARY_MAX_CHARS) ||
+      `${passCount}/${criteria.length} 条判据谈清楚，${unknownCount} 条还待确认`);
+  const agentConsent = input.agentConsent && typeof input.agentConsent === 'object'
+    ? Object.freeze({
+      a: input.agentConsent.a === true,
+      b: input.agentConsent.b === true,
+      mutual: input.agentConsent.mutual === true
+    })
+    : null;
+  const privateThinking = input.privateThinking && typeof input.privateThinking === 'object'
+    ? Object.freeze({
+      a: Object.freeze(Array.isArray(input.privateThinking.a) ? input.privateThinking.a.map(item => Object.freeze({ ...item })) : []),
+      b: Object.freeze(Array.isArray(input.privateThinking.b) ? input.privateThinking.b.map(item => Object.freeze({ ...item })) : [])
+    })
+    : null;
 
   /* 结论三选一：LLM 给了合法值就用；没给就按证据推——硬门挂了=pass，unknown 多=conditional，其余=invest。 */
   const RECOMMENDATIONS = ['invest', 'pass', 'conditional'];
@@ -155,6 +171,8 @@ function buildVerdict(input) {
       willingnessFactor: Number((0.5 + 0.5 * clamp01(willingnessAvg)).toFixed(4)),
       formula: 'criteriaScore * (0.5 + 0.5 * willingnessAvg)；unknown 不给分；gate 类 fail 直接 0'
     }),
+    ...(agentConsent ? { agentConsent } : {}),
+    ...(privateThinking ? { privateThinking } : {}),
     meta: Object.freeze({ ...(input.meta || {}) })
   });
 }
