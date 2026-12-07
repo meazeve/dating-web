@@ -32,7 +32,8 @@ function buildFastRepos() {
         sessionId, userId, role: 'user', content, clientMessageId, intent: intent || null, extractedFields: {}
       });
       const draft = await base.getDraft(userId);
-      return { session: bundle.session, messages: bundle.messages, draft, userMessage };
+      const updated = await base.getSession({ userId, sessionId });
+      return { session: updated.session, messages: updated.messages, draft, userMessage };
     },
     async finishTurn({ userId, sessionId, versionNo, fields, openQuestions, agentContent }) {
       calls.finish += 1;
@@ -61,6 +62,25 @@ function buildEngine(repos) {
   });
   return { engine, logs };
 }
+
+test('真实 RPC 形态：不重复计轮或把本轮消息放进模型历史', async () => {
+  const { repos } = buildFastRepos();
+  const llm = createFakeLlm();
+  const engine = createOnboardingEngine({ repos, llm, clock: { now: () => new Date(FIXED_NOW) } });
+  const started = await engine.startSession({ userId: USER });
+  const first = await engine.postMessage({ userId: USER, sessionId: started.session.id, clientMessageId: '00000000-0000-4000-8000-000000000011', content: '林知夏（模拟测试）' });
+  assert.equal(first.turnCount, 1);
+  assert.equal(first.draftVersion, 1);
+  assert.equal(llm.calls[0].messages.filter(m => m.role === 'user' && m.content === '林知夏（模拟测试）').length, 1);
+  await repos.onboarding.updateSession({ userId: USER, sessionId: started.session.id, state: 'S4_confirm' });
+  const second = await engine.postMessage({ userId: USER, sessionId: started.session.id, clientMessageId: '00000000-0000-4000-8000-000000000012', content: '我的昵称请用：林知夏(模拟测试)。' });
+  assert.equal(second.turnCount, 2);
+  assert.equal(second.state, 'S4_confirm');
+  assert.equal(second.draftVersion, 2);
+  assert.equal(second.draft.fields.display_name.value, '林知夏(模拟测试)');
+  assert.equal(second.message.role, 'agent');
+  assert.equal(repos.debug.versions(USER).length, 0);
+});
 
 test('快路径：走 beginTurn/finishTurn，结果与逐条路径等价', async () => {
   const { repos, calls } = buildFastRepos();

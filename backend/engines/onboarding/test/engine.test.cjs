@@ -27,7 +27,7 @@ test('开始会话：S0 + 一条不含模板注释的破冰消息 + 空进度', 
   assert.equal(started.messages[0].role, 'agent');
   assert.equal(/<!--/.test(started.messages[0].content), false, '模板版本注释不得出现在用户可见话术里');
   assert.match(started.messages[0].content, /称呼/);
-  assert.equal(started.promptVersion, 'onboarding-prompts-2.1.1');
+  assert.equal(started.promptVersion, 'onboarding-prompts-2.1.2');
 });
 
 test('单活跃会话：再次开始直接恢复同一个会话（断点续聊）', async () => {
@@ -66,7 +66,7 @@ test('完整对话在 15 轮内收敛到 S4，且 answered 达标', async () => 
   assert.equal(GOOD_CONVERSATION.length <= 15, true);
   assert.equal(last.session.state, S.S4_CONFIRM, '应当进入确认页');
   assert.equal(last.session.canConfirm, true);
-  assert.equal(last.session.canAcceptMessage, false, 'S4 不再收消息，必须先 confirm');
+  assert.equal(last.session.canAcceptMessage, true, 'S4 可补资料，完成仍须显式 confirm');
   assert.equal(last.session.progress.answered >= 9, true);
   assert.equal(last.session.turnCount <= 15, true, '在 15 轮硬上限内自然收敛');
 });
@@ -136,15 +136,14 @@ test('同一 clientMessageId 换内容：409 IDEMPOTENCY_CONFLICT（请求指纹
   assert.equal(h.repos.debug.userMessages(started.session.id).length, 1, '冲突不能写入第二条用户消息');
 });
 
-test('终态与确认页拒绝新消息', async () => {
+test('确认页允许补资料，终态拒绝新消息', async () => {
   const h = createHarness();
   const started = await h.engine.startSession({ userId: USER });
   await h.chat(started.session.id, GOOD_CONVERSATION);
 
-  await assert.rejects(
-    () => h.send(started.session.id, '再补一句'),
-    err => err.code === 'STATE_INVALID' && err.http === 409
-  );
+  const supplemented = await h.send(started.session.id, '我的昵称请用：阿岚');
+  assert.equal(supplemented.state, S.S4_CONFIRM);
+  assert.equal(h.repos.debug.versions(USER).length, 0);
 
   const confirmed = await h.engine.confirm({
     userId: USER,

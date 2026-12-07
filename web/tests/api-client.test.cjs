@@ -176,6 +176,37 @@ test('显式 idempotencyKey:null 时不带幂等头也不重试', async () => {
   assert.equal(fetchFn.calls[0].headers['Idempotency-Key'], undefined);
 });
 
+test('响应头已返回但正文卡住时，仍必须超时释放', async () => {
+  const fetchFn = recorder(() => ({ status: 200, text: () => new Promise(() => {}) }));
+  const api = makeClient(fetchFn, { timeoutMs: 20 });
+  let watchdog;
+  const outcome = await Promise.race([
+    api.post('/api/onboarding/sessions/s1/messages', {}, { retries: 0 }).then(() => 'resolved', err => err),
+    new Promise(resolve => { watchdog = setTimeout(() => resolve('body-still-pending'), 150); })
+  ]);
+  clearTimeout(watchdog);
+  assert.equal(outcome.timeout, true, '90s 计时不能在收到响应头时提前结束');
+  assert.equal(outcome.network, true);
+});
+
+test('正文中途断开作为网络错误，不当作成功清除用户输入', async () => {
+  const api = makeClient(async () => ({ status: 200, text: async () => { throw new TypeError('stream interrupted'); } }));
+  await assert.rejects(() => api.post('/api/onboarding/sessions/s1/messages', {}, { retries: 0 }), err => err.code === 'NETWORK' && err.network);
+});
+
+test('引导发送与确认：无隐式重复请求，手动重试沿用请求头和业务幂等键', async () => {
+  const fetchFn = recorder(() => failure(503, 'UPSTREAM_DB', '稍后再试'));
+  const api = createDatingApi(makeClient(fetchFn));
+  for (let i = 0; i < 2; i += 1) {
+    await assert.rejects(() => api.sendMessage('s1', '叫我小林', { clientMessageId: 'message-stable' }));
+    await assert.rejects(() => api.confirmOnboarding('s1', { confirmIdempotencyKey: 'confirm-stable', draftVersion: 2 }));
+  }
+  assert.equal(fetchFn.calls.length, 4);
+  assert.deepEqual(fetchFn.calls.map(call => call.headers['Idempotency-Key']), ['message-stable', 'confirm-stable', 'message-stable', 'confirm-stable']);
+  assert.equal(fetchFn.calls[0].body, fetchFn.calls[2].body);
+  assert.equal(fetchFn.calls[1].body, fetchFn.calls[3].body);
+});
+
 /* ---------- 命名接口 ---------- */
 
 test('createDatingApi 收敛路径与 consent 别名（ai_agent → ai_dialogue）', async () => {
@@ -202,7 +233,7 @@ test('per-request timeoutMs 真正生效：慢请求按请求级预算，不被�
   assert.deepEqual(data, { ok: 1 });
 });
 
-test('AI 分身对话两个接口用 45s 预算（不被 15s 默认值中断）', async () => {
+test('AI 分身对话两个接口用 90s 预算（不被 15s 默认值中断）', async () => {
   const fetchFn = recorder(() => new Promise(resolve => {
     setTimeout(() => resolve(jsonResponse(200, envelope({ message: { id: 'm-1' } }))), 90);
   }));

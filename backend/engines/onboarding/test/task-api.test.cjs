@@ -181,7 +181,7 @@ test('confirm 幂等：同一个 idempotencyKey 重放旧版本，不产生第�
   assert.equal(h.repos.debug.versions(USER).length, 1);
 });
 
-test('confirm 未达门槛：停在 S4，给最多 3 条待补问题，且不能跳过确认阶段继续聊', async () => {
+test('confirm 未达门槛：停在 S4，给最多 3 条待补问题，可补聊但不能跳过显式确认', async () => {
   const h = createHarness({ engineConfig: { onboarding: { max_turns: { max: 2 } } } });
   const started = await h.engine.startSession({ userId: USER });
   const turns = await h.chat(started.session.id, ['我叫阿岚', '我是女生']);
@@ -206,20 +206,20 @@ test('confirm 未达门槛：停在 S4，给最多 3 条待补问题，且不能
   assert.equal(r.pendingFields.length <= 3, true);
   assert.equal(r.answeredFields < 9, true);
   assert.equal(r.missingFields.includes('birth_date'), true, '未答字段是 unknown，不算通过');
-  assert.match(r.message, /还差/);
+  assert.match(r.message, /出生日期还没有填写/);
+  assert.deepEqual(r.missingFields, ['birth_date', 'city', 'occupation']);
+  assert.doesNotMatch(r.message, /期待对象|expect_text|身高|学历/);
   assert.equal(r.profile.fields.birth_date.value, undefined);
   assert.equal(h.repos.debug.versions(USER).length, 0, '阻断时不写版本');
   assert.equal(h.repos.debug.session(started.session.id).state, S.S4_CONFIRM);
 
-  await assert.rejects(
-    () => h.engine.handleMessage({
-      userId: USER,
-      sessionId: started.session.id,
-      text: '再补一个信息',
-      clientMessageId: h.nextId()
-    }),
-    err => err.code === 'STATE_INVALID' && err.details.reason === 'must_confirm'
-  );
+  const supplement = await h.engine.handleMessage({
+    userId: USER, sessionId: started.session.id,
+    text: '我在广州', clientMessageId: h.nextId()
+  });
+  assert.equal(supplement.state, S.S4_CONFIRM);
+  assert.equal(supplement.draft.fields.city.value, '广州');
+  assert.equal(h.repos.debug.versions(USER).length, 0);
 });
 
 test('LLM 的 stateHint 不能推进状态：一轮对话后仍在 S0，confirm 仍然被拒', async () => {

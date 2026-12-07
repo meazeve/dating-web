@@ -166,11 +166,12 @@ async function getOptIn(ctx) {
  */
 const SELF_RUN_COOLDOWN_MS = 60 * 1000;
 const selfRunAt = new Map();
+const pendingSelfRuns = new Map();
 
 function pruneSelfRuns(nowMs) {
   if (selfRunAt.size < 1000) return;
   for (const [userId, at] of selfRunAt) {
-    if (nowMs - at >= SELF_RUN_COOLDOWN_MS) selfRunAt.delete(userId);
+    if (nowMs - at >= SELF_RUN_COOLDOWN_MS && !pendingSelfRuns.has(userId)) selfRunAt.delete(userId);
   }
 }
 
@@ -180,20 +181,26 @@ function scheduleSelfMatchRun(ctx) {
     return { triggered: false, reason: 'engine_unavailable' };
   }
   const nowMs = typeof ctx.clock === 'function' ? ctx.clock().getTime() : Date.now();
-  const last = selfRunAt.get(ctx.userId);
-  if (last !== undefined && nowMs - last < SELF_RUN_COOLDOWN_MS) {
-    return { triggered: false, reason: 'cooldown', retryAfterMs: SELF_RUN_COOLDOWN_MS - (nowMs - last) };
+  const last = pendingSelfRuns.get(ctx.userId) ?? selfRunAt.get(ctx.userId);
+  if (last !== undefined && (pendingSelfRuns.has(ctx.userId) || nowMs - last < SELF_RUN_COOLDOWN_MS)) {
+    return {
+      triggered: false,
+      reason: 'cooldown',
+      retryAfterMs: Math.max(0, SELF_RUN_COOLDOWN_MS - (nowMs - last)),
+      acceptedAt: new Date(last).toISOString()
+    };
   }
   selfRunAt.set(ctx.userId, nowMs);
+  pendingSelfRuns.set(ctx.userId, nowMs);
   pruneSelfRuns(nowMs);
   setImmediate(() => {
-    engine.run({
+    Promise.resolve().then(() => engine.run({
       scope: 'user',
       userId: ctx.userId,
       limit: 50,
       requestedBy: ctx.userId,
       requestId: ctx.requestId
-    }).then(result => {
+    })).then(result => {
       if (ctx.logger && ctx.logger.info) {
         ctx.logger.info('matching.self_run_finished', {
           userId: ctx.userId,
@@ -210,9 +217,11 @@ function scheduleSelfMatchRun(ctx) {
           message: error && error.message ? String(error.message).slice(0, 200) : undefined
         });
       }
+    }).finally(() => {
+      pendingSelfRuns.delete(ctx.userId);
     });
   });
-  return { triggered: true, reason: null };
+  return { triggered: true, reason: null, acceptedAt: new Date(nowMs).toISOString() };
 }
 
 async function optIn(ctx) {
@@ -270,10 +279,43 @@ async function updateOptInSettings(ctx) {
 
 // ---------------- 读取 ----------------
 
+function matchingStatus(run, published) {
+  if (!run) return null;
+  const counts = run.counts || {};
+  let status;
+  if (run.status === 'running') status = 'running';
+  else if (run.status === 'failed') status = 'failed';
+  else if (run.status !== 'succeeded') return null;
+  else if (published) status = 'published';
+  else if (counts.dialoguesNoConsent > 0) status = 'completed_without_recommendation';
+  else if (counts.dialoguesFailed > 0) status = 'failed';
+  else if (counts.dialoguesStarted > 0 || counts.matchesPublished > 0) status = 'completed_without_recommendation';
+  else status = 'no_candidate';
+  const messages = {
+    running: '分身正在沟通，请稍候',
+    completed_without_recommendation: '本轮沟通已结束，暂未形成见面建议',
+    no_candidate: '暂无合适候选，请稍后再试',
+    failed: '本轮匹配未能完成，请稍后重试',
+    published: '已生成见面建议，请查看匹配结果'
+  };
+  return {
+    status,
+    message: messages[status],
+    startedAt: pick(run, 'startedAt', 'started_at', 'createdAt', 'created_at') || null,
+    finishedAt: pick(run, 'finishedAt', 'finished_at') || null
+  };
+}
+
 async function getCurrent(ctx) {
   const match = await ctx.repos.matching.getCurrentMatch(ctx.userId);
-  if (!match || !isPublished(match)) return { match: null };
-  return { match: await buildMatchSummary({ repos: ctx.repos, match, viewerId: ctx.userId }) };
+  const run = typeof ctx.repos.matching.getLatestRunForUser === 'function'
+    ? await ctx.repos.matching.getLatestRunForUser(ctx.userId)
+    : null;
+  const published = Boolean(match && isPublished(match));
+  return {
+    match: published ? await buildMatchSummary({ repos: ctx.repos, match, viewerId: ctx.userId }) : null,
+    matching: matchingStatus(run, published)
+  };
 }
 
 async function listMatches(ctx) {
@@ -287,7 +329,7 @@ async function listMatches(ctx) {
   const privileged = ['admin', 'ops'].includes(ctx.role);
   const items = [];
   for (const match of result.items || []) {
-    if (!privileged && !isPublished(match)) continue;
+    if (!privileged && (!isPublished(match) || !pick(match, 'publishedAt', 'published_at'))) continue;
     items.push(await buildMatchSummary({ repos: ctx.repos, match, viewerId: ctx.userId }));
   }
   return { items, nextCursor: result.nextCursor || null };
@@ -300,7 +342,9 @@ async function getMatch(ctx) {
   if (!viewerIsParticipant && !privileged) {
     throw new ApiError('NOT_FOUND', '匹配不存在');
   }
-  if (!isPublished(match) && !privileged) throw new ApiError('NOT_FOUND', '匹配不存在');
+  if ((!isPublished(match) || !pick(match, 'publishedAt', 'published_at')) && !privileged) {
+    throw new ApiError('NOT_FOUND', '匹配不存在');
+  }
 
   // 决策辅助视角：「a」= 当前用户是 user_a；非参与者（admin/ops 审阅）用 includeAll 看全量。
   const viewerSide = pick(match, 'user_a', 'userA') === ctx.userId ? 'a' : 'b';

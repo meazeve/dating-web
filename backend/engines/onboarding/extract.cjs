@@ -92,13 +92,36 @@ function detectSkip(content) {
   return POLICY.SKIP_PATTERN.test(String(content || ''));
 }
 
+function userFactText(content) {
+  return String(content || '').split(/([。！？!?；;\n])/).map(sentence => {
+    let foreign = false;
+    return sentence.split(/([，,])/).map(clause => {
+      if (/^\s*(?:而?我(?:叫|是|在|住|的|本人|自己|平时|喜欢|身高|出生|做)|本人|其实我)/.test(clause)) foreign = false;
+      if (/^\s*(?:你|您|他|她|对方|另一半|伴侣|对象|AI|助手|分身|刚才你|刚刚你|我(?:想找|想认识|希望|期待)|想找|想认识|希望对方|期待对方|理想(?:的)?对象)/i.test(clause)
+        || /(?:喜欢|偏好|倾向|想找|想认识)[^。！？]{0,30}(?:男生|女生|男性|女性|男孩|女孩|男朋友|女朋友)/.test(clause)) foreign = true;
+      if (/^\s*你可以叫我/.test(clause)) foreign = false;
+      return foreign ? ' '.repeat(clause.length) : clause;
+    }).join('');
+  }).join('');
+}
+
+function explicitName(text) {
+  const match = /(?:^|[，,。！？!?；;\n])\s*(?:就写)?(?:(?:我的)?(?:昵称|称呼|名字)(?:请用|请叫|就写|改为|改成|更正为|用|是|叫)?\s*[：:]?\s*([^，,。！？!?；;\n]+)|(?:你可以叫我|我叫|就叫我|叫我)\s*([^，,。！？!?；;\n]+))/.exec(text);
+  if (!match) return null;
+  const value = (match[1] || match[2]).trim().replace(/^(?:我叫|叫我)\s*/, '').replace(/^[「“"]|[」”"]$/g, '').replace(/(?:就行|就好|吧|呀|啦|哈|哦|呢)+$/, '').trim();
+  if (!/^[\u4e00-\u9fa5A-Za-z0-9· _-]+(?:（[^（）\r\n]{1,20}）|\([^()\r\n]{1,20}\))?$/.test(value)) return null;
+  if (detectSkip(value) || NAME_STOPWORDS.has(value.toLowerCase()) || !fieldsUtil.validateValue('display_name', value).ok) return null;
+  return { value, quote: match[0] };
+}
+
 /**
  * 规则抽取。返回 {fields, notes}；fields 里只有用户明确说到的字段。
  * @param {string} content
  * @param {{state?:string, now?:Date}} [options]
  */
 function extractRules(content, options = {}) {
-  const original = String(content || '');
+  const source = String(content || '');
+  const original = userFactText(source);
   const now = options.now instanceof Date ? options.now : new Date();
   const state = options.state;
   const out = Object.create(null);
@@ -112,15 +135,15 @@ function extractRules(content, options = {}) {
   };
 
   // 1. 称呼
-  const named = /(?:我叫|叫我|名字叫|名字是|你可以叫我|就叫我)\s*([\u4e00-\u9fa5A-Za-z0-9·]{1,12})/.exec(work);
+  const named = explicitName(work);
   if (named) {
-    const name = named[1].replace(/(就行|就好|吧|呀|啦|哈|哦|呢)+$/, '');
-    if (name.length >= 1) put('display_name', entry('display_name', name.slice(0, 40), POLICY.CONFIDENCE_EXPLICIT, named[0]), named[0]);
+    put('display_name', entry('display_name', named.value, POLICY.CONFIDENCE_EXPLICIT, named.quote), named.quote);
   }
   if (!out.display_name && state === constants.ONBOARDING_STATES.S0_OPENING) {
-    const bare = original.trim().replace(/[。！!？?~～\s]/g, '');
-    // 只接受「像名字」的 1-4 字短答；语气词/叠词/动词短语不能当名字（否则「嗯嗯」「随便看看」会被写进画像）
-    const looksLikeName = /^[\u4e00-\u9fa5A-Za-z·]{1,4}$/.test(bare)
+    const bare = original.trim().replace(/[。！!？?~～]+$/, '').trim();
+    const base = bare.replace(/(?:（[^（）\r\n]{1,20}）|\([^()\r\n]{1,20}\))$/, '');
+    const looksLikeName = /^[\u4e00-\u9fa5A-Za-z·]{1,4}$/.test(base)
+      && fieldsUtil.validateValue('display_name', bare).ok
       && !/[我是的在做有想要不说吗呢吧啊么，,]/.test(bare)
       && !/(嗯|哦|啊|哈|呵|嘿|唉|随便|看看|想想|不知道|没有|还行|可以|好的|是的)/.test(bare)
       && !NAME_STOPWORDS.has(bare.toLowerCase());
@@ -129,8 +152,9 @@ function extractRules(content, options = {}) {
     }
   }
 
-  // 2. 想认识的性别（先于 gender，避免「想找男生」被当成本人性别）
-  const pref = /(?:想找|想认识|希望对方是|希望对方|希望他|希望她|偏好|倾向)\s*(?:一个|个)?\s*(男朋友|女朋友|男生|女生|男性|女性|男孩|女孩)/.exec(work);
+  // 偏好来自用户自己的期待表述，不从对方或 AI 的自述采集。
+  const preferenceText = source.split(/[。！？!?；;\n]/).filter(s => !/^\s*(?:你|您|他|她|AI|助手|分身)/i.test(s)).join('。');
+  const pref = /(?:想找|想认识|希望对方是|希望对方|希望他|希望她|偏好|倾向|喜欢)\s*[^。！？!?；;]{0,30}?(男朋友|女朋友|男生|女生|男性|女性|男孩|女孩)/.exec(preferenceText);
   if (pref) {
     const map = {
       男朋友: 'male', 男生: 'male', 男性: 'male', 男孩: 'male',
@@ -325,6 +349,7 @@ function extractRules(content, options = {}) {
   }
 
   // 10. 关系期待
+  work = preferenceText;
   if (!out.relationship_status) {
     const open = /(开放关系|开放式关系)/.exec(work);
     const long = /(长期(?:关系|稳定)?|稳定的?关系|认真(?:谈|处|交往|的关系|的)?|奔着结婚|找(?:个)?对象|奔着长期)/.exec(work);
@@ -342,6 +367,7 @@ function extractRules(content, options = {}) {
 
   // 11/12. 自我介绍 / 期待对象：按句子取，取不到就不写（不拿整段话当简介）
   const sentences = original.split(/[。！？!?\n；;]/).map(s => s.trim()).filter(Boolean);
+  const preferenceSentences = preferenceText.split(/[。！？!?\n；;]/).map(s => s.trim()).filter(Boolean);
   if (!out.bio_text) {
     const bio = sentences.find(s => s.length >= 8
       && s.length <= 2000
@@ -350,10 +376,11 @@ function extractRules(content, options = {}) {
     if (bio) put('bio_text', entry('bio_text', bio, 0.55, bio), null);
   }
   if (!out.expect_text) {
-    const expect = sentences.find(s => s.length >= 10
+    const explicitExpectation = /^\s*我(?:想认识|想找|期待)的人(?:可以)?(?:概括为|是|：|:)/.test(source)
+      && source.trim().length <= 2000 ? source.trim() : null;
+    const expect = explicitExpectation || preferenceSentences.find(s => s.length >= 10
       && s.length <= 2000
-      && /(希望|期待|想找|理想)/.test(s)
-      && /(对方|另一半|伴侣|对象|搭档|他|她)/.test(s));
+      && /(?:(?:希望|期待|理想).*(?:对方|另一半|伴侣|对象|搭档|他|她)|想找|想认识)/.test(s));
     if (expect) put('expect_text', entry('expect_text', expect, POLICY.CONFIDENCE_WEAK, expect), null);
   }
 
@@ -379,36 +406,59 @@ function normalizeRawFields(rawFields) {
   return map;
 }
 
+const FIELD_ALIASES = Object.freeze({
+  name: 'display_name', nickname: 'display_name',
+  hobbies: 'bio_text', partner_expectations: 'expect_text'
+});
+
 function sanitizeLlmFields(rawFields, content, options = {}) {
   const text = String(content || '');
-  const compact = text.replace(/\s+/g, '');
+  const ownText = userFactText(text);
+  const rules = extractRules(text, options).fields;
   const accepted = Object.create(null);
   const dropped = [];
 
   rawFields = normalizeRawFields(rawFields);
   if (!rawFields || typeof rawFields !== 'object') return { fields: accepted, dropped };
 
-  for (const [key, raw] of Object.entries(rawFields)) {
-    if (!fieldsUtil.isFieldKey(key)) {
-      dropped.push({ key, reason: 'unknown_field' });
+  const entries = Object.entries(rawFields).sort(([a], [b]) => Number(!fieldsUtil.isFieldKey(a)) - Number(!fieldsUtil.isFieldKey(b)));
+  for (const [rawKey, raw] of entries) {
+    const key = fieldsUtil.isFieldKey(rawKey) ? rawKey : (Object.hasOwn(FIELD_ALIASES, rawKey) ? FIELD_ALIASES[rawKey] : null);
+    if (!key) {
+      dropped.push({ key: rawKey, reason: 'unknown_field' });
       continue;
     }
     const clean = fieldsUtil.sanitizeState(key, raw, options);
     if (!clean) {
-      dropped.push({ key, reason: 'invalid_value' });
+      dropped.push({ key: rawKey, reason: 'invalid_value' });
+      continue;
+    }
+    const quote = clean.quote || '';
+    const evidence = ['expect_text', 'gender_preference', 'relationship_status', 'wants_kids'].includes(key)
+      ? text.split(/[。！？!?；;\n]/).filter(s => !/^\s*(?:你|您|他|她|AI|助手|分身)/i.test(s)).join('。')
+      : ownText;
+    if (!quote || !text.includes(quote) || !evidence.includes(quote)) {
+      dropped.push({ key: rawKey, reason: 'ungrounded_quote' });
       continue;
     }
     if (clean.status === FIELD_STATUSES.ANSWERED) {
-      const quote = clean.quote || '';
-      const grounded = quote.length > 0
-        && (text.includes(quote) || compact.includes(quote.replace(/\s+/g, '')));
-      if (!grounded) {
-        dropped.push({ key, reason: 'ungrounded_quote' });
+      const rule = rules[key];
+      const unsupportedIdentity = ['display_name', 'gender', 'birth_date', 'gender_preference'].includes(key)
+        && (!rule || rule.status !== FIELD_STATUSES.ANSWERED || JSON.stringify(rule.value) !== JSON.stringify(clean.value));
+      const unsupportedText = typeof clean.value === 'string'
+        && ['display_name', 'city', 'occupation', 'bio_text', 'expect_text'].includes(key)
+        && !quote.includes(clean.value);
+      if (unsupportedIdentity || unsupportedText) {
+        dropped.push({ key: rawKey, reason: 'unsupported_value' });
         continue;
       }
       clean.confidence = Math.min(clean.confidence, POLICY.LLM_CONFIDENCE_CAP);
+    } else if (clean.status === FIELD_STATUSES.SKIPPED
+      && (!detectSkip(quote) || (options.focusField !== key && !quote.includes((fieldsUtil.def(key) || {}).label)))) {
+      dropped.push({ key: rawKey, reason: 'unsupported_skip' });
+      continue;
     }
-    accepted[key] = clean;
+    if (!accepted[key]) accepted[key] = clean;
   }
 
   return { fields: accepted, dropped };
@@ -418,7 +468,7 @@ function sanitizeLlmFields(rawFields, content, options = {}) {
 function mergeExtractions(ruleFields, llmFields) {
   const out = { ...(ruleFields || {}) };
   for (const [key, value] of Object.entries(llmFields || {})) {
-    if (out[key] && out[key].status === FIELD_STATUSES.ANSWERED) continue;
+    if (out[key] && [FIELD_STATUSES.ANSWERED, FIELD_STATUSES.SKIPPED].includes(out[key].status)) continue;
     if (out[key] && out[key].status === FIELD_STATUSES.PENDING && value.status !== FIELD_STATUSES.ANSWERED) continue;
     out[key] = value;
   }

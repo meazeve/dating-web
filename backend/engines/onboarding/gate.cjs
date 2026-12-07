@@ -37,7 +37,7 @@ function evaluateConfirmGate(input) {
   };
 
   const answered = fieldsUtil.answeredCount(fields);
-  const missingFields = fieldsUtil.missingKeys(fields);
+  const missingFields = constants.ENTRY_FIELDS.filter(key => !fields[key] || fields[key].status !== FIELD_STATUSES.ANSWERED);
   const gates = fieldsUtil.lowConfidenceGates(fields, minConfidence);
   const reasons = [];
 
@@ -61,7 +61,7 @@ function evaluateConfirmGate(input) {
   } else if (missingEntry.length > 0) {
     reasons.push({
       code: 'insufficient_fields',
-      message: `还差 ${missingEntry.length} 项基础信息（称呼、性别、出生日期、常住城市、职业）`,
+      message: missingEntry.map(key => `${constants.FIELD_BY_KEY[key].label}还没有填写`).join('；'),
       answered,
       minAnswered,
       missingFields: missingEntry
@@ -103,11 +103,13 @@ function describeGate(gate) {
   if (gate.consents && (!gate.consents.terms || !gate.consents.privacy)) {
     parts.push('需要先同意条款与隐私政策');
   }
-  if (gate.answered < gate.minAnswered) {
-    parts.push(`资料还差 ${gate.minAnswered - gate.answered} 项（已答 ${gate.answered}/${gate.total}）`);
+  for (const key of gate.missingFields || []) {
+    parts.push(`${constants.FIELD_BY_KEY[key].label}还没有填写`);
   }
-  if (gate.lowConfidenceGates && gate.lowConfidenceGates.length > 0) {
-    parts.push(`硬门字段置信度不足：${gate.lowConfidenceGates.map(g => g.field).join('、')}`);
+  for (const item of gate.lowConfidenceGates || []) {
+    if (!(gate.missingFields || []).includes(item.field)) {
+      parts.push(`${constants.FIELD_BY_KEY[item.field].label}还需要你确认一下`);
+    }
   }
   return parts.join('；') || null;
 }

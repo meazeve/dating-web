@@ -41,11 +41,26 @@
     insufficient_fields: '资料还差几项关键信息，补齐后才能入池',
     male_review_pending: '男性资料需要人工审核，审核通过后才能入池',
     term_not_accepted: '需要先同意用户协议与隐私政策',
-    low_confidence_gates: '性别等关键信息的置信度不足，请确认资料',
+    low_confidence_gates: '请再确认一下性别和出生日期，可以直接在聊天里补充',
     weekly_quota: '本周的匹配名额已用完',
     no_candidate: '本轮没有找到合适的人',
     review_pending: '资料正在人工审核中'
   };
+
+  function admissionText(reason, message, details) {
+    var labels = { display_name: '称呼', gender: '性别', birth_date: '出生日期', city: '常住城市', occupation: '职业' };
+    var info = details || {};
+    var missing = info.missingFields || (info.gate && info.gate.missingFields) || [];
+    var required = Array.isArray(missing) ? missing.filter(function (key) { return Object.prototype.hasOwnProperty.call(labels, key); }) : [];
+    var text = typeof message === 'string' ? message.trim() : '';
+    var technical = /\b(?:[a-z]+_[a-z_]+|[A-Z][A-Z0-9_]{2,}|unknown|confidence|undefined|null|gender|city|occupation)\b|置信度/;
+    if (text && /[\u3400-\u9fff]/.test(text) && !technical.test(text)) return text;
+    if (required.length) return required.map(function (key) { return labels[key] + '还没有填写'; }).join('；') + '，可以继续聊天补充。';
+    var raw = [reason, text].filter(Boolean).join(' ');
+    var keys = Object.keys(labels).filter(function (key) { return new RegExp('(?:^|[^a-z])' + key + '(?:$|[^a-z])', 'i').test(raw); });
+    if (keys.length) return keys.map(function (key) { return labels[key] + '还需要确认'; }).join('；') + '，可以继续聊天补充。';
+    return ADMISSION_TEXT[reason] || '资料还需要确认，可以继续聊天补充。';
+  }
 
   var REPORT_TEXT = {
     harassment: '骚扰或施压', fraud: '诈骗或索取财物', impersonation: '冒充他人',
@@ -158,6 +173,28 @@
     if (status === 'error') return 'error';
     if (status === 'ready') return opts.hasMatch ? 'found' : 'waiting';
     return 'scanning';
+  }
+
+  function matchingView(matching, attempt) {
+    var messages = {
+      running: '分身正在沟通，请稍候',
+      completed_without_recommendation: '本轮沟通已结束，暂未形成见面建议',
+      no_candidate: '暂无合适候选，请稍后再试',
+      failed: '本轮匹配未能完成，请稍后重试',
+      published: '已生成见面建议，请查看匹配结果'
+    };
+    if (!matching || !Object.prototype.hasOwnProperty.call(messages, matching.status)) return null;
+    var terminal = matching.status !== 'running';
+    if (attempt && terminal) {
+      var accepted = Date.parse(attempt.acceptedAt);
+      var started = Date.parse(matching.startedAt);
+      if (!Number.isFinite(accepted) || !Number.isFinite(started) || started < accepted) return null;
+    }
+    return {
+      status: matching.status,
+      terminal: terminal,
+      message: typeof matching.message === 'string' && matching.message.trim() ? matching.message : messages[matching.status]
+    };
   }
 
   /*
@@ -312,11 +349,13 @@
     ADMISSION_TEXT: ADMISSION_TEXT,
     REPORT_TEXT: REPORT_TEXT,
     errText: errText,
+    admissionText: admissionText,
     fmtDate: fmtDate,
     fmtClock: fmtClock,
     fmtWhen: fmtWhen,
     decisionSummary: decisionSummary,
     matchPhase: matchPhase,
+    matchingView: matchingView,
     proposalIssue: proposalIssue,
     matchLabel: matchLabel,
     dateLabel: dateLabel,

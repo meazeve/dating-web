@@ -52,7 +52,7 @@ function loadRealFlow(options = {}) {
     FlowLogic,
     ScreenHooks: {},
     REAL_SCREENS: new Set(),
-    crypto: { randomUUID: () => 'uuid-fixed-1' },
+    crypto: { randomUUID: options.uuid || (() => 'uuid-fixed-1') },
     localStorage: options.localStorage || null,
     SCREENS: options.screens || [
       { id: 'home', html: () => 'home' },
@@ -86,6 +86,8 @@ function loadRealFlow(options = {}) {
     }
   };
   const intervals = new Map();
+  const timeouts = new Map();
+  let timeoutSeq = 0;
   let intervalSeq = 0;
   const context = {
     window,
@@ -105,8 +107,8 @@ function loadRealFlow(options = {}) {
     Boolean,
     JSON,
     console: { warn() {}, error() {}, info() {} },
-    setTimeout,
-    clearTimeout,
+    setTimeout: options.fakeTimeouts ? (fn, ms) => { timeoutSeq += 1; timeouts.set(timeoutSeq, { fn, ms }); return timeoutSeq; } : setTimeout,
+    clearTimeout: options.fakeTimeouts ? id => timeouts.delete(id) : clearTimeout,
     /* 假定时器：只登记不触发，避免轮换 interval 把测试进程挂住 */
     setInterval(fn, ms) {
       intervalSeq += 1;
@@ -122,6 +124,7 @@ function loadRealFlow(options = {}) {
     state,
     elements,
     intervals,
+    timeouts,
     getScreen(id) {
       return window.SCREENS.find(screen => screen.id === id);
     }
@@ -150,6 +153,372 @@ function onboardReadyState(overrides) {
     pendingClientId: null
   }, overrides || {});
 }
+
+test('入池提示只列五项必填，中文具体原因保留、技术字段不外露', () => {
+  assert.match(FlowLogic.admissionText('insufficient_fields', '', { missingFields: ['display_name', 'birth_date', 'expect_text', 'height_cm'] }), /称呼还没有填写；出生日期还没有填写/);
+  for (const message of ['display_name unknown', '请补齐 city', '出生日期 confidence=0.5', '请求失败 INTERNAL']) {
+    assert.doesNotMatch(FlowLogic.admissionText('insufficient_fields', message), /display_name|unknown|city|confidence|INTERNAL/);
+  }
+  assert.equal(FlowLogic.admissionText('insufficient_fields', '出生日期还没有填写'), '出生日期还没有填写');
+});
+
+test('匹配终态按服务端 startedAt 而非 finishedAt 或客户端时钟归属', () => {
+  const attempt = { acceptedAt: '2026-12-07T15:00:00Z' };
+  const terminal = { status: 'completed_without_recommendation', startedAt: '2026-12-07T14:00:00Z', finishedAt: '2026-12-07T16:00:00Z' };
+  assert.equal(FlowLogic.matchingView(terminal, attempt), null);
+  assert.equal(FlowLogic.matchingView({ ...terminal, startedAt: attempt.acceptedAt }, attempt).terminal, true);
+  assert.equal(FlowLogic.matchingView(terminal, null).terminal, true);
+  assert.equal(FlowLogic.matchingView({ status: 'unexpected' }, null), null);
+  assert.equal(FlowLogic.matchingView(null, attempt), null);
+});
+
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function matchingHarness(results, attempt) {
+  let calls = 0;
+  const refresh = element({ dataset: { retry: 'currentMatch' } });
+  const h = loadRealFlow({
+    fakeTimeouts: true,
+    screens: [{ id: 'home', html: () => '' }, { id: 'matching', html: () => '' }],
+    querySelectorAll: selector => selector === '[data-retry="currentMatch"]' || selector === '[data-retry]' ? [refresh] : [],
+    api: { currentMatch: async () => results[Math.min(calls++, results.length - 1)] }
+  });
+  h.state.active = 'matching';
+  h.window.RealState.matchingAttempt = attempt;
+  h.refresh = refresh;
+  h.calls = () => calls;
+  h.html = () => h.getScreen('matching').html();
+  h.poll = async () => {
+    const [id, timer] = [...h.timeouts][0];
+    h.timeouts.delete(id);
+    timer.fn();
+    await settle();
+  };
+  return h;
+}
+
+for (const status of ['completed_without_recommendation', 'no_candidate', 'failed', 'published']) {
+  test('明确匹配终态停止轮询、保留返回和刷新按钮：' + status, async () => {
+    const h = matchingHarness([{ match: null, matching: { status, message: '本轮沟通已结束，暂未形成见面建议' } }]);
+    h.window.ScreenHooks.matching();
+    await settle();
+    h.window.ScreenHooks.matching();
+    assert.equal(h.calls(), 1);
+    assert.equal(h.timeouts.size, 0);
+    assert.match(h.html(), /本轮沟通已结束，暂未形成见面建议/);
+    assert.doesNotMatch(h.html(), /分身正在和候选人对话|对方拒绝|agentConsent|dialogue_no_mutual_consent/);
+    assert.match(h.html(), /再刷新一次|返回心动/);
+    h.refresh.onclick();
+    await settle();
+    assert.equal(h.calls(), 2, '一次刷新只能请求一次');
+    assert.equal(h.timeouts.size, 0);
+  });
+}
+
+test('matching.running 超过旧三次预算仍轮询，message 按文本转义', async () => {
+  const h = matchingHarness([{ match: null, matching: { status: 'running', message: '正在沟通 <img src=x onerror=alert(1)>' } }]);
+  h.window.ScreenHooks.matching();
+  await settle();
+  for (let i = 0; i < 4; i += 1) await h.poll();
+  assert.equal(h.calls(), 5);
+  assert.equal(h.timeouts.size, 1);
+  assert.match(h.html(), /正在沟通 &lt;img/);
+  assert.doesNotMatch(h.html(), /<img src=x/);
+  h.window.ScreenRuntime.leave();
+  assert.equal(h.timeouts.size, 0);
+});
+
+test('无 matching 的旧接口保持三次轮询兼容', async () => {
+  const h = matchingHarness([{ match: null }]);
+  h.window.ScreenHooks.matching();
+  await settle();
+  await h.poll();
+  await h.poll();
+  assert.equal(h.calls(), 3);
+  assert.equal(h.timeouts.size, 0);
+  assert.match(h.html(), /再刷新一次/);
+});
+
+test('主动触发后忽略旧终态，startedAt 达到 acceptedAt 后才停止', async () => {
+  const h = matchingHarness([
+    { match: null, matching: { status: 'completed_without_recommendation', message: '上一轮结束', startedAt: '2026-12-07T14:00:00Z', finishedAt: '2026-12-07T14:01:00Z' } },
+    { match: null, matching: { status: 'running', message: '本轮正在沟通', startedAt: '2026-12-07T15:00:01Z' } },
+    { match: null, matching: { status: 'no_candidate', message: '本轮暂无合适候选', startedAt: '2026-12-07T15:00:01Z' } }
+  ], { acceptedAt: '2026-12-07T15:00:00Z' });
+  h.window.ScreenHooks.matching();
+  await settle();
+  assert.equal(h.timeouts.size, 1);
+  assert.doesNotMatch(h.html(), /上一轮结束|本轮已结束/);
+  assert.match(h.html(), /等待本轮结果/);
+  await h.poll();
+  assert.equal(h.timeouts.size, 1);
+  await h.poll();
+  assert.equal(h.timeouts.size, 0);
+  assert.match(h.html(), /本轮暂无合适候选/);
+});
+
+test('主动触发无服务端边界或无 startedAt，不能把未知轮次当作本轮终态', async () => {
+  for (const acceptedAt of [null, '2026-12-07T15:00:00Z']) {
+    const h = matchingHarness([{ match: null, matching: { status: 'failed', message: '旧结果' } }], { acceptedAt });
+    h.window.ScreenHooks.matching();
+    await settle();
+    assert.equal(h.timeouts.size, 1);
+    assert.doesNotMatch(h.html(), /旧结果|本轮已结束/);
+    h.window.ScreenRuntime.leave();
+  }
+});
+
+test('真实 opt-in 响应保存 acceptedAt，并丢弃页面旧结果', async () => {
+  const pair = element();
+  const h = loadRealFlow({
+    querySelectorAll: selector => selector === '[data-optin-pair]' ? [pair] : [],
+    api: {
+      optIn: async () => ({ matchRun: { triggered: true, acceptedAt: '2026-12-07T15:00:00Z' } }),
+      optInStatus: async () => ({ optedIn: true }),
+      home: async () => ({})
+    }
+  });
+  h.window.RealState.data.currentMatch = { match: null, matching: { status: 'failed' } };
+  h.window.ScreenHooks.home();
+  await pair.onclick();
+  assert.equal(h.window.RealState.matchingAttempt.acceptedAt, '2026-12-07T15:00:00Z');
+  assert.equal(h.window.RealState.data.currentMatch, null);
+  assert.equal(h.state.active, 'matching');
+});
+
+test('cooldown 沿用服务端 acceptedAt 和长轮询，不重复触发匹配', async () => {
+  let optIns = 0;
+  let polls = 0;
+  const pair = element();
+  const acceptedAt = '2026-12-07T15:00:00Z';
+  const h = loadRealFlow({
+    fakeTimeouts: true,
+    screens: [{ id: 'home', html: () => '' }, { id: 'matching', html: () => '' }],
+    querySelectorAll: selector => selector === '[data-optin-pair]' ? [pair] : [],
+    api: {
+      optIn: async () => { optIns += 1; return { matchRun: { triggered: false, reason: 'cooldown', acceptedAt, retryAfterMs: 0 } }; },
+      optInStatus: async () => ({ optedIn: true }),
+      home: async () => ({}),
+      currentMatch: async () => { polls += 1; return { match: null, matching: { status: 'failed', message: '上一轮错误', startedAt: '2026-12-07T14:00:00Z' } }; }
+    }
+  });
+  h.window.RealState.data.currentMatch = { match: null, matching: { status: 'failed' } };
+  h.window.ScreenHooks.home();
+  await pair.onclick();
+  assert.equal(h.window.RealState.matchingAttempt.acceptedAt, acceptedAt);
+  assert.equal(h.window.RealState.data.currentMatch, null);
+  h.window.ScreenHooks.matching();
+  await settle();
+  for (let i = 0; i < 4; i += 1) {
+    const [id, timer] = [...h.timeouts][0];
+    assert.equal(timer.ms, 5000);
+    h.timeouts.delete(id);
+    timer.fn();
+    await settle();
+  }
+  assert.equal(polls, 5);
+  assert.equal(h.timeouts.size, 1);
+  assert.equal(optIns, 1);
+  assert.doesNotMatch(h.getScreen('matching').html(), /上一轮错误|本轮已结束/);
+  h.window.ScreenRuntime.leave();
+});
+
+test('cooldown 缺少有效 acceptedAt 时保持旧接口三次查询兼容', async () => {
+  for (const acceptedAt of [null, 'invalid']) {
+    const pair = element();
+    const h = loadRealFlow({
+      querySelectorAll: selector => selector === '[data-optin-pair]' ? [pair] : [],
+      api: {
+        optIn: async () => ({ matchRun: { triggered: false, reason: 'cooldown', acceptedAt } }),
+        optInStatus: async () => ({ optedIn: true }), home: async () => ({})
+      }
+    });
+    h.window.ScreenHooks.home();
+    await pair.onclick();
+    assert.equal(h.window.RealState.matchingAttempt, undefined);
+    assert.equal(h.state.active, 'matching');
+  }
+});
+
+function entryFields() {
+  return Object.fromEntries(Object.entries({ display_name: '小林', gender: 'female', birth_date: '1996-05-06', city: '上海', occupation: '设计师' }).map(([key, value]) => [key, { status: 'answered', value, confidence: 1 }]));
+}
+
+function onboardingHarness(overrides = {}, api = {}) {
+  let seq = 0;
+  const elements = Object.fromEntries(['onboard-input', 'onboard-send', 'onboard-retry', 'onboard-confirm', 'onboard-consent', 'onboard-restart'].map(id => [id, element({ value: '' })]));
+  const harness = loadRealFlow({ elements, api, uuid: () => 'uuid-' + (++seq) });
+  harness.state.active = 'onboard-chat';
+  harness.window.RealState.onboard = onboardReadyState(Object.assign({
+    session: { id: 'session-1', state: 'S4_confirm', canConfirm: true }, fields: entryFields()
+  }, overrides));
+  harness.window.ScreenHooks['onboard-chat']();
+  harness.html = () => harness.getScreen('onboard-chat').html();
+  harness.ob = harness.window.RealState.onboard;
+  return harness;
+}
+
+test('S4 缺称呼仍能聊天补正，不根据确认态锁定输入', async () => {
+  const calls = [];
+  const fields = entryFields();
+  fields.display_name = { status: 'unknown' };
+  const h = onboardingHarness({ fields }, { sendMessage: async (...args) => {
+    calls.push(args);
+    return { extracted: { display_name: entryFields().display_name }, message: { id: 'answer', role: 'agent', content: '记住你的称呼了。' }, draftVersion: 2 };
+  } });
+  assert.doesNotMatch(h.html().match(/<textarea[^>]*>/)[0], /disabled/);
+  assert.match(h.html(), /称呼还没有填写/);
+  assert.doesNotMatch(h.html(), /达到 9 项可确认|display_name|unknown|confidence/);
+  h.elements['onboard-input'].value = '叫我小林';
+  await h.elements['onboard-send'].listeners.click();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1], '叫我小林');
+  assert.equal(h.ob.fields.display_name.value, '小林');
+  assert.equal(h.ob.sending, false);
+  assert.equal(h.ob.draft, '');
+  assert.match(h.html(), /记住你的称呼了。/);
+  assert.doesNotMatch(h.html().match(/id="onboard-confirm"[^>]*>/)[0], /disabled/);
+});
+
+test('五项基础信息即可确认：七项选填、旧 progress.minAnswered 不成为门槛', () => {
+  const h = onboardingHarness({ session: { id: 's1', state: 'S3_expectation', canConfirm: false } });
+  assert.match(h.html(), /5 项基础信息必填，其余 7 项选填/);
+  assert.doesNotMatch(h.html().match(/id="onboard-confirm"[^>]*>/)[0], /disabled/);
+  assert.equal((h.html().match(/class="field-chip miss"/g) || []).length, 0);
+  assert.equal((h.html().match(/class="field-chip on"/g) || []).length, 5);
+});
+
+for (const failure of [{ code: 'NETWORK', timeout: true, network: true }, { code: 'UPSTREAM_LLM', status: 502 }]) {
+  test('发送失败恢复输入，普通发送与重试均复用同一消息幂等键：' + failure.code, async () => {
+    const calls = [];
+    const h = onboardingHarness({}, { sendMessage: async (...args) => { calls.push(args); throw failure; } });
+    h.elements['onboard-input'].value = '叫我小林';
+    await h.elements['onboard-send'].listeners.click();
+    const renders = h.state.renderCalls;
+    assert.equal(h.ob.sending, false);
+    assert.equal(h.ob.draft, '叫我小林');
+    assert.doesNotMatch(h.html().match(/<textarea[^>]*>/)[0], /disabled/);
+    assert.doesNotMatch(h.html(), /正在整理…/);
+    await h.elements['onboard-send'].listeners.click();
+    await h.elements['onboard-retry'].listeners.click();
+    assert.deepEqual(calls.map(call => call[2].clientMessageId), ['uuid-1', 'uuid-1', 'uuid-1']);
+    assert.ok(h.state.renderCalls > renders);
+  });
+}
+
+test('发送中双击、快捷键、确认和重来均不产生并行提交', async () => {
+  let finish;
+  let calls = 0;
+  const h = onboardingHarness({ consented: true }, { sendMessage: () => { calls += 1; return new Promise(resolve => { finish = resolve; }); } });
+  h.elements['onboard-input'].value = '叫我小林';
+  const pending = h.elements['onboard-send'].listeners.click();
+  await h.elements['onboard-send'].listeners.click();
+  h.elements['onboard-input'].onkeydown({ key: 'Enter', ctrlKey: true, preventDefault() {} });
+  await h.elements['onboard-confirm'].listeners.click();
+  await h.elements['onboard-restart'].listeners.click();
+  assert.equal(calls, 1);
+  assert.match(h.html().match(/id="onboard-confirm"[^>]*>/)[0], /disabled/);
+  finish({ message: { id: 'ok', role: 'agent', content: '收到' } });
+  await pending;
+  assert.equal(h.ob.sending, false);
+});
+
+test('未主动勾选协议时，聊天和确认均不会代签授权', async () => {
+  let consents = 0;
+  let confirms = 0;
+  const h = onboardingHarness({}, {
+    consents: async () => { consents += 1; },
+    confirmOnboarding: async () => { confirms += 1; },
+    sendMessage: async () => ({ message: { id: 'ok', role: 'agent', content: '收到' } })
+  });
+  await h.elements['onboard-confirm'].listeners.click();
+  h.elements['onboard-input'].value = '还有一点补充';
+  await h.elements['onboard-send'].listeners.click();
+  assert.equal(consents, 0);
+  assert.equal(confirms, 0);
+});
+
+for (const failure of [{ code: 'NETWORK', timeout: true, network: true }, { code: 'UPSTREAM_DB', status: 503 }]) {
+  test('确认失败 finally 刷新释放，保留草稿并稳定重试：' + failure.code, async () => {
+    const calls = [];
+    let consents = 0;
+    const h = onboardingHarness({ consented: true, draft: '我还想补充周末爱好' }, {
+      consents: async () => { consents += 1; },
+      confirmOnboarding: async (id, payload) => { calls.push({ id, payload: JSON.stringify(payload) }); throw failure; }
+    });
+    for (let i = 0; i < 2; i += 1) {
+      const renders = h.state.renderCalls || 0;
+      await h.elements['onboard-confirm'].listeners.click();
+      assert.equal(h.ob.sending, false);
+      assert.equal(h.ob.draft, '我还想补充周末爱好');
+      assert.equal(h.state.renderCalls - renders, 2);
+      assert.doesNotMatch(h.html(), /正在整理…/);
+      assert.doesNotMatch(h.html().match(/id="onboard-confirm"[^>]*>/)[0], /disabled/);
+    }
+    assert.equal(consents, 1);
+    assert.equal(calls[0].payload, calls[1].payload);
+    assert.equal(h.state.active, 'onboard-chat');
+  });
+}
+
+test('确认中不可重复请求，失败后补正资料使用新确认键和新版本', async () => {
+  let reject;
+  let consents = 0;
+  const payloads = [];
+  const h = onboardingHarness({ consented: true }, {
+    consents: async () => { consents += 1; },
+    confirmOnboarding: (id, payload) => { payloads.push(payload); return new Promise((resolve, fail) => { reject = fail; }); },
+    sendMessage: async () => ({ draftVersion: 3, message: { id: 'a2', role: 'agent', content: '已更正。' } })
+  });
+  const pending = h.elements['onboard-confirm'].listeners.click();
+  await h.elements['onboard-confirm'].listeners.click();
+  await Promise.resolve();
+  assert.equal(consents, 1);
+  assert.equal(payloads.length, 1);
+  reject({ code: 'NETWORK', timeout: true });
+  await pending;
+  h.elements['onboard-input'].value = '补充一下';
+  await h.elements['onboard-send'].listeners.click();
+  const second = h.elements['onboard-confirm'].listeners.click();
+  await Promise.resolve();
+  assert.notEqual(payloads[0].confirmIdempotencyKey, payloads[1].confirmIdempotencyKey);
+  assert.equal(payloads[1].draftVersion, 3);
+  reject({ code: 'UPSTREAM_DB' });
+  await second;
+});
+
+test('授权失败也释放 loading，且不执行确认', async () => {
+  const h = onboardingHarness({ consented: true }, { consents: async () => { throw { code: 'NETWORK', network: true }; } });
+  await h.elements['onboard-confirm'].listeners.click();
+  assert.equal(h.ob.sending, false);
+  assert.equal(h.state.renderCalls, 2);
+  assert.equal(h.ob.consentSaved, undefined);
+});
+
+test('确认返回未入池时显示具体中文原因并转义，不暴露技术字段', async () => {
+  const h = onboardingHarness({ consented: true }, {
+    consents: async () => {},
+    confirmOnboarding: async () => ({ admitted: false, state: 'S4_confirm', draftVersion: 4, admissionReason: 'insufficient_fields', missingFields: ['display_name', 'expect_text'] })
+  });
+  await h.elements['onboard-confirm'].listeners.click();
+  assert.match(h.html(), /称呼还没有填写/);
+  assert.doesNotMatch(h.html(), /insufficient_fields|display_name|expect_text|我想认识的人还没有填写/);
+  h.ob.confirmResult.message = '请确认称呼 <img src=x onerror=alert(1)>';
+  assert.match(h.html(), /请确认称呼 &lt;img/);
+  assert.doesNotMatch(h.html(), /<img src=x/);
+  assert.equal(h.ob.draftVersion, 4);
+  assert.equal(h.ob.sending, false);
+});
+
+test('确认校验错误用后端具体中文提示，HTML 不能执行', async () => {
+  const h = onboardingHarness({ consented: true }, {
+    consents: async () => {},
+    confirmOnboarding: async () => { throw { code: 'VALIDATION_ERROR', message: '请补充称呼 <script>bad()</script>' }; }
+  });
+  await h.elements['onboard-confirm'].listeners.click();
+  assert.match(h.html(), /请补充称呼 &lt;script&gt;/);
+  assert.doesNotMatch(h.html(), /<script>bad/);
+});
 
 test('AI 分身对话：发送失败只给行内提示，不出现整页错误也不跳走', () => {
   const harness = loadRealFlow();

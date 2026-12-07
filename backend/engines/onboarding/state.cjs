@@ -45,9 +45,9 @@ function isActive(state) {
   return constants.ONBOARDING_ACTIVE_STATES.includes(state);
 }
 
-/** 只有 S0-S3 接受用户消息；S4 必须 confirm（§4.1「可写入消息」列）。 */
+/** S4 可补资料，但只有 confirm 能进入终态。 */
 function canAcceptMessage(state) {
-  return state === S.S0_OPENING || state === S.S1_SELF || state === S.S2_EXPECT || state === S.S3_GAPS;
+  return state === S.S0_OPENING || state === S.S1_SELF || state === S.S2_EXPECT || state === S.S3_GAPS || state === S.S4_CONFIRM;
 }
 
 function isAllowedTransition(from, to) {

@@ -137,10 +137,14 @@ function createMemoryRepos(options = {}) {
         const session = db.sessions.get(sessionId);
         if (!session) fail('NOT_FOUND', '会话不存在');
         if (session.userId !== userId) fail('FORBIDDEN', '无权访问该会话');
+        const existing = db.drafts.get(userId);
+        if (existing && versionNo !== undefined && versionNo !== existing.versionNo) {
+          fail('CONFLICT', '草稿版本冲突', { expected: versionNo, actual: existing.versionNo });
+        }
         const draft = {
           userId,
           sessionId,
-          versionNo,
+          versionNo: existing ? existing.versionNo + 1 : 1,
           fields: clone(fields || {}),
           openQuestions: clone(openQuestions || []),
           updatedAt: now().toISOString()

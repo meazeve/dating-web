@@ -1173,6 +1173,13 @@ function createSupabaseRepositories(deps) {
       return map.run(await selectOne('mvp_matching_run', { id: `eq.${runId}`, select: '*' }));
     },
 
+    async getLatestRunForUser(userId) {
+      requireUuid(userId, 'userId');
+      return map.run(await selectOne('mvp_matching_run', {
+        requested_by: `eq.${userId}`, select: '*', order: 'created_at.desc'
+      }));
+    },
+
     async listEligiblePool({ limit } = {}) {
       return profiles.listEligible({ limit: limit === undefined ? 200 : limit });
     },

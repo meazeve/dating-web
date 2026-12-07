@@ -760,6 +760,14 @@ function createMemoryRepositories(deps) {
       return clone(db.runs.get(runId) || null);
     },
 
+    async getLatestRunForUser(userId) {
+      requireUuid(userId, 'userId');
+      const latest = [...db.runs.values()].reverse()
+        .filter(run => run.requestedBy === userId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+      return clone(latest || null);
+    },
+
     async listEligiblePool({ limit } = {}) {
       return listEligibleInternal({ limit: limit === undefined ? 200 : limit });
     },

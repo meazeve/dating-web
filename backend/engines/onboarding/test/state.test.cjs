@@ -44,12 +44,12 @@ test('状态顺序与终态判定', () => {
   assert.equal(stateMachine.isActive(S.S5_POOL_ELIGIBLE), false);
 });
 
-test('可写入消息的状态只有 S0-S3', () => {
+test('S0-S4 可写消息，终态不可写', () => {
   assert.equal(stateMachine.canAcceptMessage(S.S0_OPENING), true);
   assert.equal(stateMachine.canAcceptMessage(S.S1_SELF), true);
   assert.equal(stateMachine.canAcceptMessage(S.S2_EXPECT), true);
   assert.equal(stateMachine.canAcceptMessage(S.S3_GAPS), true);
-  assert.equal(stateMachine.canAcceptMessage(S.S4_CONFIRM), false);
+  assert.equal(stateMachine.canAcceptMessage(S.S4_CONFIRM), true);
   assert.equal(stateMachine.canAcceptMessage(S.S5_POOL_ELIGIBLE), false);
 });
 

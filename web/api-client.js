@@ -233,11 +233,14 @@
         }, effectiveTimeoutMs);
         Promise.resolve()
           .then(function () { return fetchImpl(url, init); })
-          .then(function (res) {
+          .then(async function (res) {
+            return { res: res, payload: await readBody(res) };
+          })
+          .then(function (response) {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
-            resolve(res);
+            resolve(response);
           }, function (cause) {
             if (settled) return;
             settled = true;
@@ -249,10 +252,8 @@
 
     async function readBody(res) {
       var text = '';
-      try {
-        if (res && typeof res.text === 'function') text = await res.text();
-        else if (res && typeof res.json === 'function') return await res.json();
-      } catch (_) { text = ''; }
+      if (res && typeof res.text === 'function') text = await res.text();
+      else if (res && typeof res.json === 'function') return await res.json();
       if (!text) return null;
       try { return JSON.parse(text); } catch (_) { return null; }
     }
@@ -294,8 +295,11 @@
         if (opts2.signal) init.signal = opts2.signal;
 
         var res;
+        var payload;
         try {
-          res = await fetchWithTimeout(url, init, opts2.timeoutMs);
+          var response = await fetchWithTimeout(url, init, opts2.timeoutMs);
+          res = response.res;
+          payload = response.payload;
         } catch (err) {
           if (attempt < retries && err.network) {
             attempt += 1;
@@ -305,7 +309,6 @@
           throw err;
         }
 
-        var payload = await readBody(res);
         var readHeader = headerReader(res);
         var requestId = (payload && payload.requestId) || readHeader('x-request-id') || null;
         var apiError = payload && payload.error;
@@ -460,10 +463,10 @@
           clientMessageId: o.clientMessageId || uuid(),
           content: content,
           intent: o.intent || 'self_intro'
-        }, { idempotencyKey: o.idempotencyKey, timeoutMs: 90000 });
+        }, { idempotencyKey: o.idempotencyKey || o.clientMessageId, timeoutMs: 90000, retries: 0 });
       },
       confirmOnboarding: function (sessionId, payload) {
-        return client.post('/api/onboarding/sessions/' + encodeURIComponent(sessionId) + '/confirm', payload, { timeoutMs: 90000 });
+        return client.post('/api/onboarding/sessions/' + encodeURIComponent(sessionId) + '/confirm', payload, { idempotencyKey: payload && payload.confirmIdempotencyKey, timeoutMs: 90000, retries: 0 });
       },
 
       home: function () { return client.get('/api/home'); },

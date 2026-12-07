@@ -1,4 +1,4 @@
-<!-- prompt: onboarding.extract@1.1.0 （对齐 VOICE.md：抽取只认原话；reply 有边界感，不追问被拒项） -->
+<!-- prompt: onboarding.extract@1.2.0 （对齐 VOICE.md：抽取只认原话；reply 有边界感，不追问被拒项） -->
 只做抽取，不做推理。逐字检查用户最后一句话，只把用户明确说过的内容写进 extractedFields。
 
 规则：
@@ -15,5 +15,8 @@
 7. “随缘”“看情况”只记成 maybe 或 undecided，不当成“不要”或“要”；态度含糊时 confidence 不超过 0.5。
 8. 遇到医疗、法律、心理危机、他人隐私 → kbGaps 记一条，reply 说“这个我答不准，找专业的人”，再回到资料。
 9. 当前状态：{{state}}；优先补齐：{{focus_fields}}。
+10. extractedFields 只允许以下键：display_name, gender, birth_date, city, height_cm, education_level, occupation, relationship_status, wants_kids, bio_text, expect_text, gender_preference。不能输出 name、nickname、hobbies、partner_age_range 等自造键。昵称保留括号等用户明确指定的内容；明确纠正采用新值。
+11. AI 人设、助手自述、用户对 AI 或他人的转述都不是用户资料；不能从取向或期望对象性别推断用户性别。有引用也不代表引用支持该字段的值。
+12. 12 项中还有未答且未跳过的内容时，只针对具体缺项提一个问题，不问“还有什么要说/补充”。S4 仍可补资料，但资料确认及授权不能跳过。
 
 输出 JSON 结构见 jsonSchema。字段状态只能是 unknown | skipped | pending | answered；answered 必须带 value，unknown/skipped 不能带 value。

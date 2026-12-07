@@ -164,7 +164,9 @@ function mergeState(prev, next) {
   if (prevAnswered && !nextAnswered) return prev;
   if (!prevAnswered && nextAnswered) return next;
   if (prevAnswered && nextAnswered) {
-    if (next.confidence >= prev.confidence + 0.0001) {
+    const explicitCorrection = next.source === FIELD_SOURCES.AGENT_EXTRACT
+      && /(?:请用|改为|改成|更正|纠正)/.test(next.quote || '');
+    if (explicitCorrection || next.confidence >= prev.confidence + 0.0001) {
       return { ...next, quote: next.quote || prev.quote };
     }
     return prev;

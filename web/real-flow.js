@@ -362,7 +362,7 @@
         <button class="text-link" data-go="onboard-chat">继续资料收集</button>
       </div>`;
     } else if (!onboarding.eligible) {
-      const reason = ADMISSION_TEXT[onboarding.reason] || onboarding.reason || '暂不满足入池条件';
+      const reason = FL.admissionText(onboarding.reason, onboarding.message, onboarding);
       onboardingCard = `<div class="notice warn">${esc(reason)}<button class="text-link" data-go="onboard-chat">查看资料</button></div>`;
     }
 
@@ -396,7 +396,7 @@
           ? (optedIn
             ? '你已报名本周匹配。点「开始配对」会马上为你跑一次，之后每周一 00:00 重新报名。'
             : '报名后才能进入本周匹配池；点「开始配对」会立刻跑一次匹配。')
-          : esc(ADMISSION_TEXT[eligibility.reason] || eligibility.reason || '资料或授权还不完整')}</p>
+          : esc(FL.admissionText(eligibility.reason, eligibility.message, eligibility))}</p>
         ${canMatch ? `
         <div class="action-pair">
           <button class="btn ${optedIn ? 'btn-soft' : 'btn-primary'}" data-optin-enroll ${optedIn ? 'disabled' : ''}>${optedIn ? '已报名本周匹配' : '报名本周匹配'}</button>
@@ -440,6 +440,17 @@
     try {
       const result = await API.optIn(autoWeekly);
       const runTriggered = Boolean(result && result.matchRun && result.matchRun.triggered);
+      const runAccepted = runTriggered || Boolean(result && result.matchRun
+        && result.matchRun.reason === 'cooldown' && Number.isFinite(Date.parse(result.matchRun.acceptedAt)));
+      if (runAccepted) {
+        RS.matchingAttempt = { acceptedAt: result.matchRun.acceptedAt || null };
+        RS.data.currentMatch = null;
+        RS.status.currentMatch = 'idle';
+        watchMatch.exhausted = false;
+        watchMatch.attempts = 0;
+        watchMatch.maxAttempts = 40;
+        watchMatch.intervalMs = 5000;
+      }
       toast(runTriggered ? '已报名，正在为你配对' : '已报名本周匹配');
       RS.status.optin = 'idle';
       RS.error.optin = null;
@@ -449,7 +460,7 @@
         load('home', FETCHERS.home, { force: true, silent: true })
       ]);
       render();
-      return runTriggered ? { ok: true, runTriggered: true } : true;
+      return runAccepted ? { ok: true, runTriggered, runAccepted: true } : true;
     } catch (err) {
       toastError(errText(err), err);
       return false;
@@ -475,9 +486,9 @@
           watchMatch.exhausted = false;
           watchMatch.attempts = 0;
           /* 报名已触发后台匹配：双分身对话要几十秒到几分钟，轮询窗口跟着放宽 */
-          const justRan = ok === true ? false : Boolean(ok.runTriggered);
-          watchMatch.maxAttempts = justRan ? 40 : 3;
-          watchMatch.intervalMs = justRan ? 5000 : 4000;
+          const runAccepted = ok !== true && Boolean(ok.runAccepted);
+          watchMatch.maxAttempts = runAccepted ? 40 : 3;
+          watchMatch.intervalMs = runAccepted ? 5000 : 4000;
           openScreen('matching');
         }
       };
@@ -584,8 +595,12 @@
     if (status === 'error' && RS.error.currentMatch && !RS.error.currentMatch.network) {
       return errorBlock(RS.error.currentMatch, 'currentMatch', '<p class="tiny muted" style="text-align:center">匹配服务暂时不可用，资料已保留。</p>');
     }
-    const hasMatch = !!(RS.data.currentMatch && RS.data.currentMatch.match);
-    const phase = FL.matchPhase({ status, hasMatch });
+    const current = RS.data.currentMatch || {};
+    const hasMatch = !!current.match;
+    const matching = FL.matchingView(current.matching, RS.matchingAttempt);
+    const terminal = !hasMatch && matching && matching.terminal;
+    const pendingRun = !hasMatch && current.matching && !matching && RS.matchingAttempt;
+    const phase = terminal ? 'waiting' : FL.matchPhase({ status, hasMatch });
     const scanning = `<section class="matching-page matching-refined">
       <header class="matching-heading"><h1>正在查询<br>本周的匹配结果</h1></header>
       <div class="matching-scene" aria-hidden="true">
@@ -602,9 +617,9 @@
     return `<section class="stack matching-page matching-refined">
       <header class="matching-heading"><h1>还没有<br>新的匹配结果</h1></header>
       <div class="soft-card stack-sm">
-        <div class="row between"><strong class="small">当前状态</strong>${statusTag('等待中')}</div>
-        <p class="small muted">你的分身正在和候选人对话，有合适的人时结果会出现在这里，也会发通知给你。</p>
-        <p class="tiny muted">已刷新 ${watchMatch.maxAttempts || 3} 次，暂时没有新结果。可以稍后再来看，或回心动页再点一次「开始配对」。</p>
+        <div class="row between"><strong class="small">当前状态</strong>${statusTag(terminal ? '本轮已结束' : '等待中')}</div>
+        <p class="small muted">${esc(matching ? matching.message : (pendingRun ? '已收到本次配对请求，正在等待本轮结果。' : '你的分身正在和候选人对话，有合适的人时结果会出现在这里，也会发通知给你。'))}</p>
+        ${terminal ? '' : `<p class="tiny muted">${pendingRun ? '上一轮结果不代表本次配对结果。' : (matching ? '页面会继续自动刷新。' : `已刷新 ${watchMatch.maxAttempts || 3} 次，暂时没有新结果。`)}可以稍后再来看，或回心动页再点一次「开始配对」。</p>`}
       </div>
       <button class="btn btn-primary" data-retry="currentMatch">再刷新一次</button>
       <button class="btn btn-outline" data-go="home">返回心动</button>
@@ -613,19 +628,18 @@
   }
 
   window.ScreenHooks.matching = () => {
-    bindRetries(() => 'currentMatch');
     document.getElementById('dev-run-match')?.addEventListener('click', runMatching);
     /* 状态文案轮换：渲染会重建节点，用 id 定位；leave() 里统一 clearInterval */
     startMatchingPhrases();
     /* 每次 render 都会重建节点，listener 只挂在新节点上，不会叠加触发 */
     document.querySelectorAll('[data-retry="currentMatch"]').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.onclick = () => {
         if (watchingMatch) return;
         watchMatch.exhausted = false;
         watchMatch.attempts = 0;
         watchingMatch = true;
         watchMatch();
-      });
+      };
     });
     /* 3 次轮询用尽后（exhausted）不再自动重启，只能由用户点「再刷新一次」恢复 */
     if (!watchingMatch && !watchMatch.exhausted) { watchingMatch = true; watchMatch.attempts = 0; watchMatch(); }
@@ -650,9 +664,18 @@
       openScreen('recommendation');
       return;
     }
+    const matching = FL.matchingView(res.data && res.data.matching, RS.matchingAttempt);
+    if (matching && matching.terminal) {
+      watchingMatch = false;
+      watchMatch.exhausted = true;
+      stopPoll();
+      stopMatchingPhrases();
+      render();
+      return;
+    }
     watchMatch.attempts = (watchMatch.attempts || 0) + 1;
     RS.status.currentMatch = 'ready';
-    if (watchMatch.attempts >= (watchMatch.maxAttempts || 3)) {
+    if ((!matching || matching.status !== 'running') && watchMatch.attempts >= (watchMatch.maxAttempts || 3)) {
       /* 不假跳转成功页：停在匹配页展示真实「暂无匹配」状态与刷新/触发入口 */
       watchingMatch = false;
       watchMatch.exhausted = true;
@@ -2343,9 +2366,25 @@
 
   /* 入池最低标准（与后端 ENTRY_FIELDS 一致）：缺这几项时进度里标红，其余缺项标灰。 */
   const ENTRY_FIELD_KEYS = new Set(['display_name', 'gender', 'birth_date', 'city', 'occupation']);
+  function onboardFieldAnswered(field) {
+    return !!field && field.status === 'answered' && field.value !== undefined && field.value !== null && String(field.value).trim() !== '';
+  }
+  function missingEntryFields(fields) {
+    return Array.from(ENTRY_FIELD_KEYS).filter(key => !onboardFieldAnswered(fields[key]));
+  }
+  function onboardIssue(ob) {
+    if (ob.error) {
+      if (ob.error.timeout) return '等待回复超时，内容已保留，可以重试。';
+      if (ob.error.network || ob.error.code === 'NETWORK') return '暂时连接不上，内容已保留，可以重试。';
+      if (isAuthError(ob.error)) return CHAT_COPY.auth;
+      if (['VALIDATION_ERROR', 'PROFILE_INCOMPLETE', 'ADMISSION_BLOCKED'].includes(ob.error.code)) return FL.admissionText(ob.error.code, ob.error.message, ob.error.details);
+      return chatErrorCopy(ob.error);
+    }
+    return '';
+  }
   function fieldChip(key, field) {
     const label = FIELD_LABELS[key] || key;
-    const answered = field && field.status === 'answered' && field.value !== undefined && field.value !== null && field.value !== '';
+    const answered = onboardFieldAnswered(field);
     /* 这里只做进度指示：填了变绿；入池必需的缺项标红、其余缺项灰色。 */
     const cls = answered ? 'on' : (ENTRY_FIELD_KEYS.has(key) ? 'miss' : '');
     return `<span class="field-chip ${cls}">${esc(label)}</span>`;
@@ -2355,9 +2394,9 @@
     const ob = onboardState();
     const session = ob.session || {};
     const fields = ob.fields || {};
-    const answered = Object.keys(FIELD_LABELS).filter(key => fields[key] && fields[key].status === 'answered').length;
-    const progress = ob.progress || { answered, minAnswered: 9, total: 12 };
-    const canConfirm = !!session.canConfirm || session.state === 'S4_confirm';
+    const answered = Object.keys(FIELD_LABELS).filter(key => onboardFieldAnswered(fields[key])).length;
+    const missingEntry = missingEntryFields(fields);
+    const canConfirm = !!session.id && !missingEntry.length;
     const messages = ob.messages || [];
     const chat = messages.map(m => {
       const mine = m.role === 'user';
@@ -2366,7 +2405,7 @@
         <div class="chat-bubble"><p>${esc(m.content || '')}</p></div>
       </div>`;
     }).join('');
-    const missing = Object.keys(FIELD_LABELS).filter(key => !(fields[key] && fields[key].status === 'answered'));
+    const missing = Object.keys(FIELD_LABELS).filter(key => !onboardFieldAnswered(fields[key]));
     return `<div class="onboard-messenger">
       <div class="onboard-head" style="display:flex;flex-direction:column;gap:2px;padding:12px 16px;background:#fff;border-bottom:1px solid #e5ebf3">
         <strong>AI 分身</strong>
@@ -2374,30 +2413,31 @@
       </div>
       ${onboardInlineStatus(ob)}
       <details class="onboard-details">
-        <summary>资料进度 · ${progress.answered ?? answered}/${progress.total ?? 12}</summary>
+        <summary>资料进度 · ${answered}/12</summary>
         <div class="soft-card stack-sm">
-        <div class="row between"><span class="small">已填 ${progress.answered ?? answered}/${progress.total ?? 12}</span><span class="tiny muted">达到 ${progress.minAnswered ?? 9} 项可确认</span></div>
-        <div class="completeness-bar"><i style="width:${Math.round(((progress.answered ?? answered) / (progress.total || 12)) * 100)}%"></i></div>
+        <div class="row between"><span class="small">已填 ${answered}/12</span><span class="tiny muted">5 项基础信息必填，其余 7 项选填</span></div>
+        <div class="completeness-bar"><i style="width:${Math.round(answered / 12 * 100)}%"></i></div>
         <div class="field-chips">${Object.keys(FIELD_LABELS).map(key => fieldChip(key, fields[key])).join('')}</div>
+        <p class="tiny muted">称呼、性别、出生日期、常住城市、职业为必填；其余信息可以以后再聊。</p>
         ${missing.length ? '' : '<p class="tiny muted">12 项都齐了，可以确认。</p>'}
         </div>
         <div class="onboard-actions stack-sm">
-          <button class="btn ${canConfirm ? 'btn-primary' : 'btn-outline'}" id="onboard-confirm" ${canConfirm ? '' : 'disabled'}>确认资料并进入匹配池</button>
-          ${canConfirm ? '' : '<p class="tiny muted">还没达到确认门槛，继续聊聊吧。</p>'}
+          <button class="btn ${canConfirm ? 'btn-primary' : 'btn-outline'}" id="onboard-confirm" ${canConfirm && !ob.sending ? '' : 'disabled'}>确认资料并进入匹配池</button>
+          ${missingEntry.length ? `<p class="tiny muted">${esc(missingEntry.map(key => FIELD_LABELS[key] + '还没有填写').join('；'))}。直接在下面聊天补充就好。</p>` : ''}
           <label class="row" style="gap:8px;align-items:flex-start;text-align:left">
-            <input type="checkbox" id="onboard-consent" ${ob.consented ? 'checked' : ''} style="margin-top:3px">
+            <input type="checkbox" id="onboard-consent" ${ob.consented ? 'checked' : ''} ${ob.sending ? 'disabled' : ''} style="margin-top:3px">
             <span class="tiny muted">我已阅读并同意 <a href="#policy" data-go="policy" class="text-link">用户协议与隐私政策</a>，并同意由 AI 分身代表我参与双分身对话。</span>
           </label>
-          <button class="btn btn-ghost" id="onboard-restart">重新来过（旧草稿会作废）</button>
+          <button class="btn btn-ghost" id="onboard-restart" ${ob.sending ? 'disabled' : ''}>重新来过（旧草稿会作废）</button>
         </div>
       </details>
-      ${ob.confirmResult ? `<div class="notice ${ob.confirmResult.admitted ? 'ok' : 'warn'}">${ob.confirmResult.admitted ? '已入池，可以去心动看看匹配。' : `还不能入池：${esc(ADMISSION_TEXT[ob.confirmResult.admissionReason] || ob.confirmResult.admissionReason || '资料不足')}`}</div>` : ''}
+      ${ob.confirmResult ? `<div class="notice ${ob.confirmResult.admitted ? 'ok' : 'warn'}">${ob.confirmResult.admitted ? '已入池，可以去心动看看匹配。' : `还不能入池：${esc(FL.admissionText(ob.confirmResult.admissionReason, ob.confirmResult.message, ob.confirmResult))}`}</div>` : ''}
       <div class="onboard-chat" role="log" aria-label="AI 分身对话">${chat || '<p class="small muted">开始聊聊你自己吧。</p>'}</div>
-      ${ob.error && ob.session ? chatInline(chatErrorCopy(ob.error), '', 'warn', errDetail(ob.error)) : ''}
+      ${ob.error && ob.session ? chatInline(onboardIssue(ob), isAuthError(ob.error) ? chatAuthAction() : '', 'warn', errDetail(ob.error)) : ''}
       <div class="onboard-composer">
-        <textarea class="textarea" id="onboard-input" maxlength="2000" rows="1" aria-label="输入消息" placeholder="${canConfirm ? '资料已整理好，请点上方「确认资料并进入匹配池」' : '输入消息…'}" ${canConfirm ? 'disabled' : ''}>${esc(ob.draft || '')}</textarea>
+        <textarea class="textarea" id="onboard-input" maxlength="2000" rows="1" aria-label="输入消息" placeholder="${canConfirm ? '还可以继续聊天，补充或更正资料…' : '输入消息…'}" ${ob.sending ? 'disabled' : ''}>${esc(ob.draft || '')}</textarea>
         <div class="row" style="gap:10px">
-          <button class="btn btn-primary" id="onboard-send" ${(ob.sending || canConfirm) ? 'disabled' : ''}>${ob.sending ? '正在整理…' : (canConfirm ? '请先确认资料' : '发送')}</button>
+          <button class="btn btn-primary" id="onboard-send" ${ob.sending ? 'disabled' : ''}>${ob.sending ? '正在整理…' : '发送'}</button>
           ${ob.lastClientMessageId ? '<button class="btn btn-outline" id="onboard-retry" ' + (ob.sending ? 'disabled' : '') + '>重试上一条</button>' : ''}
         </div>
       </div>
@@ -2483,18 +2523,18 @@
     if (Array.isArray(detail.openQuestions)) ob.openQuestions = detail.openQuestions;
     if (detail.progress) ob.progress = detail.progress;
     if (detail.admission) ob.admission = detail.admission;
+    if (typeof detail.draftVersion === 'number') ob.draftVersion = detail.draftVersion;
   }
 
   async function sendOnboardMessage(retryId) {
     const ob = onboardState();
-    if (ob.session && ob.session.state === 'S4_confirm') {
-      toast('资料已整理好，请点「确认资料并进入匹配池」');
-      return;
-    }
+    if (ob.sending) return;
     const input = document.getElementById('onboard-input');
     const content = retryId ? ob.lastContent : (input ? input.value.trim() : '');
     if (!content) return toast('先写点内容再发送');
-    const clientMessageId = retryId || newUuid();
+    const clientMessageId = retryId || (content === ob.lastContent && ob.lastClientMessageId) || newUuid();
+    ob.confirmRequest = null;
+    ob.confirmResult = null;
     ob.lastContent = content;
     ob.lastClientMessageId = clientMessageId;
     ob.draft = content;
@@ -2516,8 +2556,10 @@
         }
       }
       const result = await API.sendMessage(session.id, content, { clientMessageId });
-      ob.messages.push({ id: 'local-' + clientMessageId, role: 'user', content });
-      if (result && result.message) ob.messages.push(result.message);
+      if (!ob.messages.some(m => m.id === 'local-' + clientMessageId || m.clientMessageId === clientMessageId)) {
+        ob.messages.push({ id: 'local-' + clientMessageId, clientMessageId, role: 'user', content });
+      }
+      if (result && result.message && !ob.messages.some(m => m.id === result.message.id)) ob.messages.push(result.message);
       if (result && result.extracted) ob.fields = Object.assign({}, ob.fields, result.extracted);
       if (result && result.session) ob.session = result.session;
       if (result && result.nextQuestion !== undefined) ob.nextQuestion = result.nextQuestion;
@@ -2546,45 +2588,59 @@
 
   async function confirmOnboarding() {
     const ob = onboardState();
+    if (ob.sending || ob.starting) return;
     if (!ob.session) return toast('还没有可确认的会话');
+    const missing = missingEntryFields(ob.fields);
+    if (missing.length) return toast(missing.map(key => FIELD_LABELS[key] + '还没有填写').join('；') + '，可以继续聊天补充。');
     if (!ob.consented) return toast('请先勾选同意用户协议、隐私政策与 AI 分身对话');
+    if (ob.lastClientMessageId) return toast('上一条消息还没有收到回复，请先重试或继续聊天补充。');
     ob.sending = true;
+    ob.error = null;
+    ob.confirmResult = null;
     render();
     try {
-      /* 授权必须由用户显式勾选后提交，不在启动时静默代签 */
-      await API.consents(CONSENT_TYPES);
-    } catch (err) {
-      ob.sending = false;
-      render();
-      return toastError('授权失败：' + errText(err), err);
-    }
-    try {
-      const fields = {};
-      Object.keys(FIELD_LABELS).forEach(key => {
-        const field = ob.fields[key];
-        if (field && field.status === 'answered') {
-          fields[key] = { status: 'answered', value: field.value, confidence: field.confidence ?? 1, type: field.type || 'fact', source: 'user_edit' };
-        }
-      });
-      const result = await API.confirmOnboarding(ob.session.id, {
-        confirmIdempotencyKey: newUuid(),
-        draftVersion: ob.draftVersion ?? (ob.session.draftVersion ?? 0),
-        fields,
-        openQuestions: ob.openQuestions || [],
-        termsVersion: CONSENT_VERSION
-      });
-      ob.confirmResult = { admitted: !!result.admitted, admissionReason: result.admissionReason };
+      if (!ob.confirmRequest) {
+        const fields = {};
+        Object.keys(FIELD_LABELS).forEach(key => {
+          const field = ob.fields[key];
+          if (onboardFieldAnswered(field)) {
+            fields[key] = { status: 'answered', value: field.value, confidence: field.confidence ?? 1, type: field.type || 'fact', source: 'user_edit' };
+          }
+        });
+        ob.confirmRequest = {
+          confirmIdempotencyKey: newUuid(),
+          draftVersion: ob.draftVersion ?? (ob.session.draftVersion ?? 0),
+          fields,
+          openQuestions: (ob.openQuestions || []).slice(),
+          termsVersion: CONSENT_VERSION
+        };
+      }
+      if (!ob.consentSaved) {
+        await API.consents(CONSENT_TYPES);
+        ob.consentSaved = true;
+      }
+      const result = await API.confirmOnboarding(ob.session.id, ob.confirmRequest);
+      ob.confirmRequest = null;
+      ob.confirmResult = result;
       ob.session = Object.assign({}, ob.session, { state: result.state || ob.session.state });
+      if (typeof result.draftVersion === 'number') ob.draftVersion = result.draftVersion;
+      if (Array.isArray(result.openQuestions)) ob.openQuestions = result.openQuestions;
       ob.error = null;
-      toast(result.admitted ? '资料已确认，已进入匹配池' : '资料已保存，但还不能入池');
+      toast(result.admitted ? '资料已确认，已进入匹配池' : FL.admissionText(result.admissionReason, result.message, result));
       RS.status.home = 'idle';
       if (result.admitted) openScreen('home');
-      else render();
     } catch (err) {
-      toastError(errText(err), err);
-      if (err.code === 'CONFLICT') { ob.draftVersion = null; toast('草稿已更新，正在重新读取'); await startOnboarding(false); }
+      ob.error = err;
+      logChatError('onboard', err, '确认资料失败');
+      toastError(onboardIssue(ob), err);
+      if (err.code === 'CONFLICT') {
+        ob.confirmRequest = null;
+        ob.draftVersion = null;
+        await startOnboarding(false);
+      }
     } finally {
       ob.sending = false;
+      render();
     }
   }
 
@@ -2617,8 +2673,11 @@
     document.getElementById('onboard-confirm')?.addEventListener('click', confirmOnboarding);
     document.getElementById('onboard-consent')?.addEventListener('change', event => { ob.consented = !!event.target.checked; });
     document.getElementById('onboard-restart')?.addEventListener('click', async () => {
+      if (ob.sending || ob.starting) return;
       if (!confirm('重新开始会作废当前草稿，确定吗？')) return;
       ob.messages = []; ob.fields = {}; ob.draftVersion = null; ob.confirmResult = null;
+      ob.confirmRequest = null; ob.consentSaved = false; ob.consented = false;
+      ob.lastContent = null; ob.lastClientMessageId = null; ob.pendingClientId = null;
       onboardRetryCount = 0;
       clearOnboardRetry();
       await startOnboarding(true);
@@ -3080,7 +3139,7 @@
     const version = profile ? profile.version : (state.profile && state.profile._version);
     return `<div class="soft-card stack-sm" style="margin-bottom:4px">
       <div class="row between"><strong class="small">资料状态</strong><span class="tag">${profile && profile.onboardingCompleted ? '已收集' : '收集中'}</span></div>
-      <p class="tiny muted">版本 v${esc(version ?? '-')}${admission ? ` · ${admission.eligible ? '可入池' : esc(ADMISSION_TEXT[admission.reason] || admission.reason || '未入池')}` : ''}</p>
+      <p class="tiny muted">版本 v${esc(version ?? '-')}${admission ? ` · ${admission.eligible ? '可入池' : esc(FL.admissionText(admission.reason, admission.message, admission))}` : ''}</p>
       <button class="btn btn-soft btn-sm" data-go="onboard-chat">对话式补充资料</button>
       <button class="btn btn-soft btn-sm" data-go="notifications">我的通知</button>
       <button class="btn btn-soft btn-sm" data-go="safety">安全中心</button>

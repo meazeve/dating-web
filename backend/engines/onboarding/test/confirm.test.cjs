@@ -43,7 +43,9 @@ test('门槛不足：阻断 confirm，返回缺哪些字段，不写版本、不
   assert.equal(r.answeredFields < 9, true);
   assert.equal(r.missingFields.includes('city'), true);
   assert.equal(r.reasons.some(item => item.code === 'insufficient_fields'), true);
-  assert.match(r.message, /还差/);
+  assert.match(r.message, /出生日期还没有填写/);
+  assert.deepEqual(r.missingFields, ['birth_date', 'city', 'occupation']);
+  assert.doesNotMatch(r.message, /期待对象|expect_text|身高|学历/);
 
   assert.equal(h.repos.debug.versions(USER).length, 0, '阻断时绝不写版本');
   assert.equal(h.repos.debug.session(started.session.id).state, S.S4_CONFIRM);

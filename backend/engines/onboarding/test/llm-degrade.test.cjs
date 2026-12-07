@@ -95,7 +95,7 @@ test('适配器调用形状：purpose + system + jsonSchema + 禁止直接拼超
   assert.equal(h.llm.calls.length, 1, '一条消息只调一次模型');
 });
 
-test('模型幻觉字段（引用不在原话里）被丢弃，回复照用', async () => {
+test('模型幻觉字段（引用不在原话里）被丢弃，不相关追问按实际缺项纠正', async () => {
   const h = createHarness({
     response: {
       reply: '知道了，那你平时喜欢做什么？',
@@ -112,7 +112,8 @@ test('模型幻觉字段（引用不在原话里）被丢弃，回复照用', as
   const r = await h.send(started.session.id, '今天加班到很晚，有点累');
 
   assert.equal(Object.keys(r.extracted).includes('birth_date'), false);
-  assert.equal(r.message.content, '知道了，那你平时喜欢做什么？');
+  assert.equal(r.nextQuestion.fieldKey, 'display_name');
+  assert.match(r.message.content, /称呼|昵称|名字/);
   const field = h.repos.debug.draft(USER).fields.birth_date;
   assert.equal(field === undefined || field.status === 'unknown', true, '幻觉不能落库');
 });
