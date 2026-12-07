@@ -183,6 +183,20 @@ function withLlmGuard(engine, llm) {
  *   - 'zhipu' / 'deepseek' / 'local' → 真实 provider（backend/llm 接入层）
  * 真实 provider 缺密钥时抛 `[llm/config] ...`，由启动自检转成清晰报错。
  */
+/**
+ * 运维后台登记的新供应商，密钥加密存在 LLM_PROVIDER_SETTINGS_FILE；这里并入 env 让产品 API 也能调用。
+ * 环境变量里已有的同名密钥优先、内置 provider 一律跳过，所以原有供应商的凭据不可能被这个文件改写；
+ * 文件缺失或损坏时降级为纯 env，绝不让启动链因此崩掉。
+ */
+function withManagedProviderKeys(env, logger) {
+  try {
+    return require('../llm/provider-settings.cjs').createProviderSettings(env).mergeEnv(env);
+  } catch (error) {
+    logger.warn('runtime.provider_settings_unavailable', { code: error && error.code, name: error && error.name });
+    return env;
+  }
+}
+
 function createLlmFromEnv(env, options) {
   const opts = options || {};
   const provider = String((env && env.LLM_PROVIDER) || '').toLowerCase();
@@ -190,7 +204,7 @@ function createLlmFromEnv(env, options) {
   if (provider === 'mock') {
     return require('../llm/mock.cjs').createMockLlm({ logger: opts.logger });
   }
-  return require('../llm/engine-llm.cjs').createEngineLlm(env, {
+  return require('../llm/engine-llm.cjs').createEngineLlm(withManagedProviderKeys(env, opts.logger || SILENT_LOGGER), {
     logger: opts.logger,
     overrides: opts.overrides,
     registry: opts.registry,

@@ -13,6 +13,8 @@ const { createLedgerSink } = require('../llm/ledger-sink.cjs');
 const { createClient } = require('../llm/client.cjs');
 const { loadConfig, deriveOverrides } = require('../llm/config.cjs');
 const { createAdminServer, COOKIE_NAME } = require('./server.cjs');
+const { createLlmFromEnv } = require('../bootstrap/runtime.cjs');
+const { PURPOSES, PURPOSE_KIND } = require('../llm/models.cjs');
 const { createSessionStore } = require('./auth.cjs');
 const { createFakeStore, createFakeAuthClient, makeConfig, IDS } = require('./test-helpers.cjs');
 
@@ -233,6 +235,22 @@ test('provider write requires CSRF; non-TLS public host cannot upload secrets', 
   assert.equal(blocked.data.error, 'https_required');
   assert.equal(settings.publicView('custom').credential_configured, false);
   assert.equal((await call('/api/providers', { ...body, api_key: undefined, models: [{ ...model, input_cny_per_million: -1 }] })).status, 400);
+});
+
+test('product API startup calls a supplier registered in the ops console, originals untouched', t => {
+  const base = fixture(t);
+  const rows = [{ name: 'relay_new', base_url: 'https://relay.example/v1', is_active: true }];
+  const relayEnv = { ...base.env, LLM_PROVIDER: 'relay_new', LLM_ALLOW_UNREGISTERED_MODELS: 'true' };
+  for (const purpose of PURPOSES) relayEnv['LLM_MODEL_' + purpose.toUpperCase()] = PURPOSE_KIND[purpose] === 'embedding' ? 'relay-embed' : 'relay-chat';
+  const zhipuEnv = { ...base.env, LLM_PROVIDER: 'zhipu' };
+  assert.throws(() => createLlmFromEnv(relayEnv, { registry: rows }), /LLM_API_KEY_RELAY_NEW/);
+  assert.ok(createLlmFromEnv(zhipuEnv, {}));
+  base.settings.save('relay_new', { apiKey: 'fixture-relay-key', models: [model], managed: true });
+  assert.ok(createLlmFromEnv(relayEnv, { registry: rows }));
+  assert.ok(createLlmFromEnv(zhipuEnv, {}));
+  fs.writeFileSync(base.env.LLM_PROVIDER_SETTINGS_FILE, '{ broken json');
+  assert.ok(createLlmFromEnv(zhipuEnv, {}));
+  assert.throws(() => createLlmFromEnv(relayEnv, { registry: rows }), /LLM_API_KEY_RELAY_NEW/);
 });
 
 test('new-provider settings cannot change original credentials, routes or fallback chain', async t => {
