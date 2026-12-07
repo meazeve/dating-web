@@ -338,7 +338,7 @@ function createClient(config, deps = {}) {
         completionTokens: 0,
         latencyMs: now() - startedAt,
         attempts,
-        requestId,
+        requestId: newRequestId(),
         userId,
       });
     }
@@ -387,6 +387,7 @@ function createClient(config, deps = {}) {
         ? null
         : Number(raw.prompt_cache_miss_tokens) || 0;
     return {
+      usageKnown: Boolean(json && json.usage && Number.isInteger(raw.prompt_tokens) && raw.prompt_tokens >= 0 && Number.isInteger(raw.completion_tokens) && raw.completion_tokens >= 0),
       promptTokens,
       completionTokens,
       totalTokens: promptTokens + completionTokens,
@@ -414,6 +415,7 @@ function createClient(config, deps = {}) {
       model: route.model,
       endpoint: path,
       status: 'ok',
+      usageKnown: tokens.usageKnown,
       promptTokens: tokens.promptTokens,
       completionTokens: tokens.completionTokens,
       totalTokens: tokens.totalTokens,
@@ -565,7 +567,7 @@ function createClient(config, deps = {}) {
       if (typeof rawContent !== 'string') {
         throw await recordShapeError({
           purpose,
-          route,
+          route: effectiveRoute,
           path,
           json,
           attempts,

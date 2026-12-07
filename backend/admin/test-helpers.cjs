@@ -257,6 +257,8 @@ function createFakeStore(options = {}) {
               // 与 004 p3_ops_review_queue 的输出对齐：summary -> note。
               note: row.summary,
               suggested_action: row.payload && row.payload.suggested_action,
+              reporter_id: report ? report.reporter_id : null,
+              target_user_id: report ? report.target_user_id : null,
               report_status: report ? report.status : null,
               resolution_action: report ? report.resolution_action : null,
               handled_by: report ? report.handled_by : null,

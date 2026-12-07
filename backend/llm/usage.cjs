@@ -221,6 +221,8 @@ function createUsageTracker(options = {}) {
     budgetMaxUnpricedCalls = null,
     now = () => new Date(),
     sinkFailureMode = 'throw',
+    prices = [],
+    retainEntries = true,
   } = options;
 
   if (budgetCny !== null && (!Number.isFinite(budgetCny) || budgetCny < 0)) {
@@ -319,8 +321,15 @@ function createUsageTracker(options = {}) {
     // 失败调用（超时 / 429 / 5xx / 响应体不可用）拿不到 usage：上游可能已经计费，
     // 也可能没有，无法判断 —— 因此 cost_cny 记为 null，而不是 0 冒充免费。
     let costCny = null;
-    if (status === 'ok' && isRegistered(model)) {
-      costCny = estimateCostCny(model, promptTokens, completionTokens);
+    const price = Object.hasOwn(input, 'price') ? input.price : (typeof prices === 'function' ? prices() : prices).find(row => row.provider === input.provider && row.id === model);
+    if (status === 'ok' && input.usageKnown !== false) {
+      if (price) {
+        if (price.input_cny_per_million !== null && price.output_cny_per_million !== null) {
+          costCny = Number(((promptTokens * price.input_cny_per_million + completionTokens * price.output_cny_per_million) / 1e6).toFixed(8));
+        }
+      } else if (isRegistered(model) && require('./models.cjs').MODELS[model].provider === input.provider) {
+        costCny = estimateCostCny(model, promptTokens, completionTokens);
+      }
     }
 
     const requestId =
@@ -371,7 +380,7 @@ function createUsageTracker(options = {}) {
      */
     async record(input) {
       const entry = buildEntry(input);
-      entries.push(entry);
+      if (retainEntries) entries.push(entry);
       if (entry.costCny !== null) {
         totalCostCny += entry.costCny;
       } else {

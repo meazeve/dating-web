@@ -44,8 +44,8 @@
       <div id="model-effective"></div>
       <form class="row" id="model-form">
         <label>用途档位<select id="model-purpose"></select></label>
-        <label>provider<input id="model-provider" required maxlength="60"></label>
-        <label>model<input id="model-model" required maxlength="120"></label>
+        <label>供应商<input id="model-provider" list="provider-options" required maxlength="60"><datalist id="provider-options"></datalist></label>
+        <label>模型<input id="model-model" list="model-options" required maxlength="120"><datalist id="model-options"></datalist></label>
         <label>params（JSON）<input id="model-params" value="{}"></label>
         <label>budget_cny（仅记录）<input id="model-budget" type="number" min="0" step="0.01" placeholder="不填=不限"></label>
         <label>启用<select id="model-active"><option value="true">是</option><option value="false">否</option></select></label>
@@ -55,24 +55,27 @@
     </section>
 
     <section class="panel" data-section="providers" hidden>
-      <h2>提供商注册表（中转站）</h2>
-      <p class="hint">登记可用的模型服务商（含中转站）。密钥只放在服务器环境变量里，这里永不保存、永不显示。</p>
-      <details class="hint"><summary>技术详情</summary>数据来自 <code>llm_provider_registry</code> 表（<code>p3_get/set_provider_registry</code>）。密钥走环境变量 <code>LLM_API_KEY_&lt;NAME&gt;</code>；base_url 可留空回退 <code>LLM_BASE_URL_&lt;NAME&gt;</code>；proxy 只存注册表。</details>
+      <h2>模型供应商</h2>
+      <p class="hint">新增供应商与原有模型配置隔离：登记和拉取仅生成候选列表，不修改原有密钥、服务地址、用途路由、备用链或单价。</p>
+      <details class="hint"><summary>技术详情</summary>数据来自 <code>llm_provider_registry</code> 表（<code>p3_get/set_provider_registry</code>）。密钥加密保存于服务端受限文件，不写普通配置表；留空保留原值。后台与产品 API 须共享 LLM_PROVIDER_SETTINGS_FILE 及其加密密钥文件。</details>
       <form class="row" id="provider-form">
         <label>name（小写/数字/下划线）<input id="provider-name" required maxlength="60" placeholder="openrouter"></label>
         <label>base_url（可留空）<input id="provider-base-url" maxlength="300" placeholder="api.example.com/v1"></label>
-        <label>proxy（可留空）<input id="provider-proxy" maxlength="300"></label>
+        <label hidden>proxy<input id="provider-proxy" maxlength="300"></label>
+        <label>API 密钥（留空保留原值）<input id="provider-api-key" type="password" autocomplete="new-password" maxlength="8192"></label>
+        <label>模型（每行：模型ID,输入单价,输出单价；元/百万 tokens）<textarea id="provider-models" rows="4" placeholder="my-model,1.5,6&#10;embedding-model,0.5,0,embedding"></textarea></label>
         <label>启用<select id="provider-active"><option value="true">是</option><option value="false">否</option></select></label>
         <label>变更原因（必填）<input id="provider-reason" required maxlength="500"></label>
-        <button type="submit">写入</button>
+        <button type="submit">保存供应商</button>
       </form>
+      <p class="hint" id="provider-secret-hint">密钥仅支持 HTTPS 或本机提交；服务器加密保存、不回显。单价按合同填写；留空显示未计价，不冒充免费。</p>
       <div id="provider-notice" class="notice warn"></div>
       <div id="provider-body"></div>
     </section>
 
     <section class="panel" data-section="usage" hidden>
       <h2>LLM 用量与成本</h2>
-      <p class="hint">预算未设上限，这里只统计已经花掉的钱。</p>
+      <p class="hint">展示实际调用记录与上游 token 用量。金额按登记单价估算，不等同于供应商账单；未知用量或单价显示未计价。</p>
       <details class="hint"><summary>技术详情</summary>数据来自 <code>p3_llm_usage_summary</code>。</details>
       <form class="row" id="usage-form">
         <label>统计窗口（天）<input id="usage-days" type="number" min="1" max="365" value="30"></label>

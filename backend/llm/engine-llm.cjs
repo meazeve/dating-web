@@ -72,6 +72,14 @@ function createEngineLlm(env, options = {}) {
   const config = loadConfig(env || {}, options.overrides || null, options.registry || []);
   const deps = Object.assign({}, options.deps || {});
   if (typeof options.fetchImpl === 'function') deps.fetchImpl = options.fetchImpl;
+  if (!deps.usage) {
+    deps.usage = require('./usage.cjs').createUsageTracker({
+      sink: options.usageSink || require('./ledger-sink.cjs').createLedgerSink(env || {}, deps.fetchImpl),
+      budgetCny: config.budgetCny,
+      budgetMaxUnpricedCalls: config.budgetMaxUnpricedCalls,
+      retainEntries: false
+    });
+  }
   const client = createClient(config, deps);
   const logger = options.logger || null;
 
@@ -87,7 +95,8 @@ function createEngineLlm(env, options = {}) {
       temperature: input.temperature,
       maxTokens: input.maxTokens,
       responseFormat: input.responseFormat === 'json' ? 'json' : undefined,
-      requestId: input.requestId
+      requestId: require('node:crypto').randomUUID(),
+      userId: input.userId
     });
     const json = parseJsonLoose(result.content);
     if (logger && typeof logger.debug === 'function') {

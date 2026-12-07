@@ -115,7 +115,13 @@ function createAdminServer(options = {}) {
   const pages = options.pages || loadPages();
   const log = options.log || (() => {});
   const now = options.now || (() => Date.now());
+  const providerSettings = options.providerSettings || require('../llm/provider-settings.cjs').createProviderSettings(env);
   const llm = options.llm || createLlmBridge({ env, log, fetchImpl: options.fetchImpl });
+  function credentialWritable(req) {
+    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+    const host = String(req.headers.host || '').split(':')[0];
+    return Boolean(req.socket.encrypted || (local && (['127.0.0.1', 'localhost'].includes(host) || (config.cookieSecure && req.headers['x-forwarded-proto'] === 'https'))));
+  }
 
   const apps = {
     ops: { name: 'ops', base: `/${config.opsPath}` },
@@ -450,8 +456,8 @@ function createAdminServer(options = {}) {
         reason: derived.reason,
       },
       process_snapshot: snapshot,
-      note: 'configs 来自 llm_model_config 表（p3_get_model_config）；process_snapshot 是本进程通过 '
-        + 'backend/llm/config.cjs#toPublicView 读到的**实际生效**配置（已脱敏，不含密钥与 baseUrl）。'
+      note: 'configs 来自 llm_model_config 表（p3_get_model_config）；process_snapshot 是后台按当前配置通过 '
+        + 'backend/llm/config.cjs#toPublicView 计算的配置校验预览（非产品进程回执）（已脱敏，不含密钥与 baseUrl）。'
         + 'overrides.applied=false 时表示数据库配置没能映射成 llm 层的 override，原因见 overrides.reason。'
         + 'budget_cny 仅记录，本轮不封顶。',
     });
@@ -540,21 +546,22 @@ function createAdminServer(options = {}) {
   // base_url 可留空回退 LLM_BASE_URL_<NAME>；proxy 只存在注册表（无 env 约定）。
 
   async function handleProvidersGet(ctx) {
-    const { res, session } = ctx;
+    const { req, res, session } = ctx;
     await refreshLlmRegistry(session);
     const rows = await store.providers.list(session.accessToken);
     return json(res, 200, {
-      providers: Array.isArray(rows) ? rows : [],
+      providers: (Array.isArray(rows) ? rows : []).map(row => ({ ...row, ...providerSettings.publicView(row.name) })),
       writable: config.modelConfigWritable,
+      credential_writable: credentialWritable(req),
       note: 'providers 来自 llm_provider_registry（p3_get_provider_registry）。'
-        + 'api_key 绝不在此返回，只走环境变量 LLM_API_KEY_<NAME>；'
+        + '密钥加密保存在服务器受限文件，仅返回配置状态，也支持环境变量；'
         + 'base_url 可留空回退 LLM_BASE_URL_<NAME>；proxy 只存注册表。'
         + '停用（is_active=false）后不参与路由，但不会被物理删除。',
     });
   }
 
   async function handleProvidersPost(ctx) {
-    const { res, session, body } = ctx;
+    const { req, res, session, body } = ctx;
     const name = typeof body.name === 'string' ? body.name.trim().toLowerCase() : '';
     const baseUrl = typeof body.base_url === 'string' ? body.base_url.trim() : '';
     const proxy = typeof body.proxy === 'string' ? body.proxy.trim() : '';
@@ -571,6 +578,18 @@ function createAdminServer(options = {}) {
         message: '模型配置写回未开启（ADMIN_MODEL_CONFIG_WRITABLE != 1）',
       });
     }
+    if (require('../llm/config.cjs').PROVIDERS[name]) return json(res, 409, { error: 'existing_provider_protected', message: '原有供应商配置受保护；请使用新的供应商标识注册，不会覆盖原有密钥、地址或模型' });
+    const apiKey = body.api_key;
+    if (apiKey !== undefined && (typeof apiKey !== 'string' || apiKey.length > 8192 || Array.from(apiKey).some(c => c.charCodeAt(0) < 32))) return json(res, 400, { error: 'bad_request', message: '密钥格式不合法' });
+    if (apiKey && !credentialWritable(req)) return json(res, 403, { error: 'https_required', message: '请使用 HTTPS 或本机回环地址更新密钥，禁止在公网 HTTP 上传输密钥' });
+    if (baseUrl) {
+      try {
+        const target = new URL(baseUrl);
+        if ((target.protocol !== 'https:' && !(target.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname))) || target.username || target.password || target.search || target.hash) throw new Error();
+      } catch { return json(res, 400, { error: 'bad_request', message: '服务地址须为 HTTPS（本机可用 HTTP），且不能含密钥、查询参数或片段' }); }
+    }
+    if (body.models !== undefined && (!Array.isArray(body.models) || body.models.length > 100 || body.models.some(m => !m || typeof m.id !== 'string' || !m.id.trim() || m.id.length > 120 || (m.kind && !['chat', 'embedding'].includes(m.kind)) || ['input_cny_per_million', 'output_cny_per_million'].some(k => m[k] !== undefined && m[k] !== null && m[k] !== '' && (typeof m[k] === 'boolean' || !Number.isFinite(Number(m[k])) || Number(m[k]) < 0 || Number(m[k]) > 1000000))))) return json(res, 400, { error: 'bad_request', message: '模型列表或单价不合法' });
+    if (body.models && (new Set(body.models.map(m => m.id.trim())).size !== body.models.length || body.models.some(m => /[\x00-\x1f]/.test(m.id)))) return json(res, 400, { error: 'bad_request', message: '模型标识不能重复或含控制字符' });
     const isActive = body.is_active === undefined ? true : Boolean(body.is_active);
     const result = await store.providers.set(session.accessToken, {
       name,
@@ -579,12 +598,11 @@ function createAdminServer(options = {}) {
       isActive,
       reason,
     });
+    if (apiKey || body.models !== undefined) providerSettings.save(name, { apiKey: apiKey || undefined, models: body.models });
     return json(res, 200, {
       ok: true,
       result,
-      note: '已写入 llm_provider_registry 并由数据库写入 provider_registry_change 审计。'
-        + `api_key 走环境变量 LLM_API_KEY_${name.toUpperCase()}（后台不存密钥）。`
-        + `未填 base_url 时回退环境变量 LLM_BASE_URL_${name.toUpperCase()}。`,
+      note: '供应商已保存；密钥不回显。请到模型配置为用途选择模型，不会自动切换任何现有模型或用途路由。',
     });
   }
 

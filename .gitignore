@@ -14,6 +14,7 @@ unpackage/
 .hbuilderx/
 
 # Env & local config
+.runtime/
 .env
 .env.local
 .env.*.local

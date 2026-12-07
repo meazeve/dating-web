@@ -33,7 +33,7 @@
 
   function fmtMoney(value) {
     var n = Number(value || 0);
-    if (!isFinite(n)) return '—';
+    if (value === null || value === undefined || !isFinite(n)) return '未计价';
     // cost_cny 是 numeric(18,10)，llm 层按 8 位小数计价。固定 4 位会把便宜模型的
     // 小额调用显示成 ¥0.0000，看起来像免费 —— 小于 0.0001 时改用 8 位。
     if (n !== 0 && Math.abs(n) < 0.0001) return '¥' + n.toFixed(8);
@@ -192,7 +192,7 @@
 
   var SECTION_LABEL = {
     model: '模型配置',
-    providers: '提供商注册表',
+    providers: '模型供应商',
     usage: '用量与成本',
     bans: '用户封禁',
     roles: '角色管理',
@@ -260,6 +260,7 @@
   // ---- 模型配置 ----
 
   function loadModel() {
+    loadProviders();
     notice('model-notice', '');
     fillSelect($('model-purpose'), session.purposes);
     api('/api/model-config').then(function (data) {
@@ -281,7 +282,7 @@
       var overrides = data.overrides || {};
       var effective = '';
       if (snapshot.available) {
-        effective = '<h2 class="mt-16">本进程实际生效配置</h2>'
+        effective = '<h2 class="mt-16">当前配置校验预览（非产品进程回执）</h2>'
           + '<dl class="kv"><dt>默认 provider</dt><dd>' + esc(snapshot.defaultProvider) + '</dd>'
           + '<dt>超时 / 重试</dt><dd>' + esc(snapshot.timeoutMs) + 'ms / ' + esc(snapshot.maxRetries) + '</dd>'
           + '<dt>llm 层预算（成本）</dt><dd>' + (snapshot.budgetCapped ? esc(snapshot.budgetCny) : '不封顶') + '</dd>'
@@ -399,23 +400,30 @@
 
   // ---- 提供商注册表（中转站） ----
 
+  var providerRows = [];
   function loadProviders() {
     notice('provider-notice', '');
     api('/api/providers').then(function (data) {
+      providerRows = data.providers || [];
+      if ($('provider-options')) $('provider-options').innerHTML = providerRows.filter(function (r) { return r.is_active; }).map(function (r) { return '<option value="' + esc(r.name) + '"></option>'; }).join('');
+      if ($('model-options')) $('model-options').innerHTML = providerRows.flatMap(function (r) { return r.models || []; }).map(function (m) { return '<option value="' + esc(m.id) + '"></option>'; }).join('');
+      if ($('provider-api-key')) $('provider-api-key').disabled = data.credential_writable === false;
+      if (data.credential_writable === false && $('provider-secret-hint')) $('provider-secret-hint').textContent = '当前为公网 HTTP：密钥输入已禁用。请先启用 HTTPS；地址和模型仍可保存，已有服务器密钥仍可使用。';
       var html = '';
       if (!data.providers || !data.providers.length) {
         html = '<div class="empty">还没有登记任何中转站。</div>';
       } else {
         html = '<table><thead><tr><th>name</th><th>base_url</th><th>proxy</th><th>启用</th>'
-          + '<th>更新时间</th><th>测试</th></tr></thead><tbody>';
+          + '<th>密钥 / 模型</th><th>更新时间</th><th>测试</th></tr></thead><tbody>';
         data.providers.forEach(function (row) {
           html += '<tr>'
             + '<td><code>' + esc(row.name) + '</code></td>'
             + '<td>' + (row.base_url ? esc(row.base_url) : '（走 <code>LLM_BASE_URL_' + esc(row.name.toUpperCase()) + '</code>）') + '</td>'
             + '<td>' + esc(row.proxy || '—') + '</td>'
             + '<td>' + (row.is_active ? '是' : '否') + '</td>'
+            + '<td>' + (row.credential_configured ? '已配置密钥' : '未配置后台密钥（可使用环境变量）') + '<br>' + (row.models || []).map(function (m) { return esc(m.id); }).join('<br>') + '</td>'
             + '<td>' + esc(fmtTime(row.updated_at)) + '</td>'
-            + '<td><button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="models">列出模型</button>'
+            + '<td><button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="edit">编辑</button> <button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="models">列出模型</button>'
             + ' <input class="test-model" placeholder="model id" maxlength="120">'
             + ' <button type="button" class="ghost" data-provider="' + esc(row.name) + '" data-action="test">测试消息</button></td>'
             + '</tr>';
@@ -436,10 +444,25 @@
   if (providerForm) {
     providerForm.addEventListener('submit', function (event) {
       event.preventDefault();
+      var modelLines = $('provider-models').value.split(String.fromCharCode(10)).map(function (line) { return line.trim(); }).filter(Boolean);
+      var invalidPrice = false;
+      var models = modelLines.map(function (line) {
+        var parts = line.split(',').map(function (part) { return part.trim(); });
+        var input = parts[1] === undefined || parts[1] === '' ? null : Number(parts[1]);
+        var output = parts[2] === undefined || parts[2] === '' ? null : Number(parts[2]);
+        if ((input !== null && (!Number.isFinite(input) || input < 0)) || (output !== null && (!Number.isFinite(output) || output < 0)) || parts.length > 4) invalidPrice = true;
+        return { id: parts[0], input_cny_per_million: input, output_cny_per_million: output, kind: parts[3] || 'chat' };
+      });
+      if (invalidPrice) { notice('provider-notice', '单价格式不合法，请填写非负数字或留空', 'err'); return; }
+      var secret = $('provider-api-key');
+      var apiKey = secret && !secret.disabled && secret.value ? secret.value : undefined;
+      if (secret) secret.value = '';
       api('/api/providers', {
         method: 'POST',
         body: {
           name: $('provider-name').value,
+          api_key: apiKey,
+          models: models,
           base_url: $('provider-base-url').value,
           proxy: $('provider-proxy').value,
           is_active: $('provider-active').value === 'true',
@@ -463,6 +486,18 @@
       if (!button) return;
       var name = button.dataset.provider;
       var action = button.dataset.action;
+      if (action === 'edit') {
+        var row = providerRows.find(function (item) { return item.name === name; });
+        if (!row) return;
+        $('provider-name').value = row.name;
+        $('provider-base-url').value = row.base_url || '';
+        $('provider-proxy').value = row.proxy || '';
+        $('provider-active').value = row.is_active ? 'true' : 'false';
+        $('provider-api-key').value = '';
+        $('provider-models').value = (row.models || []).map(function (m) { return [m.id, m.input_cny_per_million == null ? '' : m.input_cny_per_million, m.output_cny_per_million == null ? '' : m.output_cny_per_million, m.kind].join(','); }).join(String.fromCharCode(10));
+        $('provider-name').focus();
+        return;
+      }
       if (action === 'models') {
         notice('provider-notice', '正在拉取 ' + name + ' 的模型列表…', 'info');
         api('/api/providers/' + encodeURIComponent(name) + '/models').then(function (r) {
@@ -503,7 +538,7 @@
         + '<dt>调用次数</dt><dd>' + esc(totals.calls) + '（成功 ' + esc(totals.succeeded) + ' / 失败 ' + esc(totals.failed) + '）</dd>'
         + '<dt>token</dt><dd>输入 ' + esc(totals.prompt_tokens) + ' / 输出 ' + esc(totals.completion_tokens)
         + ' / 合计 ' + esc(totals.total_tokens) + '</dd>'
-        + '<dt>花费</dt><dd>' + fmtMoney(totals.cost_cny) + '</dd>'
+        + '<dt>已计价估算成本（非账单）</dt><dd>' + (totals.calls > 0 && totals.unpriced_calls >= totals.calls ? '暂无可计价金额' : fmtMoney(totals.cost_cny)) + '</dd>'
         + '<dt>未计价调用</dt><dd>' + esc(totals.unpriced_calls) + ' 次（cost_cny 为 null，未计入花费）</dd>'
         + '<dt>预算</dt><dd>' + esc(data.budget.note) + '</dd></dl>';
 
@@ -514,7 +549,7 @@
         html += '<tr><td>' + esc(row.purpose) + '</td><td>' + esc(row.provider) + '</td><td>' + esc(row.model)
           + '</td><td class="num">' + esc(row.calls) + '</td><td class="num">' + esc(row.succeeded)
           + '</td><td class="num">' + esc(row.failed) + '</td><td class="num">' + esc(row.total_tokens)
-          + '</td><td class="num">' + fmtMoney(row.cost_cny) + '</td>'
+          + '</td><td class="num">' + (Number(row.calls) > 0 && Number(row.unpriced_calls) >= Number(row.calls) ? '未计价' : fmtMoney(row.cost_cny)) + '</td>'
           + '<td class="num">' + esc(row.unpriced_calls || 0) + '</td></tr>';
       });
       html += '</tbody></table>';
@@ -898,7 +933,7 @@
     var status = $('reports-status') ? $('reports-status').value : '';
     var query = status ? '?status=' + encodeURIComponent(status) : '';
     api('/api/reports' + query).then(function (data) {
-      var html = '<table><thead><tr><th>id</th><th>举报原因</th><th>被举报人</th>'
+      var html = '<table><thead><tr><th>举报单号（非用户 ID）</th><th>举报原因</th><th>举报人 ID</th><th>被举报人 ID</th>'
         + '<th>状态</th><th>我的建议</th><th>建议动作</th><th>复核结果</th>'
         + '<th>处置结果</th><th>操作</th></tr></thead><tbody>';
       (data.reports || []).forEach(function (report) {
@@ -913,7 +948,8 @@
           ? esc(report.resolution_action) + (report.resolution ? ' · ' + esc(report.resolution) : '')
           : '<span class="hint">未处置</span>';
         html += '<tr><td><code>' + esc(report.id) + '</code></td><td>' + esc(report.reason)
-          + '</td><td><code>' + esc(report.target_user_id) + '</code></td>'
+          + '</td><td><code>' + esc(report.reporter_id || '未提供') + '</code></td>'
+          + '<td><code>' + esc(report.target_user_id || '未提供') + '</code></td>'
           + '<td><span class="badge ' + esc(report.status) + '">' + esc(report.status) + '</span></td>'
           + '<td>' + suggestion + '</td>'
           + '<td>' + (report.suggested_action ? esc(report.suggested_action) : '—') + '</td>'
@@ -1064,10 +1100,12 @@
     var status = $('reviews-status') ? $('reviews-status').value : '';
     var query = status ? '?status=' + encodeURIComponent(status) : '';
     api('/api/reviews' + query).then(function (data) {
-      var html = '<table><thead><tr><th>举报 id</th><th>客服建议</th><th>建议动作</th>'
+      var html = '<table><thead><tr><th>来源单号（非用户 ID）</th><th>举报人 ID</th><th>被举报人 ID</th><th>客服建议</th><th>建议动作</th>'
         + '<th>建议状态</th><th>复核决定</th><th>举报状态</th><th>处置动作</th><th>时间</th></tr></thead><tbody>';
       (data.reviews || []).forEach(function (item) {
         html += '<tr><td><code>' + esc(item.report_id || item.source_id) + '</code></td>'
+          + '<td><code>' + esc(item.reporter_id || (item.source === 'feedback' ? '不适用（反馈）' : '未提供')) + '</code></td>'
+          + '<td><code>' + esc(item.target_user_id || item.subject_user_id || '未提供') + '</code></td>'
           + '<td>' + esc(item.note || item.summary) + '</td>'
           + '<td>' + esc(item.suggested_action || '—') + '</td>'
           + '<td><span class="badge ' + esc(item.status) + '">' + esc(item.status) + '</span></td>'

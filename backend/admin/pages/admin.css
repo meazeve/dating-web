@@ -76,6 +76,7 @@ tbody tr:hover { background: var(--panel-2); }
 
 form.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+[hidden] { display: none !important; }
 
 input, select, textarea {
   background: var(--bg);
