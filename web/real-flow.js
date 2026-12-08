@@ -1874,6 +1874,29 @@
   /* ---------- 匹配记录 ---------- */
 
   function recordCard(match) {
+    const inProgress = match.inProgress || match.status === 'pending_dialogue' || match.status === 'dialogue_running';
+    if (inProgress) {
+      // 进行中不露对方身份；等本人补充资料时可以直接点进「我的分身 → 对话记录」。
+      const waiting = match.closeReason === 'dialogue_waiting_owner';
+      const title = waiting ? '分身想请你补充资料' : '分身正在沟通';
+      const intent = waiting ? '回复后继续配对' : (MATCH_TEXT[match.status] || '分身对话进行中');
+      const state = waiting ? '去「我的分身 → 对话记录」回话' : '完成后会显示对方资料';
+      const inner = `<div class="record-main">
+        ${peerAvatar(null, 48)}
+        <div class="record-identity">
+          <div class="record-name-line"><strong class="record-name">${esc(title)}</strong></div>
+          <time class="record-time">${esc(fmtWhen(match.createdAt))}</time>
+        </div>
+        ${waiting ? `<span class="record-trailing">${ICON('chevron-right', 16)}</span>` : ''}
+      </div>
+      <div class="record-summary">
+        <span class="record-intent">${esc(intent)}</span>
+        <span class="record-state">${esc(state)}</span>
+      </div>`;
+      return waiting
+        ? `<button type="button" class="record-card" data-go="agent-threads">${inner}</button>`
+        : `<div class="record-card record-card-progress">${inner}</div>`;
+    }
     const peer = match.peer || {};
     return `<button type="button" class="record-card" data-open-match="${esc(match.id)}" data-open-match-target="match-detail">
       <div class="record-main">

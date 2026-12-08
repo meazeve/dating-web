@@ -365,3 +365,92 @@ test('活跃匹配池：只有本周 opt-in 的用户进候选（未 opt-in 的�
   const match = [...repos.state.matches.values()][0];
   assert.deepEqual([match.user_a, match.user_b].sort(), ['f1', 'm1']);
 });
+
+test('缺资料暂停：match 留在 pending_dialogue（reason=waiting_owner），计入 dialoguesPaused', async () => {
+  const pausedDialogue = {
+    async runPair() {
+      return { status: 'paused', rounds: 1, verdict: null, ownerQuestions: [{ topics: ['老家'] }] };
+    }
+  };
+  const { repos, engine } = buildEngine([person('f1', 'female'), person('m1', 'male')], { dialogue: pausedDialogue, requireDialogue: true });
+  const result = await engine.run({ scope: 'all' });
+
+  assert.equal(result.counts.dialoguesPaused, 1);
+  assert.equal(result.counts.dialoguesFailed, 0);
+  assert.equal(result.counts.matchesPublished, 0);
+  const match = [...repos.state.matches.values()][0];
+  assert.equal(match.status, 'pending_dialogue');
+  assert.equal(match.status_reason, 'dialogue_waiting_owner');
+  assert.equal(repos.state.notifications.length, 0);
+});
+
+test('本人回复后续跑：resumePaused 重开对话并按结果发布；非等待状态直接跳过', async () => {
+  let restarted = 0;
+  const dialogue = {
+    async runPair() {
+      return { status: 'paused', rounds: 1, verdict: null };
+    },
+    async restartPair() {
+      restarted += 1;
+      return {
+        status: 'done',
+        rounds: 3,
+        verdict: { score: 0.7, reasons: [{}, {}, {}], summary: '补充后聊成了' },
+        agentConsent: { a: true, b: true, mutual: true }
+      };
+    }
+  };
+  const { repos, engine } = buildEngine([person('f1', 'female'), person('m1', 'male')], { dialogue, requireDialogue: true });
+  await engine.run({ scope: 'all' });
+  const match = [...repos.state.matches.values()][0];
+  assert.equal(match.status, 'pending_dialogue');
+  assert.equal(match.status_reason, 'dialogue_waiting_owner');
+
+  const resumed = await engine.resumePaused({ matchId: match.id });
+  assert.equal(resumed.status, 'published');
+  assert.equal(restarted, 1);
+  const after = repos.state.matches.get(match.id);
+  assert.equal(after.status, 'awaiting_decision');
+  assert.equal(repos.state.notifications.filter(item => item.type === 'decision_needed').length, 2);
+
+  // 已经不在等待状态：幂等跳过，不再重开
+  const again = await engine.resumePaused({ matchId: match.id });
+  assert.equal(again.status, 'skipped');
+  assert.equal(again.reason, 'not_waiting_owner');
+  assert.equal(restarted, 1);
+});
+
+test('declined 一个月冷却：冷却期内不复配，超过一个月重开同一行再配', async () => {
+  const seedDeclined = (repos, closedAt) => {
+    repos.state.matches.set('pair-old', {
+      id: 'pair-old',
+      run_id: null,
+      user_a: 'f1',
+      user_b: 'm1',
+      status: 'declined',
+      score: 0.6,
+      reasons: [],
+      criteria: {},
+      created_at: new Date(NOW.getTime() - 40 * 24 * 3600 * 1000).toISOString(),
+      published_at: null,
+      decision_due_at: null,
+      closed_at: closedAt
+    });
+  };
+
+  const recent = buildEngine([person('f1', 'female'), person('m1', 'male')]);
+  seedDeclined(recent.repos, new Date(NOW.getTime() - 5 * 24 * 3600 * 1000).toISOString());
+  const blocked = await recent.engine.run({ scope: 'all' });
+  assert.equal(blocked.counts.matchesPublished, 0);
+  assert.equal(recent.repos.state.matches.size, 1);
+  assert.equal(recent.repos.state.matches.get('pair-old').status, 'declined');
+
+  const old = buildEngine([person('f1', 'female'), person('m1', 'male')]);
+  seedDeclined(old.repos, new Date(NOW.getTime() - 40 * 24 * 3600 * 1000).toISOString());
+  const reopened = await old.engine.run({ scope: 'all' });
+  assert.equal(reopened.counts.matchesPublished, 1);
+  assert.equal(old.repos.state.matches.size, 1);
+  const after = old.repos.state.matches.get('pair-old');
+  assert.equal(after.status, 'awaiting_decision');
+  assert.equal(old.repos.calls.createMatch, 0);
+});

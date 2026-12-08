@@ -1121,3 +1121,10 @@ test('匹配详情：有配对提问线程时，心动→约会之间露出「�
   assert.match(html, /去回复分身/);
   assert.match(html, /对方问到「老家」/);
 });
+
+test('暂停等资料：matching 视图提示去对话记录，且不算终态', () => {
+  const view = FlowLogic.matchingView({ status: 'waiting_owner', startedAt: '2026-12-08T08:00:00Z' }, null);
+  assert.ok(view);
+  assert.equal(view.terminal, false);
+  assert.match(view.message, /对话记录/);
+});

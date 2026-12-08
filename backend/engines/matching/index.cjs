@@ -17,7 +17,7 @@
  *   - 仓储抛错：run 记录置 `failed` 并写 error（脱敏），异常继续向上抛给 API 层。
  */
 
-const { MATCH_STATUSES, MATCH_TERMINAL_STATUSES, DECISIONS, API_ERRORS, LIMITS, isoWeekKey } = require('../../core/constants.cjs');
+const { MATCH_STATUSES, MATCH_TERMINAL_STATUSES, MATCH_RETRY_COOLDOWN_DAYS, DECISIONS, API_ERRORS, LIMITS, isoWeekKey } = require('../../core/constants.cjs');
 const {
   SKIP_REASON, GATE_RESULT, readConfig, readConfigValue
 } = require('./constants.cjs');
@@ -156,6 +156,7 @@ function createMatchingEngine(options = {}) {
       gatedOut: 0,
       dialoguesStarted: 0,
       dialoguesFailed: 0,
+      dialoguesPaused: 0,
       dialoguesNoConsent: 0,
       matchesPublished: 0
     };
@@ -230,8 +231,8 @@ function createMatchingEngine(options = {}) {
       }
 
       const blockedPairs = await precomputeBlocked(eligible);
-      // 已成对（无论终态与否）的两人不再进贪心：否则会有一人把唯一名额耗在建不出来的配对上，
-      // 表现为「点了开始匹配却什么都没有」。commit 时的 findExistingPair 仍是兜底。
+      // 正在成对 / 冷却期内（一个月）的两人不再进贪心：否则会有一人把唯一名额耗在建不出来的配对上。
+      // 冷却期已过的终态配对允许重开，commit 时的 findExistingPair 是兜底。
       if (typeof repos.matching.listExistingPairKeys === 'function') {
         try {
           for (const key of await repos.matching.listExistingPairKeys({ limit: 1000 })) blockedPairs.add(key);
@@ -319,26 +320,43 @@ function createMatchingEngine(options = {}) {
           existing = await repos.matching.findExistingPair({ userId: pair.userA, candidateId: pair.userB });
         }
         if (existing) {
-          logger.info('matching.pair_exists', { pairKey: pair.pairKey });
-          counts.gatedOut += 1;
-          continue;
+          const existingStatus = existing.status || '';
+          const closedAt = existing.closedAt || existing.closed_at || existing.updatedAt || existing.updated_at || null;
+          const cooldownMs = MATCH_RETRY_COOLDOWN_DAYS * 24 * 3600 * 1000;
+          const retryable = MATCH_TERMINAL_STATUSES.includes(existingStatus)
+            && closedAt
+            && new Date(closedAt).getTime() <= now().getTime() - cooldownMs;
+          if (!retryable || typeof repos.matching.reopenMatch !== 'function') {
+            logger.info('matching.pair_exists', { pairKey: pair.pairKey, status: existingStatus });
+            counts.gatedOut += 1;
+            continue;
+          }
         }
 
-        const created = await repos.matching.createMatch({
-          runId,
-          userA: pair.userA,
-          userB: pair.userB,
-          score: pair.score,
-          reasons: scored.reasons,
-          criteria: {
-            version: 1,
-            gate: { a2b: scored.gates.a2b, b2a: scored.gates.b2a },
-            desires: scored.desires,
-            similarity: { score: scored.similarity.score, contributions: scored.similarity.contributions },
-            profiles: { a: auditSummary(profileA), b: auditSummary(profileB) },
-            dialogue: null
-          }
-        });
+        const criteriaSnapshot = {
+          version: 1,
+          gate: { a2b: scored.gates.a2b, b2a: scored.gates.b2a },
+          desires: scored.desires,
+          similarity: { score: scored.similarity.score, contributions: scored.similarity.contributions },
+          profiles: { a: auditSummary(profileA), b: auditSummary(profileB) },
+          dialogue: null
+        };
+        const created = existing
+          ? await repos.matching.reopenMatch({
+            matchId: existing.id,
+            runId,
+            score: pair.score,
+            reasons: scored.reasons,
+            criteria: criteriaSnapshot
+          })
+          : await repos.matching.createMatch({
+            runId,
+            userA: pair.userA,
+            userB: pair.userB,
+            score: pair.score,
+            reasons: scored.reasons,
+            criteria: criteriaSnapshot
+          });
         const matchId = created && (created.id || created.matchId);
 
         if (!requireDialogue || !dialogue || typeof dialogue.runPair !== 'function') {
@@ -356,31 +374,7 @@ function createMatchingEngine(options = {}) {
           dialogueResult = null;
         }
 
-        if (!dialogueResult || dialogueResult.status !== 'done' || !dialogueResult.verdict) {
-          // 固定行为：留 pending_dialogue，不发布，等重跑重试
-          counts.dialoguesFailed += 1;
-          await repos.matching.updateMatchStatus({
-            matchId,
-            status: MATCH_STATUSES.PENDING_DIALOGUE,
-            reason: dialogueResult && dialogueResult.status ? `dialogue_${dialogueResult.status}` : 'dialogue_failed'
-          });
-          continue;
-        }
-
-        // 双方分身都同意才算真的匹配成功；否则这配对到此为止。
-        // 必须是终态：pending_dialogue 属于「进行中」，会把两人整周锁死在这个看不见的 match 上。
-        if (!mutualConsent(dialogueResult)) {
-          counts.dialoguesNoConsent += 1;
-          await repos.matching.updateMatchStatus({
-            matchId,
-            status: MATCH_STATUSES.DECLINED,
-            reason: 'dialogue_no_mutual_consent'
-          });
-          continue;
-        }
-
-        counts.matchesPublished += 1;
-        await publish({ matchId, ttlHours, profileA, profileB, dialogueResult });
+        await applyDialogueOutcome({ matchId, ttlHours, profileA, profileB, dialogueResult, counts });
       }
 
       const finishedAt = now();
@@ -436,6 +430,102 @@ function createMatchingEngine(options = {}) {
     const consent = (dialogueResult && dialogueResult.agentConsent) ||
       (dialogueResult && dialogueResult.verdict && dialogueResult.verdict.agentConsent) || null;
     return Boolean(consent && consent.mutual === true);
+  }
+
+  /**
+   * 对话结果落地：暂停/失败 → 留在 pending_dialogue；无互相同意 → declined；互相同意 → 发布。
+   * run() 与 resumePaused() 共用同一套判定，避免两条路径口径不一致。
+   */
+  async function applyDialogueOutcome({ matchId, ttlHours, profileA, profileB, dialogueResult, counts, keepWaitingOnFailure = false } = {}) {
+    const bump = (key) => {
+      if (counts && Number.isFinite(counts[key])) counts[key] += 1;
+    };
+    const status = dialogueResult && dialogueResult.status;
+
+    if (status === 'paused') {
+      bump('dialoguesPaused');
+      await repos.matching.updateMatchStatus({
+        matchId,
+        status: MATCH_STATUSES.PENDING_DIALOGUE,
+        reason: 'dialogue_waiting_owner'
+      });
+      return { status: 'waiting_owner', matchId };
+    }
+
+    if (!dialogueResult || status !== 'done' || !dialogueResult.verdict) {
+      bump('dialoguesFailed');
+      await repos.matching.updateMatchStatus({
+        matchId,
+        status: MATCH_STATUSES.PENDING_DIALOGUE,
+        reason: keepWaitingOnFailure
+          ? 'dialogue_waiting_owner'
+          : (status ? `dialogue_${status}` : 'dialogue_failed')
+      });
+      return { status: 'failed', matchId };
+    }
+
+    // 双方分身都同意才算真的匹配成功；否则这配对到此为止。
+    if (!mutualConsent(dialogueResult)) {
+      bump('dialoguesNoConsent');
+      await repos.matching.updateMatchStatus({
+        matchId,
+        status: MATCH_STATUSES.DECLINED,
+        reason: 'dialogue_no_mutual_consent'
+      });
+      return { status: 'declined', matchId };
+    }
+
+    bump('matchesPublished');
+    await publish({ matchId, ttlHours, profileA, profileB, dialogueResult });
+    return { status: 'published', matchId };
+  }
+
+  async function loadProfileFor(userId) {
+    if (!repos.profiles || typeof repos.profiles.getOwn !== 'function') return null;
+    const raw = await repos.profiles.getOwn(userId);
+    return raw ? toProfile(raw, { now: now() }) : null;
+  }
+
+  /**
+   * 暂停后续跑：本人在「我的分身 → 对话记录」回复（含「这点不回答」）后调用。
+   * 只处理停在 dialogue_waiting_owner 的配对；重开一场对话，按新结果发布/结束/再暂停。
+   */
+  async function resumePaused({ matchId, requestId = null } = {}) {
+    if (!repos || !repos.matching) throw engineError('VALIDATION_ERROR', 'repositories not configured');
+    if (!matchId) throw engineError('VALIDATION_ERROR', 'matchId is required');
+    if (!dialogue || typeof dialogue.restartPair !== 'function') {
+      throw engineError('NOT_IMPLEMENTED', 'dialogue restart unavailable');
+    }
+    const match = await repos.matching.getMatch(matchId);
+    if (!match) throw engineError('NOT_FOUND', 'match not found');
+    const status = match.status;
+    const reason = match.closeReason || match.close_reason || match.status_reason || null;
+    if (status !== MATCH_STATUSES.PENDING_DIALOGUE || reason !== 'dialogue_waiting_owner') {
+      return { status: 'skipped', reason: 'not_waiting_owner', matchId };
+    }
+    const userA = match.user_a || match.userA;
+    const userB = match.user_b || match.userB;
+    const profileA = await loadProfileFor(userA);
+    const profileB = await loadProfileFor(userB);
+    const ttlHours = Number((readConfigValue(config, 'decision.ttl_hours', { hours: LIMITS.DECISION_TTL_HOURS }) || {}).hours)
+      || LIMITS.DECISION_TTL_HOURS;
+
+    let dialogueResult = null;
+    try {
+      dialogueResult = await dialogue.restartPair({ matchId, requestId });
+    } catch (error) {
+      logger.warn('matching.resume_dialogue_error', { code: error && error.code });
+      dialogueResult = null;
+    }
+
+    return applyDialogueOutcome({
+      matchId,
+      ttlHours,
+      profileA: profileA || { userId: userA },
+      profileB: profileB || { userId: userB },
+      dialogueResult,
+      keepWaitingOnFailure: true
+    });
   }
 
   async function assertParticipant(match, userId, viewerRole) {
@@ -934,6 +1024,7 @@ function createMatchingEngine(options = {}) {
       gatedOut: skipped.length,
       dialoguesStarted: 0,
       dialoguesFailed: 0,
+      dialoguesPaused: 0,
       dialoguesNoConsent: 0,
       matchesPublished: 0,
       matchesPlanned: finalPairs.length
@@ -989,8 +1080,10 @@ function createMatchingEngine(options = {}) {
         }
       }
 
+      const dialoguePaused = Boolean(dialogueResult && dialogueResult.status === 'paused');
       const dialogueDone = dialogueResult && dialogueResult.status === 'done' && dialogueResult.verdict;
-      if (canRun && !dialogueDone) counts.dialoguesFailed += 1;
+      if (canRun && dialoguePaused) counts.dialoguesPaused += 1;
+      else if (canRun && !dialogueDone) counts.dialoguesFailed += 1;
       const noConsent = dialogueDone && !mutualConsent(dialogueResult);
       if (noConsent) counts.dialoguesNoConsent += 1;
       const status = (dialogueDone && !noConsent) || (!canRun && !requireDialogue)
@@ -1000,7 +1093,7 @@ function createMatchingEngine(options = {}) {
           : MATCH_STATUSES.PENDING_DIALOGUE;
       const decisionDueAt = new Date(atDate.getTime() + ttlHours * 3600 * 1000).toISOString();
       const reason = status === MATCH_STATUSES.PENDING_DIALOGUE
-        ? 'dialogue_pending'
+        ? (dialoguePaused ? 'dialogue_waiting_owner' : 'dialogue_pending')
         : noConsent ? 'dialogue_no_mutual_consent' : null;
 
       if (!dryRun && repos && typeof repos.matching.updateMatchStatus === 'function' && created) {
@@ -1059,6 +1152,7 @@ function createMatchingEngine(options = {}) {
   return Object.freeze({
     run,
     runBatch,
+    resumePaused,
     buildCandidates,
     scorePair: scorePairPublic,
     getCurrent,

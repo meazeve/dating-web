@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const kb = require('../kb.cjs');
-const { buildPlan, validatePlan, applyPlanSuggestion, planRounds, selectCriteria } = require('../plan.cjs');
+const { buildPlan, validatePlan, applyPlanSuggestion, planRounds, selectCriteria, alreadyAnswered, isDialogueProbe } = require('../plan.cjs');
 const { toProfile } = require('../../matching/profile.cjs');
 const { makeProfile } = require('../../matching/testing/fake-repositories.cjs');
 
@@ -90,4 +90,28 @@ test('plan 建议：LLM 给的 ID 不在 kb 内时原样退回', () => {
   assert.deepEqual(changed.criteria.map(item => item.id), ['C02', 'C04', 'C09']);
   assert.equal(changed.sides.a.criteria.length, 3);
   assert.equal(validatePlan(changed).ok, true);
+});
+
+test('后台核验类判据（不做对话探测/不直接问/由 L0 计算）永不进对话计划', () => {
+  for (const id of ['C05', 'C08', 'C20']) {
+    assert.equal(isDialogueProbe(kb.getCriterion(id)), false, id);
+  }
+  const chosen = selectCriteria({ a: A, b: B });
+  assert.ok(!chosen.some(item => ['C05', 'C08', 'C20'].includes(item.id)));
+
+  // LLM 想把这些塞回来也不行：直接过滤，剩下不足 3 条就整体放弃建议。
+  const plan = buildPlan({ a: A, b: B });
+  const rejected = applyPlanSuggestion(plan, ['C05', 'C08', 'C20'], { a: A, b: B });
+  assert.deepEqual(rejected.criteria.map(item => item.id), plan.criteria.map(item => item.id));
+
+  const mixed = applyPlanSuggestion(plan, ['C02', 'C05', 'C09'], { a: A, b: B });
+  assert.deepEqual(mixed.criteria.map(item => item.id), plan.criteria.map(item => item.id));
+});
+
+test('plan：双方都是「还没想好」的婚育不算缺口，不再占对话轮次', () => {
+  const undecidedA = P({ userId: 'a', fields: { gender: 'female', gender_preference: ['male'], city: '上海', wants_kids: 'undecided' } });
+  const undecidedB = P({ userId: 'b', fields: { gender: 'male', gender_preference: ['female'], city: '上海', wants_kids: 'undecided' } });
+  assert.equal(alreadyAnswered(kb.getCriterion('C01'), undecidedA, undecidedB), true);
+  const chosen = selectCriteria({ a: undecidedA, b: undecidedB });
+  assert.ok(!chosen.some(item => item.id === 'C01'));
 });

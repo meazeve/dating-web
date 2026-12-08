@@ -1308,6 +1308,48 @@ function createSupabaseRepositories(deps) {
       return map.match(await getMatchRow(matchId));
     },
 
+    /**
+     * 终态配对重开：同一对用户再来一轮（旧对话、旧表态一并清掉）。
+     * 只有 declined/expired/cancelled/completed 这类终态可以重开；进行中的一律拒绝。
+     */
+    async reopenMatch({ matchId, runId, score, reasons, criteria } = {}) {
+      requireUuid(matchId, 'matchId');
+      const current = await getMatchRow(matchId);
+      if (!current) throw repoError('NOT_FOUND', '匹配不存在', { matchId });
+      if (!constants.MATCH_TERMINAL_STATUSES.includes(current.status)) {
+        throw repoError('CONFLICT', '匹配尚未结束，不能重开', { matchId, status: current.status });
+      }
+      let normalizedScore = null;
+      if (score !== undefined && score !== null) {
+        const n = Number(score);
+        if (!Number.isFinite(n) || n < 0 || n > 100) {
+          throw repoError('VALIDATION_ERROR', 'score 必须在 0-100', { field: 'score' });
+        }
+        normalizedScore = n;
+      }
+      // 旧会话/旧表态属于上一轮，重开即作废（消息随会话级联删除）。
+      await rest('DELETE', '/mvp_dialogue_session', {
+        query: { match_id: `eq.${matchId}`, select: 'id' }, prefer: 'return=minimal'
+      });
+      await rest('DELETE', '/mvp_match_decision', {
+        query: { match_id: `eq.${matchId}`, select: 'id' }, prefer: 'return=minimal'
+      });
+      const row = await patchOne('mvp_match', { id: `eq.${matchId}` }, {
+        run_id: optionalUuid(runId, 'runId'),
+        status: constants.MATCH_STATUSES.PENDING_DIALOGUE,
+        score: normalizedScore,
+        reasons: Array.isArray(reasons) ? reasons : [],
+        criteria: isPlainObject(criteria) ? criteria : {},
+        close_reason: null,
+        published_at: null,
+        closed_at: null,
+        decision_due_at: null
+      });
+      if (!row) throw repoError('NOT_FOUND', '匹配不存在', { matchId });
+      await audit.write({ action: 'match.reopen', targetType: 'match', targetId: matchId, meta: { userA: row.user_a, userB: row.user_b } });
+      return map.match(row);
+    },
+
     async listMatches({ userId, status, limit, cursor } = {}) {
       requireUuid(userId, 'userId');
       const statuses = status === undefined || status === null || status === ''
@@ -1335,15 +1377,19 @@ function createSupabaseRepositories(deps) {
       return map.match(row);
     },
 
-    // 贪心之前先排除「已成对」的两人，避免把唯一名额耗在建不出来的配对上。
-    // 只取最近 1000 条：漏掉的旧对在 commit 时仍会被 findExistingPair 兜住，不会重复建 match。
+    // 贪心之前先排除「正在成对 / 冷却期内」的两人，避免把唯一名额耗在建不出来的配对上。
+    // 终态（declined 等）过了一个月冷却期就允许再配（重开会清掉旧会话）。
+    // 漏掉的旧对在 commit 时仍会被 findExistingPair 兜住。
     async listExistingPairKeys({ limit } = {}) {
       const size = Math.min(Math.max(Number(limit) || 1000, 1), 1000);
+      const cutoffMs = now().getTime() - constants.MATCH_RETRY_COOLDOWN_DAYS * 24 * 3600 * 1000;
       const rows = await rest('GET', '/mvp_match', {
-        query: { select: 'user_a,user_b', order: 'created_at.desc', limit: size }
+        query: { select: 'user_a,user_b,status,closed_at', order: 'created_at.desc', limit: size }
       });
       return (rows || [])
         .filter(row => row && row.user_a && row.user_b)
+        .filter(row => constants.MATCH_ACTIVE_STATUSES.includes(row.status)
+          || !row.closed_at || new Date(row.closed_at).getTime() > cutoffMs)
         .map(row => (row.user_a < row.user_b ? `${row.user_a}|${row.user_b}` : `${row.user_b}|${row.user_a}`));
     },
 
@@ -1552,7 +1598,7 @@ function createSupabaseRepositories(deps) {
 
     async finishSession({ matchId, status, rounds, verdict } = {}) {
       requireUuid(matchId, 'matchId');
-      requireOneOf(status, ['done', 'failed'], 'status');
+      requireOneOf(status, ['done', 'failed', 'paused'], 'status');
       if (rounds !== undefined && rounds !== null) requireInt(rounds, 'rounds', { min: 0, max: 20 });
       const row = await patchOne('mvp_dialogue_session', { match_id: `eq.${matchId}` }, {
         status,
@@ -1562,6 +1608,16 @@ function createSupabaseRepositories(deps) {
       });
       if (!row) throw repoError('NOT_FOUND', '对话会话不存在', { matchId });
       return map.dialogueSession(row);
+    },
+
+    /* 暂停后续跑用：整场删掉重开，消息随外键级联删除。 */
+    async deleteSessionsForMatch(matchId) {
+      requireUuid(matchId, 'matchId');
+      const rows = await rest('DELETE', '/mvp_dialogue_session', {
+        query: { match_id: `eq.${matchId}`, select: 'id' },
+        prefer: 'return=representation'
+      });
+      return { removed: Array.isArray(rows) ? rows.length : 0 };
     }
   };
 

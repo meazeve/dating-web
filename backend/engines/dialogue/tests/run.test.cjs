@@ -281,7 +281,7 @@ test('投影安全：dialogue_plan 里的画像不含出生日期/性别', async
   assert.ok(!/birth_date|birthDate|gender_preference|"gender"/.test(serialized));
 });
 
-test('缺资料回问：分身承认没资料不编造，并给本人留一条幂等提问线程', async () => {
+test('缺资料回问：分身不编造，黑箱对话当场暂停并给本人留幂等提问线程', async () => {
   const threads = new Map();
   const threadMessages = [];
   let seq = 0;
@@ -295,7 +295,7 @@ test('缺资料回问：分身承认没资料不编造，并给本人留一条�
     },
     async createThread({ userId, matchId = null, origin, title }) {
       seq += 1;
-      const row = { id: `thread-${seq}`, userId, matchId, origin, title, status: 'open' };
+      const row = { id: `thread-${seq}`, userId, matchId, origin, title, status: 'open', hasOwnerReply: false };
       threads.set(row.id, row);
       return row;
     },
@@ -309,9 +309,11 @@ test('缺资料回问：分身承认没资料不编造，并给本人留一条�
   const { engine, repos: used } = buildEngine({ mode: 'missing_info', repositories: repos });
   const result = await engine.runPair({ matchId: 'match-1' });
 
-  assert.equal(result.status, 'done');
-  assert.deepEqual(result.verdict.meta.ownerQuestions.a, ['老家', '过去的感情经历']);
-  assert.deepEqual(result.verdict.meta.ownerQuestions.b, ['老家']);
+  // 缺资料 → 第一轮就中断，不继续黑箱对话，也不伪造 verdict
+  assert.equal(result.status, 'paused');
+  assert.equal(result.rounds, 1);
+  assert.equal(result.verdict, null);
+  assert.deepEqual(result.ownerQuestions.map(item => item.topics), [['老家', '过去的感情经历'], ['老家']]);
 
   assert.equal(threads.size, 2);
   const forA = [...threads.values()].find(row => row.userId === 'u-a');
@@ -324,16 +326,28 @@ test('缺资料回问：分身承认没资料不编造，并给本人留一条�
   const messageA = threadMessages.find(row => row.threadId === forA.id);
   assert.equal(messageA.role, 'agent');
   assert.deepEqual(messageA.meta.topics, ['老家', '过去的感情经历']);
-  assert.match(messageA.content, /对方问到「老家」「过去的感情经历」/);
+  assert.match(messageA.content, /「老家」「过去的感情经历」/);
   assert.match(messageA.content, /没敢替你编/);
+  assert.match(messageA.content, /这点不回答/);
 
-  // 外层话术承认没提过，不补细节
+  // 外层话术承认没提过，不补细节；只聊了第一轮
   const session = await used.dialogue.getSession('match-1');
+  assert.equal(session.status, 'paused');
   const rows = await used.dialogue.listMessages({ sessionId: session.id });
+  assert.equal(rows.length, 2);
   assert.ok(rows.some(item => /还没跟你提过/.test(item.content)));
 
-  // 同一 match 重复运行不再建线程
-  await engine.runPair({ matchId: 'match-1' });
+  // 本人还没回话：再跑仍暂停，线程与提问消息保持幂等
+  const again = await engine.runPair({ matchId: 'match-1' });
+  assert.equal(again.status, 'paused');
   assert.equal(threads.size, 2);
+  assert.equal(threadMessages.length, 2);
+
+  // 本人回复后（hasOwnerReply）重启：不再因缺资料暂停，正常走完
+  forA.hasOwnerReply = true;
+  forB.hasOwnerReply = true;
+  const resumed = await engine.restartPair({ matchId: 'match-1' });
+  assert.equal(resumed.status, 'done');
+  assert.equal(resumed.rounds, 3);
   assert.equal(threadMessages.length, 2);
 });

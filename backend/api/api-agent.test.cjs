@@ -307,3 +307,46 @@ test('对话记录：资料收集详情按 owner/agent 映射，越权 404', asy
     assert.equal(forbidden.status, 404);
   });
 });
+
+test('暂停等资料的配对：本人回话后后台触发匹配引擎续跑', async () => {
+  const resumed = [];
+  const engines = {
+    matching: {
+      async resumePaused({ matchId }) {
+        resumed.push(matchId);
+        return { status: 'published', matchId };
+      }
+    }
+  };
+  await withApi({ engines }, async api => {
+    await seedUsers(api.repos, [USER_A, USER_B]);
+    await grantCoreConsents(api, USER_A);
+    const match = await api.repos.matching.createMatch({
+      userA: USER_A, userB: USER_B, score: 60, reasons: [], criteria: {}
+    });
+    await api.repos.matching.updateMatchStatus({
+      matchId: match.id,
+      status: 'pending_dialogue',
+      reason: 'dialogue_waiting_owner'
+    });
+    const thread = await api.repos.agent.createThread({
+      userId: USER_A, matchId: match.id, origin: 'match', title: '和对方匹配时，分身想问你'
+    });
+    await api.repos.agent.appendThreadMessage({
+      userId: USER_A, threadId: thread.id, role: 'agent', content: '对方问到老家，方便说说吗？', meta: { topics: ['老家'] }
+    });
+
+    const replied = await api.request('POST', '/api/agent/threads/' + thread.id + '/messages', {
+      user: USER_A,
+      body: { content: '这点不回答' }
+    });
+    assert.equal(replied.status, 200);
+
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(resumed, [match.id]);
+
+    // 拒答同样进入记忆，供下次对话遵守
+    const memories = await api.request('GET', '/api/agent/memories', { user: USER_A });
+    assert.ok(memories.body.data.items.some(item => /这点不回答/.test(item.text)));
+  });
+});

@@ -9,7 +9,7 @@
  */
 
 const { randomUUID } = require('node:crypto');
-const { MATCH_STATUSES, MATCH_ACTIVE_STATUSES } = require('../../../core/constants.cjs');
+const { MATCH_STATUSES, MATCH_ACTIVE_STATUSES, MATCH_TERMINAL_STATUSES, MATCH_RETRY_COOLDOWN_DAYS } = require('../../../core/constants.cjs');
 
 function clone(value) {
   return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
@@ -132,6 +132,34 @@ function createFakeRepositories(seed = {}) {
         const match = matches.get(matchId);
         return match ? clone(match) : null;
       },
+      async reopenMatch({ matchId, runId, score, reasons, criteria }) {
+        const match = matches.get(matchId);
+        if (!match) throw new Error('match not found');
+        if (!MATCH_TERMINAL_STATUSES.includes(match.status)) throw new Error('match is not terminal');
+        const session = sessions.get(matchId);
+        if (session) {
+          for (let i = messages.length - 1; i >= 0; i -= 1) {
+            if (messages[i].session_id === session.id) messages.splice(i, 1);
+          }
+          sessions.delete(matchId);
+        }
+        for (let i = decisions.length - 1; i >= 0; i -= 1) {
+          if (decisions[i].match_id === matchId) decisions.splice(i, 1);
+        }
+        Object.assign(match, {
+          run_id: runId,
+          status: MATCH_STATUSES.PENDING_DIALOGUE,
+          score,
+          reasons: clone(reasons),
+          criteria: clone(criteria),
+          published_at: null,
+          decision_due_at: null,
+          closed_at: null,
+          status_reason: null
+        });
+        matches.set(matchId, match);
+        return { ...match };
+      },
       async listMatches({ userId, status, limit, cursor }) {
         const items = [...matches.values()]
           .filter(match => match.user_a === userId || match.user_b === userId)
@@ -151,8 +179,11 @@ function createFakeRepositories(seed = {}) {
         return active.length ? clone(active[0]) : null;
       },
       async listExistingPairKeys() {
+        const cutoff = clock.now().getTime() - MATCH_RETRY_COOLDOWN_DAYS * 24 * 3600 * 1000;
         return [...matches.values()]
           .filter(match => match.user_a && match.user_b)
+          .filter(match => MATCH_ACTIVE_STATUSES.includes(match.status)
+            || !match.closed_at || new Date(match.closed_at).getTime() > cutoff)
           .map(match => (match.user_a < match.user_b ? `${match.user_a}|${match.user_b}` : `${match.user_b}|${match.user_a}`));
       },
       async listStaleDialogueMatches({ at, hours = 24 } = {}) {
@@ -172,6 +203,7 @@ function createFakeRepositories(seed = {}) {
         if (status === MATCH_STATUSES.AWAITING_DECISION && !match.published_at) {
           match.published_at = clock.now().toISOString();
         }
+        if (MATCH_TERMINAL_STATUSES.includes(status)) match.closed_at = clock.now().toISOString();
         return { ...match };
       },
       async listExpiredMatches(now) {
@@ -244,6 +276,15 @@ function createFakeRepositories(seed = {}) {
         session.verdict = clone(verdict);
         session.ended_at = clock.now().toISOString();
         return clone(session);
+      },
+      async deleteSessionsForMatch(matchId) {
+        const session = sessions.get(matchId);
+        if (!session) return { removed: 0 };
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          if (messages[i].session_id === session.id) messages.splice(i, 1);
+        }
+        sessions.delete(matchId);
+        return { removed: 1 };
       }
     },
     safety: {

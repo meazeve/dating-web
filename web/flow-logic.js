@@ -178,13 +178,14 @@
   function matchingView(matching, attempt) {
     var messages = {
       running: '分身正在沟通，请稍候',
+      waiting_owner: '分身想问你几个问题，去「我的分身 → 对话记录」回复后继续',
       completed_without_recommendation: '本轮沟通已结束，暂未形成见面建议',
       no_candidate: '暂无合适候选，请稍后再试',
       failed: '本轮匹配未能完成，请稍后重试',
       published: '已生成见面建议，请查看匹配结果'
     };
     if (!matching || !Object.prototype.hasOwnProperty.call(messages, matching.status)) return null;
-    var terminal = matching.status !== 'running';
+    var terminal = matching.status !== 'running' && matching.status !== 'waiting_owner';
     if (attempt && terminal) {
       var accepted = Date.parse(attempt.acceptedAt);
       var started = Date.parse(matching.startedAt);

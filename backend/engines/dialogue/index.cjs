@@ -459,6 +459,19 @@ function createDialogueEngine(options = {}) {
     }
   }
 
+  /** 本人是否已在「我的分身 → 对话记录」里回了话（同一 match 的回问线程）。 */
+  async function ownerHasAnswered(matchId, userId) {
+    const agentRepo = repos.agent;
+    if (!agentRepo || typeof agentRepo.findThreadByMatch !== 'function') return false;
+    try {
+      const thread = await agentRepo.findThreadByMatch({ userId, matchId });
+      return Boolean(thread && thread.hasOwnerReply);
+    } catch (error) {
+      logger.warn('dialogue.owner_thread_check_failed', { matchId, code: error && error.code });
+      return false;
+    }
+  }
+
   /**
    * 配对中分身缺本人资料 → 给本人留一条提问线程（「我的分身 → 对话记录」）。
    * 同匹配幂等；任何失败只记日志，不影响对话主链路。
@@ -482,7 +495,8 @@ function createDialogueEngine(options = {}) {
         origin: 'match',
         title: `和${peer}匹配时，分身想问你`
       });
-      const content = `刚才和${peer}的分身聊到时，对方问到「${list.join('」「')}」，这些我这边没有你的真实信息，没敢替你编。方便跟我说说吗？`;
+      const content = `刚才和${peer}的分身聊到「${list.join('」「')}」，对方问得挺具体。可你之前没跟我提过这块，我没敢替你编。`
+        + '直接跟我说你的真实想法就行；如果一个字都不想提，就回我「这点不回答」，我按你的意思处理。';
       await agentRepo.appendThreadMessage({
         userId,
         threadId: thread.id,
@@ -584,7 +598,10 @@ function createDialogueEngine(options = {}) {
       if (outcome.ok) budget.add(estimateTokens(request, outcome.value));
       const parsed = outcome.ok ? parseJson(outcome.value) : null;
       if (parsed && Array.isArray(parsed.criteria)) {
-        plan = applyPlanSuggestion(plan, parsed.criteria.map(item => item && item.id).filter(Boolean));
+        plan = applyPlanSuggestion(plan, parsed.criteria.map(item => item && item.id).filter(Boolean), {
+          a: profileA,
+          b: profileB
+        });
       }
     }
 
@@ -774,6 +791,41 @@ function createDialogueEngine(options = {}) {
 
       roundRecords.push(record);
 
+      // 缺本人资料 → 黑箱对话当场中断：先回问本人，拿到答复（包括「这点不回答」）再续。
+      // 已经在「我的分身 → 对话记录」里回过话的一侧不再暂停，避免同一场反复卡住。
+      const pendingOwners = [];
+      if (missingA.length && !(await ownerHasAnswered(matchId, userA))) {
+        pendingOwners.push({ userId: userA, peerName: profileB.displayName, topics: missingA.slice() });
+      }
+      if (missingB.length && !(await ownerHasAnswered(matchId, userB))) {
+        pendingOwners.push({ userId: userB, peerName: profileA.displayName, topics: missingB.slice() });
+      }
+      if (pendingOwners.length) {
+        await repos.dialogue.finishSession({
+          matchId,
+          status: SESSION_STATUS.PAUSED,
+          rounds: roundRecords.length,
+          verdict: null
+        });
+        for (const item of pendingOwners) {
+          await enqueueOwnerQuestions({ matchId, userId: item.userId, peerName: item.peerName, topics: item.topics });
+        }
+        logger.info('dialogue.paused_waiting_owner', {
+          matchId,
+          round: roundRecords.length,
+          owners: pendingOwners.map(item => (item.userId === userA ? 'a' : 'b')).join(',')
+        });
+        return {
+          status: RUN_STATUS.PAUSED,
+          rounds: roundRecords.length,
+          verdict: null,
+          summary: null,
+          ownerQuestions: pendingOwners.map(item => ({ topics: item.topics })),
+          tokens: budget.snapshot(),
+          interventions: interventions.map(item => ({ ...item }))
+        };
+      }
+
       // 红娘静默监测：只在循环/低密度/重复三次/试探过多时给分身内部提示。
       // 不发言、不写对话记录；guidance 只注入后续轮次。
       const issue = detectDialogueIssue({ rounds: roundRecords, criteria, interventions });
@@ -953,6 +1005,22 @@ function createDialogueEngine(options = {}) {
       degraded: verdictSource !== 'llm',
       agentConsent: { a: consentA === true, b: consentB === true, mutual: mutualConsent }
     };
+  }
+
+  /**
+   * 暂停后续跑：清掉本次暂停留下的会话与消息，重新开一场。
+   * 本人的补充/拒答已经写进记忆，下一场会被 loadOwnerContext 带进去。
+   */
+  async function restartPair({ matchId, requestId } = {}) {
+    requireRepos('restartPair');
+    if (!matchId) throw new Error('matchId is required');
+    if (typeof repos.dialogue.deleteSessionsForMatch !== 'function') {
+      const error = new Error('dialogue repository does not support restart');
+      error.code = 'NOT_IMPLEMENTED';
+      throw error;
+    }
+    await repos.dialogue.deleteSessionsForMatch(matchId);
+    return runPair({ matchId, requestId });
   }
 
   /**
@@ -1420,6 +1488,7 @@ function createDialogueEngine(options = {}) {
     run,
     planCriteria,
     runPair,
+    restartPair,
     getTranscript,
     evaluate,
     _internals: Object.freeze({ maxRounds, minRounds, tokenBudget, roundTimeoutMs, maxInterventions })

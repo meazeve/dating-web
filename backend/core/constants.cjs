@@ -242,6 +242,9 @@ const MATCH_ACTIVE_STATUSES = Object.freeze([
   MATCH_STATUSES.MUTUAL_YES
 ]);
 
+// 终态（declined 等）配对一个月后可再配一次：同一对不做永久排除。
+const MATCH_RETRY_COOLDOWN_DAYS = 30;
+
 const DECISIONS = Object.freeze(['accept', 'decline']);
 
 const DECISION_STATES = Object.freeze(['pending', 'accept', 'decline', 'expired']);
@@ -606,6 +609,7 @@ module.exports = Object.freeze({
   MATCH_STATUS_LIST,
   MATCH_TERMINAL_STATUSES,
   MATCH_ACTIVE_STATUSES,
+  MATCH_RETRY_COOLDOWN_DAYS,
   DECISIONS,
   DECISION_STATES,
   DATE_STATUSES,

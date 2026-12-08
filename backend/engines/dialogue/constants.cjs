@@ -22,9 +22,13 @@ const PENDING_CONTRACT = Object.freeze([
   'DECISION_USE'
 ]);
 
-/** runPair 的返回状态（不是 session.status，session 只认 pending/running/done/failed）。 */
+/**
+ * runPair 的返回状态（不是 session.status）。
+ * paused：分身缺本人资料，黑箱对话暂时中断，回问本人后再续跑。
+ */
 const RUN_STATUS = Object.freeze({
   DONE: 'done',
+  PAUSED: 'paused',
   FAILED: 'failed',
   TIMEOUT: 'timeout',
   BUDGET_EXCEEDED: 'budget_exceeded',
@@ -34,6 +38,7 @@ const RUN_STATUS = Object.freeze({
 const SESSION_STATUS = Object.freeze({
   PENDING: 'pending',
   RUNNING: 'running',
+  PAUSED: 'paused',
   DONE: 'done',
   FAILED: 'failed'
 });

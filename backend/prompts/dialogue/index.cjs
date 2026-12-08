@@ -10,7 +10,7 @@
 
 const criteriaPlan = require('./criteria-plan.v1.cjs');
 const agentTurn = require('./agent-turn.v2.cjs');
-const innerJudge = require('./inner-judge.v3.cjs');
+const innerJudge = require('./inner-judge.v4.cjs');
 const outerExpress = require('./outer-express.v2.cjs');
 const moderator = require('./moderator.v1.cjs');
 const coach = require('./coach.v1.cjs');

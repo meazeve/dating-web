@@ -312,9 +312,25 @@ async function getCurrent(ctx) {
     ? await ctx.repos.matching.getLatestRunForUser(ctx.userId)
     : null;
   const published = Boolean(match && isPublished(match));
+  let matching = matchingStatus(run, published);
+  // 进行中的配对不展示对方身份，但要让本人知道「还在聊 / 在等你补充资料」。
+  if (match && !published) {
+    const status = pick(match, 'status');
+    if (status === MATCH_STATUSES.PENDING_DIALOGUE || status === MATCH_STATUSES.DIALOGUE_RUNNING) {
+      const waitingOwner = pick(match, 'closeReason', 'close_reason') === 'dialogue_waiting_owner';
+      matching = {
+        status: waitingOwner ? 'waiting_owner' : 'running',
+        message: waitingOwner
+          ? '分身想问你几个问题，去「我的分身 → 对话记录」回复后继续'
+          : '分身正在沟通，请稍候',
+        startedAt: pick(match, 'createdAt', 'created_at') || null,
+        finishedAt: null
+      };
+    }
+  }
   return {
     match: published ? await buildMatchSummary({ repos: ctx.repos, match, viewerId: ctx.userId }) : null,
-    matching: matchingStatus(run, published)
+    matching
   };
 }
 
@@ -329,8 +345,32 @@ async function listMatches(ctx) {
   const privileged = ['admin', 'ops'].includes(ctx.role);
   const items = [];
   for (const match of result.items || []) {
-    if (!privileged && (!isPublished(match) || !pick(match, 'publishedAt', 'published_at'))) continue;
-    items.push(await buildMatchSummary({ repos: ctx.repos, match, viewerId: ctx.userId }));
+    if (privileged) {
+      items.push(await buildMatchSummary({ repos: ctx.repos, match, viewerId: ctx.userId }));
+      continue;
+    }
+    if (isPublished(match) && pick(match, 'publishedAt', 'published_at')) {
+      items.push(await buildMatchSummary({ repos: ctx.repos, match, viewerId: ctx.userId }));
+      continue;
+    }
+    // 进行中（含暂停等本人补充资料）：只露状态，不露对方与对话内容。
+    const matchStatus = pick(match, 'status');
+    if (matchStatus !== MATCH_STATUSES.PENDING_DIALOGUE && matchStatus !== MATCH_STATUSES.DIALOGUE_RUNNING) continue;
+    items.push({
+      id: match.id,
+      status: matchStatus,
+      createdAt: pick(match, 'createdAt', 'created_at') || null,
+      publishedAt: null,
+      closeReason: pick(match, 'closeReason', 'close_reason') || null,
+      peer: null,
+      myDecision: 'pending',
+      peerDecision: null,
+      score: null,
+      reasons: [],
+      dialogue: null,
+      date: null,
+      inProgress: true
+    });
   }
   return { items, nextCursor: result.nextCursor || null };
 }

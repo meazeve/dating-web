@@ -185,8 +185,10 @@ async function replyThread(ctx) {
 
   // 回应自动进入分身记忆：下一次配对即可参考；记忆失败不影响回复本身。
   let memory = null;
+  let thread = null;
   try {
     const detail = await agent.getThread({ userId: ctx.userId, threadId });
+    thread = detail.thread || null;
     const lastAgent = [...(detail.messages || [])].reverse()
       .find((item) => item.role === 'agent' && item.meta && Array.isArray(item.meta.topics) && item.meta.topics.length);
     const topic = lastAgent ? String(lastAgent.meta.topics[0]).slice(0, 40) : '';
@@ -195,7 +197,32 @@ async function replyThread(ctx) {
   } catch (error) {
     ctx.logger && ctx.logger.warn && ctx.logger.warn('agent.thread_memory_failed', { code: error && error.code });
   }
+
+  // 因缺资料暂停的配对：本人回话（含「这点不回答」）即续跑黑箱对话，后台执行不挡回复。
+  scheduleResume(ctx, thread);
   return { message, memory };
+}
+
+const resumeInFlight = new Set();
+
+function scheduleResume(ctx, thread) {
+  const matching = ctx.engines && ctx.engines.matching;
+  if (!matching || typeof matching.resumePaused !== 'function') return;
+  const matchId = thread && thread.matchId;
+  if (!matchId) return;
+  if (thread.origin && thread.origin !== 'match') return;
+  if (resumeInFlight.has(matchId)) return;
+  resumeInFlight.add(matchId);
+  setImmediate(() => {
+    Promise.resolve()
+      .then(() => matching.resumePaused({ matchId }))
+      .catch((error) => {
+        ctx.logger && ctx.logger.warn && ctx.logger.warn('agent.resume_paused_failed', {
+          matchId, code: error && error.code
+        });
+      })
+      .finally(() => resumeInFlight.delete(matchId));
+  });
 }
 
 async function closeThread(ctx) {

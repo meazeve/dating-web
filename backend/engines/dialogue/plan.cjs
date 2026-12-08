@@ -39,16 +39,34 @@ function alreadyAnswered(criterion, a, b) {
   return false;
 }
 
+/**
+ * 判据能否放进分身对话：依赖实名/举报/地理后台核验的判据（probe 明确标注
+ * 「不做对话探测 / 不直接问 / 由 L0 计算」）不占轮次，否则会永远 unknown 并卡死同意。
+ */
+const NON_PROBE_PATTERN = /不做对话探测|不直接问|由 L0 地理计算/;
+
+function isDialogueProbe(criterion) {
+  return !NON_PROBE_PATTERN.test(String(criterion && criterion.probe || ''));
+}
+
+function eligibleCriterion(criterion, a, b) {
+  return isDialogueProbe(criterion) && !alreadyAnswered(criterion, a, b);
+}
+
 function selectCriteria({ a, b, config }) {
   const { max } = clampCriteriaCount(config);
   // 规则真源在 backend/matching/criteria.cjs：gate ≤ 2、weight 降序、总数 ≤ max。
-  const candidates = kb.orderedCriteria().filter(criterion => !alreadyAnswered(criterion, a, b));
+  const candidates = kb.orderedCriteria().filter(criterion => eligibleCriterion(criterion, a, b));
   const picked = pickCriteria(a, b, [], max, { candidates });
   const chosen = Array.isArray(picked) ? picked.slice() : [];
   // 兜底：极端情况下（全部被判为已回答 / 候选不足）补到 3 条下限，仍然保持 gate ≤ 2。
+  // 已由结构化资料回答的判据放最后；后台核验类判据永不补进对话。
   if (chosen.length < 3) {
     let gateCount = chosen.filter(item => item.type === 'gate').length;
-    for (const criterion of kb.orderedCriteria()) {
+    const pool = kb.orderedCriteria()
+      .filter(isDialogueProbe)
+      .sort((x, y) => Number(eligibleCriterion(y, a, b)) - Number(eligibleCriterion(x, a, b)));
+    for (const criterion of pool) {
       if (chosen.length >= 3) break;
       if (chosen.some(item => item.id === criterion.id)) continue;
       if (criterion.type === 'gate') {
@@ -183,13 +201,19 @@ function validatePlan(plan) {
 
 /**
  * 用 LLM 的建议重排/裁剪 plan（可选）。只接受 kb 内已有 ID；不合法则原样返回。
+ * 传入 a/b 时同样过滤后台核验类与结构化资料已回答的判据，避免把 C01/C05 塞回来。
  * @param {object} plan
  * @param {string[]} suggestedIds
+ * @param {{a?:object,b?:object}} [profiles]
  */
-function applyPlanSuggestion(plan, suggestedIds) {
+function applyPlanSuggestion(plan, suggestedIds, profiles = {}) {
   if (!Array.isArray(suggestedIds)) return plan;
+  const { a, b } = profiles || {};
   const valid = suggestedIds.filter(id => kb.hasCriterion(id));
-  const unique = [...new Set(valid)];
+  const allowed = (a && b)
+    ? valid.filter(id => eligibleCriterion(kb.getCriterion(id), a, b))
+    : valid.filter(id => isDialogueProbe(kb.getCriterion(id)));
+  const unique = [...new Set(allowed)];
   if (unique.length < 3 || unique.length > 5) return plan;
   const existing = plan.criteria.map(item => item.id);
   if (unique.every(id => existing.includes(id)) && unique.length === existing.length &&
@@ -219,6 +243,9 @@ module.exports = Object.freeze({
   applyPlanSuggestion,
   planRounds,
   selectCriteria,
+  alreadyAnswered,
+  isDialogueProbe,
+  eligibleCriterion,
   clampCriteriaCount,
   PLAN_VERSION,
   readConfig

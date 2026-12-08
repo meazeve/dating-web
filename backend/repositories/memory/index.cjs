@@ -886,6 +886,45 @@ function createMemoryRepositories(deps) {
       return clone(db.matches.get(matchId) || null);
     },
 
+    /** 终态配对重开：同一对用户再来一轮（旧对话、旧表态一并清掉）。 */
+    async reopenMatch({ matchId, runId, score, reasons, criteria } = {}) {
+      requireUuid(matchId, 'matchId');
+      const match = requireMatch(matchId);
+      if (!constants.MATCH_TERMINAL_STATUSES.includes(match.status)) {
+        throw repoError('CONFLICT', '匹配尚未结束，不能重开', { matchId, status: match.status });
+      }
+      let normalizedScore = null;
+      if (score !== undefined && score !== null) {
+        const n = Number(score);
+        if (!Number.isFinite(n) || n < 0 || n > 100) {
+          throw repoError('VALIDATION_ERROR', 'score 必须在 0-100', { field: 'score' });
+        }
+        normalizedScore = n;
+      }
+      const session = db.dialogueSessions.get(matchId);
+      if (session) {
+        db.dialogueMessages = db.dialogueMessages.filter((m) => m.sessionId !== session.id);
+        db.dialogueSessions.delete(matchId);
+      }
+      for (const key of [...db.decisions.keys()]) {
+        if (key.startsWith(`${matchId}:`)) db.decisions.delete(key);
+      }
+      Object.assign(match, {
+        runId: optionalUuid(runId, 'runId'),
+        status: constants.MATCH_STATUSES.PENDING_DIALOGUE,
+        score: normalizedScore,
+        reasons: Array.isArray(reasons) ? clone(reasons) : [],
+        criteria: isPlainObject(criteria) ? clone(criteria) : {},
+        closeReason: null,
+        publishedAt: null,
+        closedAt: null,
+        decisionDueAt: null,
+        updatedAt: nowIso()
+      });
+      auditWrite(null, 'match.reopen', 'match', matchId, { userA: match.userA, userB: match.userB });
+      return clone(match);
+    },
+
     async listMatches({ userId, status, limit, cursor } = {}) {
       requireUuid(userId, 'userId');
       const statuses = status === undefined || status === null || status === '' ? null
@@ -912,7 +951,9 @@ function createMemoryRepositories(deps) {
 
     async listExistingPairKeys({ limit } = {}) {
       const size = Math.min(Math.max(Number(limit) || 1000, 1), 1000);
+      const cutoff = new Date(now().getTime() - constants.MATCH_RETRY_COOLDOWN_DAYS * 24 * 3600 * 1000).toISOString();
       return [...db.matches.values()]
+        .filter((m) => constants.MATCH_ACTIVE_STATUSES.includes(m.status) || !m.closedAt || m.closedAt > cutoff)
         .sort((x, y) => (x.createdAt < y.createdAt ? 1 : x.createdAt > y.createdAt ? -1 : 0))
         .slice(0, size)
         .map((m) => (m.userA < m.userB ? `${m.userA}|${m.userB}` : `${m.userB}|${m.userA}`));
@@ -1107,7 +1148,7 @@ function createMemoryRepositories(deps) {
       requireUuid(matchId, 'matchId');
       const session = db.dialogueSessions.get(matchId);
       if (!session) throw repoError('NOT_FOUND', '对话会话不存在', { matchId });
-      requireOneOf(status, ['done', 'failed'], 'status');
+      requireOneOf(status, ['done', 'failed', 'paused'], 'status');
       session.status = status;
       if (rounds !== undefined && rounds !== null) {
         requireInt(rounds, 'rounds', { min: 0, max: 20 });
@@ -1117,6 +1158,16 @@ function createMemoryRepositories(deps) {
       session.endedAt = nowIso();
       session.updatedAt = nowIso();
       return clone(session);
+    },
+
+    /* 暂停后续跑用：整场删掉重开，消息一并清掉。 */
+    async deleteSessionsForMatch(matchId) {
+      requireUuid(matchId, 'matchId');
+      const session = db.dialogueSessions.get(matchId);
+      const removed = session ? 1 : 0;
+      db.dialogueSessions.delete(matchId);
+      db.dialogueMessages = db.dialogueMessages.filter((m) => m.sessionId !== (session && session.id));
+      return { removed };
     }
   };
 

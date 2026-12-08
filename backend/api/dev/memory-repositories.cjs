@@ -658,13 +658,14 @@ function createMemoryRepositories(opts) {
       const recent = list.find(match => new Date(match.closedAt || match.createdAt).getTime() >= sevenDaysAgo);
       return recent ? clone(recent) : null;
     },
-    async updateMatchStatus({ matchId, status }) {
+    async updateMatchStatus({ matchId, status, reason }) {
       const match = matches.get(matchId);
       if (!match) throw new RepositoryError('NOT_FOUND', '匹配不存在');
       if (TERMINAL_MATCH.has(match.status) && status !== match.status) {
         throw new RepositoryError('CONFLICT', '匹配已是终态');
       }
       match.status = status;
+      match.closeReason = reason || match.closeReason || null;
       if (status === 'awaiting_decision' && !match.publishedAt) match.publishedAt = iso();
       if (TERMINAL_MATCH.has(status)) match.closedAt = iso();
       return clone(match);
@@ -756,6 +757,16 @@ function createMemoryRepositories(opts) {
       session.verdict = clone(verdict) || session.verdict;
       session.endedAt = iso();
       return clone(session);
+    },
+    async deleteSessionsForMatch(matchId) {
+      let removed = 0;
+      for (const [id, session] of [...dialogueSessions.entries()]) {
+        if (session.matchId !== matchId) continue;
+        dialogueSessions.delete(id);
+        dialogueMessages.delete(id);
+        removed += 1;
+      }
+      return { removed };
     }
   };
 

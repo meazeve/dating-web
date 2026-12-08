@@ -53,7 +53,7 @@ async function mutualMatch(api, userA, userB) {
   return { matchId: match.id, dateId: second.body.data.dateId };
 }
 
-test('未发布匹配（pending_dialogue）不可见：current=null / list 空 / detail 404', async () => {
+test('进行中匹配（pending_dialogue）：current 不露对方但显示进度，list 露状态不露身份，detail 404', async () => {
   await withApi({ clock: fixedClock }, async api => {
     await seedUsers(api.repos, [USER_A, USER_B]);
     await seedProfile(api.repos, USER_B);
@@ -62,13 +62,34 @@ test('未发布匹配（pending_dialogue）不可见：current=null / list 空 /
     const current = await api.request('GET', '/api/matches/current', { user: USER_A });
     assert.equal(current.status, 200);
     assert.equal(current.body.data.match, null);
+    assert.equal(current.body.data.matching.status, 'running');
+    assert.equal(current.body.data.matching.finishedAt, null);
 
     const list = await api.request('GET', '/api/matches', { user: USER_A });
     assert.equal(list.status, 200);
-    assert.deepEqual(list.body.data.items, []);
+    assert.equal(list.body.data.items.length, 1);
+    const item = list.body.data.items[0];
+    assert.equal(item.id, hidden.id);
+    assert.equal(item.status, 'pending_dialogue');
+    assert.equal(item.inProgress, true);
+    assert.equal(item.peer, null);
+    assert.equal(item.dialogue, null);
+    assert.equal(item.publishedAt, null);
 
     const detail = await api.request('GET', '/api/matches/' + hidden.id, { user: USER_A });
     assert.equal(detail.status, 404);
+
+    // 暂停等本人补充资料：同一进行中匹配，进度改成 waiting_owner
+    await api.repos.matching.updateMatchStatus({
+      matchId: hidden.id,
+      status: 'pending_dialogue',
+      reason: 'dialogue_waiting_owner'
+    });
+    const waiting = await api.request('GET', '/api/matches/current', { user: USER_A });
+    assert.equal(waiting.body.data.matching.status, 'waiting_owner');
+    assert.match(waiting.body.data.matching.message, /对话记录/);
+    const waitingList = await api.request('GET', '/api/matches', { user: USER_A });
+    assert.equal(waitingList.body.data.items[0].closeReason, 'dialogue_waiting_owner');
 
     await api.repos.matching.updateMatchStatus({ matchId: hidden.id, status: 'awaiting_decision' });
     const published = await api.request('GET', '/api/matches/current', { user: USER_A });
