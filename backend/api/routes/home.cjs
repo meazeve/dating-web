@@ -41,19 +41,26 @@ async function pendingAgentQuestion(repos, userId) {
   if (!repos.agent || typeof repos.agent.listThreads !== 'function') return null;
   try {
     const result = await repos.agent.listThreads({ userId, limit: 10 });
-    const item = (result.items || []).find(row => row
+    const candidates = (result.items || []).filter(row => row
       && row.origin === 'match'
       && row.status === 'open'
       && !row.hasOwnerReply
       && row.lastMessage
       && row.lastMessage.role === 'agent');
-    if (!item) return null;
-    return {
-      threadId: item.id,
-      title: item.title || '和分身的对话',
-      question: String(item.lastMessage.content || ''),
-      updatedAt: item.updatedAt || null
-    };
+    for (const item of candidates) {
+      // 配对已结束（declined/cancelled/expired…）的旧线程不再打扰
+      if (!item.matchId || typeof repos.matching.getMatch !== 'function') continue;
+      const match = await repos.matching.getMatch(item.matchId);
+      const status = pick(match || {}, 'status');
+      if (![MATCH_STATUSES.PENDING_DIALOGUE, MATCH_STATUSES.DIALOGUE_RUNNING].includes(status)) continue;
+      return {
+        threadId: item.id,
+        title: item.title || '和分身的对话',
+        question: String(item.lastMessage.content || ''),
+        updatedAt: item.updatedAt || null
+      };
+    }
+    return null;
   } catch (error) {
     return null;
   }

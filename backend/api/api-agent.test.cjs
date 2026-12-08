@@ -7,6 +7,7 @@ const { withApi, seedUsers } = require('./test-support/harness.cjs');
 
 const USER_A = '11111111-1111-4111-8111-111111111111';
 const USER_B = '22222222-2222-4222-8222-222222222222';
+const USER_C = '33333333-3333-4333-8333-333333333333';
 
 test('我的分身：记忆增改查删，越权不可见', async () => {
   await withApi({}, async api => {
@@ -400,5 +401,22 @@ test('首页与记录：暂停等资料时露出「和分身的对话」，本�
     const afterRecords = await api.request('GET', '/api/matches', { user: USER_A });
     const afterRow = afterRecords.body.data.items.find(item => item.id === match.id);
     assert.equal(afterRow.ownerThread, null);
+
+    // 已终止配对的遗留线程不再出现在首页
+    await seedUsers(api.repos, [USER_C]);
+    const stale = await api.repos.matching.createMatch({
+      userA: USER_A, userB: USER_C, score: 50, reasons: [], criteria: {}
+    });
+    await api.repos.matching.updateMatchStatus({
+      matchId: stale.id, status: 'declined', reason: 'dialogue_no_mutual_consent'
+    });
+    const staleThread = await api.repos.agent.createThread({
+      userId: USER_A, matchId: stale.id, origin: 'match', title: '和对方匹配时，分身想问你'
+    });
+    await api.repos.agent.appendThreadMessage({
+      userId: USER_A, threadId: staleThread.id, role: 'agent', content: '旧问题不该再打扰'
+    });
+    const staleHome = await api.request('GET', '/api/home', { user: USER_A });
+    assert.equal(staleHome.body.data.agentQuestion, null);
   });
 });
