@@ -350,3 +350,55 @@ test('暂停等资料的配对：本人回话后后台触发匹配引擎续跑',
     assert.ok(memories.body.data.items.some(item => /这点不回答/.test(item.text)));
   });
 });
+
+test('首页与记录：暂停等资料时露出「和分身的对话」，本人回复后收回', async () => {
+  await withApi({}, async api => {
+    await seedUsers(api.repos, [USER_A, USER_B]);
+    await grantCoreConsents(api, USER_A);
+
+    const before = await api.request('GET', '/api/home', { user: USER_A });
+    assert.equal(before.status, 200);
+    assert.equal(before.body.data.agentQuestion, null);
+
+    const match = await api.repos.matching.createMatch({
+      userA: USER_A, userB: USER_B, score: 60, reasons: [], criteria: {}
+    });
+    await api.repos.matching.updateMatchStatus({
+      matchId: match.id,
+      status: 'pending_dialogue',
+      reason: 'dialogue_waiting_owner'
+    });
+    const thread = await api.repos.agent.createThread({
+      userId: USER_A, matchId: match.id, origin: 'match', title: '和对方匹配时，分身想问你'
+    });
+    const question = '对方问到老家，方便说说吗？';
+    await api.repos.agent.appendThreadMessage({
+      userId: USER_A, threadId: thread.id, role: 'agent', content: question, meta: { topics: ['老家'] }
+    });
+
+    const home = await api.request('GET', '/api/home', { user: USER_A });
+    assert.equal(home.status, 200);
+    assert.equal(home.body.data.agentQuestion.threadId, thread.id);
+    assert.equal(home.body.data.agentQuestion.question, question);
+
+    const records = await api.request('GET', '/api/matches', { user: USER_A });
+    assert.equal(records.status, 200);
+    const row = records.body.data.items.find(item => item.id === match.id);
+    assert.equal(row.inProgress, true);
+    assert.equal(row.closeReason, 'dialogue_waiting_owner');
+    assert.equal(row.ownerThread.id, thread.id);
+    assert.equal(row.ownerThread.question, question);
+
+    const replied = await api.request('POST', '/api/agent/threads/' + thread.id + '/messages', {
+      user: USER_A,
+      body: { content: '老家在苏州' }
+    });
+    assert.equal(replied.status, 200);
+
+    const afterHome = await api.request('GET', '/api/home', { user: USER_A });
+    assert.equal(afterHome.body.data.agentQuestion, null);
+    const afterRecords = await api.request('GET', '/api/matches', { user: USER_A });
+    const afterRow = afterRecords.body.data.items.find(item => item.id === match.id);
+    assert.equal(afterRow.ownerThread, null);
+  });
+});

@@ -1122,6 +1122,63 @@ test('匹配详情：有配对提问线程时，心动→约会之间露出「�
   assert.match(html, /对方问到「老家」/);
 });
 
+test('心动首页：初筛通过后直接露出「和分身的对话」并可直接点入线程', () => {
+  const harness = loadRealFlow({
+    screens: [{ id: 'home', html: () => '' }]
+  });
+  const { window } = harness;
+  window.RealState.status.home = 'ready';
+  window.RealState.data.home = {
+    me: { displayName: '小 A' },
+    onboarding: { completed: true, eligible: true },
+    eligibility: { canMatch: true },
+    agentQuestion: { threadId: 't-9', question: '对方问到老家，方便说说吗？', title: '和分身的对话' }
+  };
+  const html = harness.getScreen('home').html();
+  assert.match(html, /和分身的对话/);
+  assert.match(html, /对方问到老家/);
+  assert.match(html, /data-open-thread="t-9"/);
+  assert.match(html, /去回复分身/);
+});
+
+test('心动首页：没有待回复的提问时不渲染分身卡片', () => {
+  const harness = loadRealFlow({
+    screens: [{ id: 'home', html: () => '' }]
+  });
+  const { window } = harness;
+  window.RealState.status.home = 'ready';
+  window.RealState.data.home = {
+    me: { displayName: '小 A' },
+    onboarding: { completed: true, eligible: true },
+    eligibility: { canMatch: true },
+    agentQuestion: null
+  };
+  const html = harness.getScreen('home').html();
+  assert.doesNotMatch(html, /和分身的对话/);
+});
+
+test('记录页：暂停等资料时卡片显示分身问题，点击直接进入对话线程', () => {
+  const harness = loadRealFlow({
+    screens: [{ id: 'records', html: () => '' }]
+  });
+  const { window } = harness;
+  window.RealState.status.matches = 'ready';
+  window.RealState.data.matches = {
+    items: [{
+      id: 'match-1',
+      status: 'pending_dialogue',
+      inProgress: true,
+      closeReason: 'dialogue_waiting_owner',
+      createdAt: '2026-12-08T02:00:00Z',
+      ownerThread: { id: 't-9', question: '对方问到老家，方便说说吗？' }
+    }]
+  };
+  const html = harness.getScreen('records').html();
+  assert.match(html, /和分身的对话/);
+  assert.match(html, /对方问到老家/);
+  assert.match(html, /data-open-thread="t-9"/);
+});
+
 test('暂停等资料：matching 视图提示去对话记录，且不算终态', () => {
   const view = FlowLogic.matchingView({ status: 'waiting_owner', startedAt: '2026-12-08T08:00:00Z' }, null);
   assert.ok(view);

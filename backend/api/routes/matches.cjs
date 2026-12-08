@@ -334,6 +334,24 @@ async function getCurrent(ctx) {
   };
 }
 
+/** 暂停等本人补充资料时，「记录」里直接露出分身提问并点进对话。 */
+async function waitingOwnerThreads(repos, userId) {
+  const map = new Map();
+  if (!repos.agent || typeof repos.agent.listThreads !== 'function') return map;
+  try {
+    const result = await repos.agent.listThreads({ userId, limit: 20 });
+    for (const row of result.items || []) {
+      if (!row || !row.matchId) continue;
+      if (row.origin !== 'match' || row.status !== 'open' || row.hasOwnerReply) continue;
+      if (!row.lastMessage || row.lastMessage.role !== 'agent') continue;
+      map.set(row.matchId, row);
+    }
+  } catch (error) {
+    return map;
+  }
+  return map;
+}
+
 async function listMatches(ctx) {
   const status = queryValue(ctx.query, 'status') || 'all';
   if (!['all', 'active', 'closed'].includes(status)) {
@@ -343,6 +361,7 @@ async function listMatches(ctx) {
   const statuses = status === 'all' ? undefined : status === 'active' ? MATCH_ACTIVE_STATUSES : MATCH_TERMINAL_STATUSES;
   const result = await ctx.repos.matching.listMatches({ userId: ctx.userId, status: statuses, limit, cursor });
   const privileged = ['admin', 'ops'].includes(ctx.role);
+  const threadMap = privileged ? new Map() : await waitingOwnerThreads(ctx.repos, ctx.userId);
   const items = [];
   for (const match of result.items || []) {
     if (privileged) {
@@ -356,12 +375,22 @@ async function listMatches(ctx) {
     // 进行中（含暂停等本人补充资料）：只露状态，不露对方与对话内容。
     const matchStatus = pick(match, 'status');
     if (matchStatus !== MATCH_STATUSES.PENDING_DIALOGUE && matchStatus !== MATCH_STATUSES.DIALOGUE_RUNNING) continue;
+    const closeReason = pick(match, 'closeReason', 'close_reason') || null;
+    const thread = closeReason === 'dialogue_waiting_owner' ? threadMap.get(match.id) : null;
     items.push({
       id: match.id,
       status: matchStatus,
       createdAt: pick(match, 'createdAt', 'created_at') || null,
       publishedAt: null,
-      closeReason: pick(match, 'closeReason', 'close_reason') || null,
+      closeReason,
+      ownerThread: thread
+        ? {
+          id: thread.id,
+          title: '和分身的对话',
+          question: String(thread.lastMessage.content || '').slice(0, 200),
+          updatedAt: thread.updatedAt || null
+        }
+        : null,
       peer: null,
       myDecision: 'pending',
       peerDecision: null,

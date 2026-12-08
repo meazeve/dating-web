@@ -354,6 +354,7 @@
     const unread = home.notifications && home.notifications.unread ? Number(home.notifications.unread) : 0;
     const upcoming = (home.dates && home.dates.upcoming) || [];
     const pending = (home.dates && home.dates.pendingFeedback) || [];
+    const agentQuestion = home.agentQuestion;
 
     let onboardingCard = '';
     if (!onboarding.completed) {
@@ -409,6 +410,19 @@
       </section>`;
     }
 
+    let agentCard = '';
+    if (agentQuestion && agentQuestion.threadId) {
+      // 初筛通过后分身已经在替用户聊：缺资料时在心动页直接露出询问入口，不再只藏在「我的 → 对话记录」
+      agentCard = `<section class="card stack-sm">
+        <div class="row between"><strong>和分身的对话</strong>${statusTag('等你回复')}</div>
+        <p class="small muted">你的分身已经在和对方的分身聊了。遇到没有你真实资料的问题，分身没敢替你编，先来问你：</p>
+        <p class="small">「${esc(String(agentQuestion.question || '').slice(0, 90))}」</p>
+        <div class="action-pair">
+          <button class="btn btn-primary" data-open-thread="${esc(agentQuestion.threadId)}" data-thread-kind="match">去回复分身</button>
+        </div>
+      </section>`;
+    }
+
     const summary = [];
     if (upcoming.length) summary.push(`待赴约 ${upcoming.length} 个`);
     if (pending.length) summary.push(`待反馈 ${pending.length} 个`);
@@ -422,6 +436,7 @@
         <button class="btn btn-soft btn-sm" style="width:auto" data-go="notifications">通知${unread ? ` · ${unread}` : ''}</button>
       </header>
       ${onboardingCard}
+      ${agentCard}
       ${matchCard}
       ${summary.length ? `<p class="small muted">${esc(summary.join('，'))} · <button class="text-link" data-go="dates">查看约会</button></p>` : ''}
       <div class="row" style="gap:10px">
@@ -1876,11 +1891,16 @@
   function recordCard(match) {
     const inProgress = match.inProgress || match.status === 'pending_dialogue' || match.status === 'dialogue_running';
     if (inProgress) {
-      // 进行中不露对方身份；等本人补充资料时可以直接点进「我的分身 → 对话记录」。
+      // 进行中不露对方身份；等本人补充资料时直接显示分身问题并点进对话。
       const waiting = match.closeReason === 'dialogue_waiting_owner';
-      const title = waiting ? '分身想请你补充资料' : '分身正在沟通';
-      const intent = waiting ? '回复后继续配对' : (MATCH_TEXT[match.status] || '分身对话进行中');
-      const state = waiting ? '去「我的分身 → 对话记录」回话' : '完成后会显示对方资料';
+      const ownerThread = waiting && match.ownerThread && match.ownerThread.id ? match.ownerThread : null;
+      const title = ownerThread ? '和分身的对话' : waiting ? '分身想请你补充资料' : '分身正在沟通';
+      const intent = ownerThread
+        ? '分身遇到没把握的问题，先来问你'
+        : waiting ? '回复后继续配对' : (MATCH_TEXT[match.status] || '分身对话进行中');
+      const state = ownerThread
+        ? `「${String(ownerThread.question || '').slice(0, 40)}」`
+        : waiting ? '去「我的分身 → 对话记录」回话' : '完成后会显示对方资料';
       const inner = `<div class="record-main">
         ${peerAvatar(null, 48)}
         <div class="record-identity">
@@ -1893,6 +1913,9 @@
         <span class="record-intent">${esc(intent)}</span>
         <span class="record-state">${esc(state)}</span>
       </div>`;
+      if (ownerThread) {
+        return `<button type="button" class="record-card" data-open-thread="${esc(ownerThread.id)}" data-thread-kind="match">${inner}</button>`;
+      }
       return waiting
         ? `<button type="button" class="record-card" data-go="agent-threads">${inner}</button>`
         : `<div class="record-card record-card-progress">${inner}</div>`;

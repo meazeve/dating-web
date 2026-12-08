@@ -36,6 +36,29 @@ async function computeEligibility(ctx) {
   return eligibilityFrom({ profile, user: ctx.user || {} });
 }
 
+/** 配对初筛通过、分身替用户去聊时缺资料，会在首页露出「和分身的对话」入口。 */
+async function pendingAgentQuestion(repos, userId) {
+  if (!repos.agent || typeof repos.agent.listThreads !== 'function') return null;
+  try {
+    const result = await repos.agent.listThreads({ userId, limit: 10 });
+    const item = (result.items || []).find(row => row
+      && row.origin === 'match'
+      && row.status === 'open'
+      && !row.hasOwnerReply
+      && row.lastMessage
+      && row.lastMessage.role === 'agent');
+    if (!item) return null;
+    return {
+      threadId: item.id,
+      title: item.title || '和分身的对话',
+      question: String(item.lastMessage.content || ''),
+      updatedAt: item.updatedAt || null
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
 async function getHome(ctx) {
   const { profile, onboarding, active } = await onboardingState(ctx);
   const user = ctx.user || {};
@@ -98,6 +121,7 @@ async function getHome(ctx) {
   }
 
   const unread = await ctx.repos.notifications.countUnread(ctx.userId);
+  const agentQuestion = await pendingAgentQuestion(ctx.repos, ctx.userId);
   const displayName = profile.fields && profile.fields.display_name && profile.fields.display_name.status === 'answered'
     ? profile.fields.display_name.value
     : null;
@@ -115,6 +139,7 @@ async function getHome(ctx) {
     onboarding,
     eligibility,
     match: matchSummary,
+    agentQuestion,
     dates: { upcoming, pendingFeedback },
     notifications: { unread },
     actions
