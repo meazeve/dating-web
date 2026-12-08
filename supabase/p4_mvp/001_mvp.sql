@@ -181,7 +181,7 @@ create table if not exists public.mvp_dialogue_session (
   id uuid primary key default gen_random_uuid(),
   match_id uuid not null unique references public.mvp_match(id) on delete cascade,
   status text not null default 'pending'
-    check (status in ('pending', 'running', 'done', 'failed')),
+    check (status in ('pending', 'running', 'done', 'failed', 'paused')),
   round_count int not null default 0 check (round_count between 0 and 20),
   plan jsonb not null default '{}'::jsonb,
   verdict jsonb,

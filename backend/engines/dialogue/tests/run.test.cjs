@@ -281,6 +281,42 @@ test('投影安全：dialogue_plan 里的画像不含出生日期/性别', async
   assert.ok(!/birth_date|birthDate|gender_preference|"gender"/.test(serialized));
 });
 
+test('本人资料注入：记忆/指令/知识库按仓储包裹结构读到，并进提示词', async () => {
+  const base = createFakeLlm({ mode: 'normal' });
+  const captured = [];
+  const llm = {
+    async complete(request) {
+      captured.push(request);
+      return base.complete(request);
+    }
+  };
+  const repos = seed();
+  repos.agent = {
+    // 真实仓储：入参 { userId }，返回 { items } 包裹，字段为 text / excerpt
+    async listMemories({ userId }) {
+      assert.equal(userId, 'u-a');
+      return { items: [{ text: '家里有只橘猫，周末常带它去公园' }], nextCursor: null };
+    },
+    async getInstruction({ userId }) {
+      assert.equal(userId, 'u-a');
+      return { userId, text: '回答简短一点，不要替我保证任何事' };
+    },
+    async listKnowledge({ userId }) {
+      assert.equal(userId, 'u-a');
+      return { items: [{ name: '关于我.md', status: 'parsed', excerpt: '周末喜欢爬山和做饭' }], nextCursor: null };
+    },
+    async findThreadByMatch() { return null; }
+  };
+  const engine = createDialogueEngine({ repos, llm, clock, config: { 'dialogue.max_rounds': 3 } });
+  const result = await engine.runPair({ matchId: 'match-1' });
+
+  assert.equal(result.status, 'done');
+  const promptText = captured.map(item => JSON.stringify(item)).join('\n');
+  assert.match(promptText, /家里有只橘猫/);
+  assert.match(promptText, /回答简短一点，不要替我保证任何事/);
+  assert.match(promptText, /关于我\.md: 周末喜欢爬山和做饭/);
+});
+
 test('缺资料回问：分身不编造，黑箱对话当场暂停并给本人留幂等提问线程', async () => {
   const threads = new Map();
   const threadMessages = [];

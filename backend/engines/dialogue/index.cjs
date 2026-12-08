@@ -431,24 +431,26 @@ function createDialogueEngine(options = {}) {
   async function loadOwnerContext(userId) {
     if (!repos.agent) return null;
     try {
+      const unwrap = value => (Array.isArray(value) ? value : (value && Array.isArray(value.items) ? value.items : []));
       const [memories, instruction, knowledge] = await Promise.all([
         typeof repos.agent.listMemories === 'function'
-          ? repos.agent.listMemories({ userId, limit: 8, includeArchived: false })
+          ? repos.agent.listMemories({ userId, limit: 8 })
           : [],
-        typeof repos.agent.getInstruction === 'function' ? repos.agent.getInstruction(userId) : null,
+        typeof repos.agent.getInstruction === 'function' ? repos.agent.getInstruction({ userId }) : null,
         typeof repos.agent.listKnowledge === 'function'
           ? repos.agent.listKnowledge({ userId, limit: 3 })
           : []
       ]);
       const context = {
-        memories: (memories || [])
-          .map(item => (typeof item === 'string' ? item : item && item.content))
+        memories: unwrap(memories)
+          .map(item => (typeof item === 'string' ? item : item && item.text))
           .filter(text => typeof text === 'string' && text.trim())
           .slice(0, 8),
-        instruction: instruction && typeof instruction.content === 'string' ? instruction.content.trim() : null,
-        knowledge: (knowledge || [])
-          .filter(item => item && item.status === 'ready' && item.textContent)
-          .map(item => ({ name: item.name || '知识库文件', excerpt: String(item.textContent).slice(0, 300) }))
+        instruction: instruction && typeof instruction.text === 'string' ? instruction.text.trim() : null,
+        // 知识库只有解析完成的文本摘录才可注入；图片/文档未解析前不参与
+        knowledge: unwrap(knowledge)
+          .filter(item => item && item.status === 'parsed' && item.excerpt)
+          .map(item => ({ name: item.name || '知识库文件', excerpt: String(item.excerpt).slice(0, 300) }))
           .slice(0, 3)
       };
       if (!context.memories.length && !context.instruction && !context.knowledge.length) return null;
