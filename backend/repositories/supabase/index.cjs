@@ -2548,7 +2548,13 @@ function createSupabaseRepositories(deps) {
       const row = await selectOne('mvp_agent_thread', {
         user_id: `eq.${userId}`, match_id: `eq.${matchId}`, origin: 'eq.match', select: '*'
       });
-      return mapAgentThread(row);
+      const mapped = mapAgentThread(row);
+      if (!mapped) return null;
+      // 续跑判定需要 hasOwnerReply：本人回过「这点不回答」也算已回应
+      const replied = await rest('GET', '/mvp_agent_thread_message', {
+        query: { thread_id: `eq.${mapped.id}`, role: 'eq.owner', select: 'id', limit: 1 }
+      });
+      return { ...mapped, hasOwnerReply: Array.isArray(replied) && replied.length > 0 };
     },
 
     async createThread({ userId, matchId = null, origin = 'match', title } = {}) {
