@@ -309,13 +309,13 @@ test('对话记录：资料收集详情按 owner/agent 映射，越权 404', asy
   });
 });
 
-test('暂停等资料的配对：本人回话后后台触发匹配引擎续跑', async () => {
-  const resumed = [];
+test('暂停等资料的配对：本人回话不再进程内联续跑，续跑归任务表 + worker', async () => {
+  let inlined = 0;
   const engines = {
     matching: {
-      async resumePaused({ matchId }) {
-        resumed.push(matchId);
-        return { status: 'published', matchId };
+      async resumePaused() {
+        inlined += 1;
+        return { status: 'published' };
       }
     }
   };
@@ -344,7 +344,7 @@ test('暂停等资料的配对：本人回话后后台触发匹配引擎续跑',
     assert.equal(replied.status, 200);
 
     await new Promise(resolve => setTimeout(resolve, 30));
-    assert.deepEqual(resumed, [match.id]);
+    assert.equal(inlined, 0);
 
     // 拒答同样进入记忆，供下次对话遵守
     const memories = await api.request('GET', '/api/agent/memories', { user: USER_A });
