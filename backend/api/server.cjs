@@ -19,6 +19,7 @@ const path = require('node:path');
 const { createRuntime } = require('../bootstrap/runtime.cjs');
 const { seedConfirmedProfile } = require('../bootstrap/seed.cjs');
 const { loadEnvFile } = require('../llm/env-file.cjs');
+const { purgeIncidentReportGlobal } = require('./rate-limit.cjs');
 
 /**
  * 内存驱动的演示画像（2 个用户）。经 `seedConfirmedProfile` 写入，
@@ -150,6 +151,18 @@ async function main() {
   }
   if (env.ALLOW_DEV_AUTH === '1') logger.warn('ALLOW_DEV_AUTH=1：仅允许回环地址的调试身份');
   if (runtime.llm) logger.info(`LLM provider=${String(env.LLM_PROVIDER || 'unknown').toLowerCase()}（${String(env.LLM_PROVIDER || '').toLowerCase() === 'mock' ? '确定性，不联网' : '真实模型'}）`);
+  if (
+    env.NODE_ENV === 'production'
+    && runtime.llm
+    && String(env.LLM_PROVIDER || '').toLowerCase() !== 'mock'
+    && String(env.LLM_BUDGET_CNY ?? '').trim() === ''
+    && String(env.LLM_BUDGET_MAX_UNPRICED_CALLS ?? '').trim() === ''
+  ) {
+    logger.warn(
+      'LLM_BUDGET_CNY 与 LLM_BUDGET_MAX_UNPRICED_CALLS 均未配置：当前 LLM 额度无限（不封顶）。'
+      + '此 warning 仅为提示，不阻止启动；预算计量仍为单进程内存状态，进程重启后重置，多进程不共享。'
+    );
+  }
 
   if (runtime.driver === 'memory' && env.SEED_DEMO !== '0') {
     try {
@@ -162,6 +175,12 @@ async function main() {
   const port = Number.parseInt(env.API_PORT || env.PORT || '8787', 10);
   const host = env.API_HOST || '127.0.0.1';
   const server = http.createServer(runtime.app.handler);
+  const limiterPurgeTimer = setInterval(() => {
+    runtime.app.limiter.purge();
+    purgeIncidentReportGlobal();
+  }, 10 * 60 * 1000);
+  if (limiterPurgeTimer.unref) limiterPurgeTimer.unref();
+  server.once('close', () => clearInterval(limiterPurgeTimer));
 
   // 可选：同进程内启用「每周一 00:00（北京时间）自动报名 + 触发匹配」。
   // 生产更推荐独立进程 `node backend/scripts/matcher.cjs`，避免随 API 重启丢调度。
@@ -234,6 +253,7 @@ async function main() {
 
   const shutdown = signal => {
     logger.info('收到 ' + signal + '，正在关闭');
+    clearInterval(limiterPurgeTimer);
     if (scheduler) scheduler.stop();
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();

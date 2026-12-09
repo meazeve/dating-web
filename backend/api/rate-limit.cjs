@@ -61,7 +61,51 @@ const RATE_RULES = Object.freeze({
   AUTH_FAILURE_IP: Object.freeze({ limit: 30, windowMs: 5 * 60_000 }),
   AUTH_CONFIRM: Object.freeze({ limit: 10, windowMs: 60_000 }),
   INCIDENT_REPORT: Object.freeze({ limit: 12, windowMs: 60 * 60_000 }),
+  INCIDENT_REPORT_GLOBAL: Object.freeze({ limit: 120, windowMs: 60 * 60_000 }),
   MATCHING_RUN: Object.freeze({ limit: 5, windowMs: 60 * 60_000 })
 });
 
-module.exports = { createRateLimiter, RATE_RULES };
+function readIncidentReportGlobalRule(env, override) {
+  const rule = Object.assign({}, RATE_RULES.INCIDENT_REPORT_GLOBAL);
+  for (const [field, name] of [
+    ['limit', 'INCIDENT_REPORT_GLOBAL_LIMIT'],
+    ['windowMs', 'INCIDENT_REPORT_GLOBAL_WINDOW_MS']
+  ]) {
+    const raw = env[name];
+    if (raw === undefined) continue;
+    const value = Number(raw);
+    if (typeof raw !== 'string' || raw === '' || /[^0-9]/.test(raw) || !Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(name + ' 必须为正安全整数');
+    }
+    rule[field] = value;
+  }
+  if (override !== undefined) {
+    for (const field of ['limit', 'windowMs']) {
+      const value = override && override[field];
+      if (!Number.isSafeInteger(value) || value <= 0) {
+        throw new Error('INCIDENT_REPORT_GLOBAL.' + field + ' 必须为正安全整数');
+      }
+      rule[field] = value;
+    }
+  }
+  return Object.freeze(rule);
+}
+
+// 模块级固定桶保证同进程多次 createApp 仍共用额度。
+const incidentReportGlobalLimiter = createRateLimiter();
+
+function hitIncidentReportGlobal(rule) {
+  return incidentReportGlobalLimiter.hit('incident_report_global', 'process', rule);
+}
+
+function purgeIncidentReportGlobal() {
+  incidentReportGlobalLimiter.purge();
+}
+
+module.exports = {
+  createRateLimiter,
+  RATE_RULES,
+  readIncidentReportGlobalRule,
+  hitIncidentReportGlobal,
+  purgeIncidentReportGlobal
+};

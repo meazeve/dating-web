@@ -12,7 +12,12 @@
  */
 
 const { createIdempotencyStore, requestFingerprint, assertIdempotencyKey } = require('./idempotency.cjs');
-const { createRateLimiter, RATE_RULES } = require('./rate-limit.cjs');
+const {
+  createRateLimiter,
+  RATE_RULES,
+  readIncidentReportGlobalRule,
+  hitIncidentReportGlobal
+} = require('./rate-limit.cjs');
 const { createConfigAccessor } = require('./config.cjs');
 const { createSafetyEngine, isBanActive } = require('../engines/safety/index.cjs');
 const { createModerationAdapter } = require('../engines/safety/moderation.cjs');
@@ -41,6 +46,8 @@ const adminRoutes = require('./routes/admin.cjs');
 const incidentsRoutes = require('./routes/incidents.cjs');
 const agentRoutes = require('./routes/agent.cjs');
 const { createProviderRegistry } = require('../providers/index.cjs');
+
+const incidentReportRateLimitLogger = createRateLimiter();
 
 const ROUTES = Object.freeze([
   { method: 'GET', path: '/healthz', public: true, handler: coreRoutes.healthz },
@@ -278,6 +285,9 @@ function createApp(opts) {
   });
   const limiter = options.limiter || createRateLimiter({ clock });
   const rateRules = Object.assign({}, RATE_RULES, options.rateLimits || {});
+  rateRules.INCIDENT_REPORT_GLOBAL = readIncidentReportGlobalRule(
+    env, options.rateLimits?.INCIDENT_REPORT_GLOBAL
+  );
   const fetchImpl = options.fetch || (typeof fetch === 'function' ? fetch : null);
   const idempotency = options.idempotency || createIdempotencyStore({ repos, clock });
   const corsOrigins = parseCorsOrigins(env.CORS_ORIGINS || options.corsOrigins);
@@ -461,11 +471,21 @@ function createApp(opts) {
       }
     }
 
-    /* 报错反馈是公开接口（登录页也可用），按来源 IP 限流。 */
     if (route.rateLimit === 'incident_report') {
       const ip = (req.socket && req.socket.remoteAddress) || 'unknown';
-      const gate = limiter.hit('incident_report', ip, rateRules.INCIDENT_REPORT);
+      let gate = limiter.hit('incident_report', ip, rateRules.INCIDENT_REPORT);
+      let scope = 'ip';
+      if (gate.allowed) {
+        gate = hitIncidentReportGlobal(rateRules.INCIDENT_REPORT_GLOBAL);
+        scope = 'global';
+      }
       if (!gate.allowed) {
+        const logGate = incidentReportRateLimitLogger.hit(
+          'incident_report_rate_limit_log', scope, { limit: 1, windowMs: 60_000 }
+        );
+        if (logGate.allowed && logger && typeof logger.warn === 'function') {
+          logger.warn('incident.report.rate_limited', { scope });
+        }
         return sendFailure(res, requestId, {
           code: 'RATE_LIMITED',
           status: 429,
