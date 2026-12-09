@@ -23,8 +23,10 @@
   var DEFAULT_API_BASE = 'http://127.0.0.1:8787';
   var DEFAULT_TIMEOUT_MS = 15000;
   var MUTATING = { POST: true, PUT: true, PATCH: true, DELETE: true };
-  /* 幂等写接口可安全重试；这些状态代表上游瞬时不可用。 */
-  var RETRYABLE_STATUS = { 502: true, 503: true, 504: true };
+  var SAFE_METHODS = { GET: true, HEAD: true, OPTIONS: true };
+  var RETRYABLE_STATUS = { 429: true, 502: true, 503: true, 504: true };
+  var MAX_RETRIES = 2;
+  var MAX_RETRY_WAIT_MS = 5000;
 
   var CONSENT_ALIAS = { ai_agent: 'ai_dialogue' };
 
@@ -218,33 +220,93 @@
       return err;
     }
 
+    function abortError(signal) {
+      if (signal.reason !== undefined && signal.reason !== null) return signal.reason;
+      var error = new Error('请求已取消');
+      error.name = 'AbortError';
+      return error;
+    }
+
+    function throwIfAborted(signal) {
+      if (signal && signal.aborted) throw abortError(signal);
+    }
+
+    function waitForRetry(delayMs, signal) {
+      throwIfAborted(signal);
+      return new Promise(function (resolve, reject) {
+        function cleanup() {
+          clearTimeout(timer);
+          if (signal) signal.removeEventListener('abort', onAbort);
+        }
+        function onAbort() { cleanup(); reject(abortError(signal)); }
+        var timer = setTimeout(function () { cleanup(); resolve(); }, delayMs);
+        if (signal) {
+          signal.addEventListener('abort', onAbort, { once: true });
+          if (signal.aborted) onAbort();
+        }
+      });
+    }
+
+    function retryAfterMs(value) {
+      if (!value) return null;
+      var text = String(value).trim();
+      if (/^\d+$/.test(text)) {
+        var seconds = Number(text);
+        return Number.isFinite(seconds) ? seconds * 1000 : null;
+      }
+      var date = Date.parse(text);
+      return Number.isFinite(date) ? Math.max(0, date - Date.now()) : null;
+    }
+
     async function fetchWithTimeout(url, init, requestTimeoutMs) {
+      var signal = init.signal;
+      throwIfAborted(signal);
       if (!fetchImpl) throw new ApiError({ code: 'NETWORK', message: '当前环境没有可用的 fetch', network: true });
       var effectiveTimeoutMs = Number(requestTimeoutMs) > 0 ? Number(requestTimeoutMs) : timeoutMs;
       var controller = typeof AbortController === 'function' ? new AbortController() : null;
       if (controller) init.signal = controller.signal;
       var settled = false;
       return new Promise(function (resolve, reject) {
+        function cleanup() {
+          clearTimeout(timer);
+          if (signal) signal.removeEventListener('abort', onAbort);
+        }
+        function onAbort() {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          if (controller) controller.abort();
+          reject(abortError(signal));
+        }
         var timer = setTimeout(function () {
           if (settled) return;
           settled = true;
-          if (controller) { try { controller.abort(); } catch (_) {} }
+          cleanup();
+          if (controller) controller.abort();
           reject(networkError(null, true));
         }, effectiveTimeoutMs);
+        if (signal) {
+          signal.addEventListener('abort', onAbort, { once: true });
+          if (signal.aborted) onAbort();
+        }
         Promise.resolve()
-          .then(function () { return fetchImpl(url, init); })
+          .then(function () {
+            throwIfAborted(signal);
+            return fetchImpl(url, init);
+          })
           .then(async function (res) {
+            if (settled) return;
             return { res: res, payload: await readBody(res) };
           })
           .then(function (response) {
             if (settled) return;
             settled = true;
-            clearTimeout(timer);
+            cleanup();
             resolve(response);
           }, function (cause) {
             if (settled) return;
             settled = true;
-            clearTimeout(timer);
+            cleanup();
             reject(cause instanceof ApiError ? cause : networkError(cause, false));
           });
       });
@@ -265,7 +327,7 @@
      * @param {string} method
      * @param {string} path
      * @param {*} [body]
-     * @param {{query?:object,idempotencyKey?:string|null,retries?:number,timeoutMs?:number,requestId?:string,raw?:boolean}} [options]
+     * @param {{query?:object,idempotencyKey?:string|null,retrySafe?:boolean,retries?:number,timeoutMs?:number,requestId?:string,raw?:boolean,signal?:AbortSignal}} [options]
      */
     async function request(method, path, body, options) {
       var opts2 = options || {};
@@ -273,13 +335,27 @@
       var isMutation = !!MUTATING[upper];
       var idempotencyKey = opts2.idempotencyKey;
       if (idempotencyKey === undefined && isMutation) idempotencyKey = makeUuid();
-      var retries = typeof opts2.retries === 'number' ? opts2.retries : (idempotencyKey ? 1 : 0);
+      var canRetry = !!SAFE_METHODS[upper] || !!(
+        isMutation && opts2.retrySafe === true &&
+        Object.prototype.hasOwnProperty.call(opts2, 'idempotencyKey') &&
+        typeof idempotencyKey === 'string' && idempotencyKey.length > 0
+      );
+      var requestedRetries = typeof opts2.retries === 'number' && Number.isFinite(opts2.retries)
+        ? Math.max(0, Math.floor(opts2.retries))
+        : (Object.prototype.hasOwnProperty.call(opts2, 'retries') ? 0 : 1);
+      var retries = canRetry ? Math.min(requestedRetries, MAX_RETRIES) : 0;
+      var retryWaitMs = 0;
+      var requestTimeout = Number(opts2.timeoutMs) > 0 ? Number(opts2.timeoutMs) : timeoutMs;
+      throwIfAborted(opts2.signal);
       var url = /^https?:/i.test(path) ? path : currentBase() + (String(path).charAt(0) === '/' ? path : '/' + path) + buildQuery(opts2.query);
       var token = await resolveToken();
+      throwIfAborted(opts2.signal);
+      var requestDeadline = Date.now() + requestTimeout + (retries ? MAX_RETRY_WAIT_MS : 0);
       var triedRefresh = false;
 
       var attempt = 0;
       for (;;) {
+        throwIfAborted(opts2.signal);
         var headers = { Accept: 'application/json' };
         if (body !== undefined && body !== null) headers['Content-Type'] = 'application/json';
         if (token) headers.Authorization = 'Bearer ' + token;
@@ -297,13 +373,20 @@
         var res;
         var payload;
         try {
-          var response = await fetchWithTimeout(url, init, opts2.timeoutMs);
+          var remainingTimeout = requestDeadline - Date.now();
+          if (remainingTimeout <= 0) throw networkError(null, true);
+          var response = await fetchWithTimeout(url, init, Math.min(requestTimeout, remainingTimeout));
           res = response.res;
           payload = response.payload;
         } catch (err) {
-          if (attempt < retries && err.network) {
+          if (attempt < retries && err.network && !(opts2.signal && opts2.signal.aborted)) {
+            var networkBackoff = 250 * Math.pow(2, attempt);
+            var networkJitter = Math.floor(networkBackoff * (Math.random() * 0.5));
+            var networkDelay = Math.min(networkBackoff - Math.floor(networkBackoff * 0.25) + networkJitter, MAX_RETRY_WAIT_MS - retryWaitMs);
+            if (networkDelay <= 0) throw err;
             attempt += 1;
-            await new Promise(function (r) { setTimeout(r, 250 * attempt); });
+            retryWaitMs += networkDelay;
+            await waitForRetry(networkDelay, opts2.signal);
             continue;
           }
           throw err;
@@ -330,9 +413,22 @@
             var next = await refreshToken();
             if (next && next !== token) { token = next; attempt = 0; continue; }
           }
-          if (RETRYABLE_STATUS[res.status] && attempt < retries) {
+          if (RETRYABLE_STATUS[res.status] && attempt < retries && !(opts2.signal && opts2.signal.aborted)) {
+            var serverDelay = res.status === 429 ? retryAfterMs(readHeader('retry-after')) : null;
+            var remainingRetryWait = MAX_RETRY_WAIT_MS - retryWaitMs;
+            var retryDelay;
+            if (serverDelay !== null) {
+              if (serverDelay > remainingRetryWait) throw error;
+              retryDelay = serverDelay;
+            } else {
+              var backoff = 250 * Math.pow(2, attempt);
+              var jitter = Math.floor(backoff * (Math.random() * 0.5));
+              retryDelay = backoff - Math.floor(backoff * 0.25) + jitter;
+              if (retryDelay > remainingRetryWait) throw error;
+            }
             attempt += 1;
-            await new Promise(function (r) { setTimeout(r, 250 * attempt); });
+            retryWaitMs += retryDelay;
+            await waitForRetry(retryDelay, opts2.signal);
             continue;
           }
           if (res.status === 401) notifyUnauthorized(error);

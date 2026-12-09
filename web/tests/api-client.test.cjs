@@ -147,25 +147,42 @@ test('超时 → NETWORK 错误且 timeout=true', async () => {
   assert.ok(Date.now() - started < 3000);
 });
 
-test('网络异常 → network=true 且不可重试的 GET 只发一次', async () => {
+test('网络异常：GET 默认可重试，受 retries 上限与退避总预算约束', async () => {
   let calls = 0;
   const fetchFn = async () => { calls += 1; throw new TypeError('Failed to fetch'); };
   const api = makeClient(fetchFn);
   await assert.rejects(() => api.get('/api/home'), err => err.network === true && err.code === 'NETWORK');
+  assert.equal(calls, 2, '默认 retries=1：首发 + 1 次重试');
+});
+
+test('retries:0 显式关闭重试时，网络异常也只发一次', async () => {
+  let calls = 0;
+  const fetchFn = async () => { calls += 1; throw new TypeError('Failed to fetch'); };
+  const api = makeClient(fetchFn);
+  await assert.rejects(() => api.post('/api/agent/threads/t1/messages', { content: 'x' }, { retries: 0, idempotencyKey: UUID() }), err => err.network === true);
   assert.equal(calls, 1);
 });
 
 /* ---------- 幂等重试 ---------- */
 
-test('幂等写接口遇 503 用同一个 Idempotency-Key 重试', async () => {
+test('写接口显式 idempotencyKey + retrySafe 遇 503 用同一个 Idempotency-Key 重试', async () => {
+  const key = UUID();
   const fetchFn = recorder((url, init, n) => (n === 1 ? failure(503, 'UPSTREAM_DB', '数据库暂不可用') : jsonResponse(200, envelope({ matchId: 'm1' }))));
   const api = makeClient(fetchFn);
-  const data = await api.post('/api/matches/m1/decision', { decision: 'accept' });
+  const data = await api.post('/api/matches/m1/decision', { decision: 'accept' }, { idempotencyKey: key, retrySafe: true });
   assert.deepEqual(data, { matchId: 'm1' });
   assert.equal(fetchFn.calls.length, 2);
   const keys = fetchFn.calls.map(call => call.headers['Idempotency-Key']);
   assert.equal(keys[0], keys[1], '重试必须复用同一个幂等键');
-  assert.equal(keys[0], UUID());
+  assert.equal(keys[0], key);
+});
+
+test('写接口未声明 retrySafe 时一律不重试（即使自动生成了幂等键）', async () => {
+  const fetchFn = recorder(() => failure(503, 'UPSTREAM_DB', '数据库暂不可用'));
+  const api = makeClient(fetchFn);
+  await assert.rejects(() => api.post('/api/matches/m1/decision', { decision: 'accept' }));
+  assert.equal(fetchFn.calls.length, 1);
+  assert.equal(fetchFn.calls[0].headers['Idempotency-Key'], UUID());
 });
 
 test('显式 idempotencyKey:null 时不带幂等头也不重试', async () => {
@@ -318,18 +335,30 @@ test('403 FORBIDDEN：details 与 requestId 透传，4xx 不重试', async () =>
   assert.equal(fetchFn.calls.length, 1);
 });
 
-test('429 RATE_LIMITED 与 409 STATE_INVALID 都不重试', async () => {
+test('429 走退避重试（GET 默认 1 次）；409 与 Retry-After 超预算都不重试', async () => {
   let calls = 0;
   const fetchFn = recorder(request => {
     calls += 1;
     return request.includes('/decision')
       ? failure(409, 'STATE_INVALID', '状态不允许')
-      : failure(429, 'RATE_LIMITED', '太频繁');
+      : failure(429, 'RATE_LIMITED', '太频繁', null, 'rid-429');
   });
   const api = makeClient(fetchFn);
   await assert.rejects(() => api.get('/api/home'), err => err.code === 'RATE_LIMITED' && err.status === 429);
+  assert.equal(calls, 2, 'GET 429 默认重试 1 次');
+
+  calls = 0;
+  await assert.rejects(() => api.get('/api/home', { retries: 0 }), err => err.status === 429);
+  assert.equal(calls, 1, 'retries:0 显式关闭退避重试');
+
   await assert.rejects(() => api.post('/api/matches/m1/decision', { decision: 'accept' }), err => err.code === 'STATE_INVALID');
-  assert.equal(calls, 2);
+  assert.equal(calls, 2, 'POST 409 不重试');
+
+  calls = 0;
+  const slowFetch = recorder(() => jsonResponse(429, { ok: false, data: null, error: { code: 'RATE_LIMITED' } }, { 'retry-after': '60' }));
+  const slowApi = makeClient(slowFetch);
+  await assert.rejects(() => slowApi.get('/api/home'), err => err.status === 429);
+  assert.equal(slowFetch.calls.length, 1, 'Retry-After 60s 超过退避总预算 5s，不等待直接抛');
 });
 
 test('DELETE 带 JSON body、Content-Type 与幂等键（DELETE /api/me）', async () => {
