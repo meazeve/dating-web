@@ -546,7 +546,7 @@ function createOnboardingEngine(options = {}) {
     return lines.length ? lines.join('；') : '无';
   }
 
-  async function callLlm({ history, content, state, fields, sessionId, requestId: rid }) {
+  async function callLlm({ history, content, state, fields, sessionId, boundaryTopic, requestId: rid }) {
     if (!llm || typeof llm.complete !== 'function') {
       throw new OnboardingError('UPSTREAM_LLM', '未注入 LLM 适配器');
     }
@@ -562,7 +562,7 @@ function createOnboardingEngine(options = {}) {
       kb_criteria: refs.criteria,
       kb_topics: refs.topics,
       ...personaVars(fields)
-    });
+    }) + (boundaryTopic ? '\n\n' + prompts.render('boundaryTurn', { topic: boundaryTopic }) : '');
     const extractSystem = prompts.render('extractSystem', { state, focus_fields: focusLabels });
     const messages = [
       { role: 'system', content: extractSystem },
@@ -935,6 +935,20 @@ function createOnboardingEngine(options = {}) {
     if (boundary) {
       kbGaps = [{ question: `越界话题：${boundary.topic}（"${boundary.quote}"）`, reason: 'out_of_scope', topic: boundary.topic }];
       degraded = 'boundary_redirect';
+      /* 越界话题也交给模型自然回应（boundary_turn 约束婉拒口径），拿不到回复再退回固定模板 */
+      try {
+        llmOut = await phase('llm', () => callLlm({
+          history,
+          content: text,
+          state: effective.state,
+          fields: fieldsUtil.applyPatch(draft.fields, ruleFields),
+          sessionId,
+          boundaryTopic: boundary.topic,
+          requestId: options.requestId
+        }));
+      } catch (error) {
+        logWarn('onboarding.boundary_llm_failed', { reason: error && (error.kind || error.code) ? (error.kind || error.code) : 'llm_error' });
+      }
     } else {
       try {
         llmOut = await phase('llm', () => callLlm({
@@ -1031,7 +1045,10 @@ function createOnboardingEngine(options = {}) {
     const replyQuestion = reply && reply.match(/[^。！？!?\n]*[？?]/g);
     const alignedReply = aligned(reply) && replyQuestion && aligned(replyQuestion[0]);
     if (alignedReply) nextQuestion.question = replyQuestion[0].trim();
-    const finalReply = String(alignedReply && !boundary ? reply : templateReply({
+    /* 越界轮的模型回复要过防漏闸：复述了越界原话或话题名就退回固定模板 */
+    const boundaryReplySafe = !boundary || !reply
+      || (!reply.includes(boundary.quote) && !reply.includes(boundary.topic));
+    const finalReply = String(alignedReply && boundaryReplySafe ? reply : templateReply({
       fields: mergedFields, state: nextState, turnCount, nextQuestion,
       forced: transition.forced, boundary, missing, captured: capturedKeys
     })).slice(0, POLICY.MAX_REPLY_CHARS);

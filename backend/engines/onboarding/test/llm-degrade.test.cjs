@@ -150,3 +150,38 @@ test('越界话题：不回答，转 kb_gaps，仍给安全回复', async () => 
   assert.equal(r.message.content.length > 0, true);
   assert.equal(/吃什么药/.test(r.message.content), false, '不能复述越界内容');
 });
+
+test('越界话题：模型自然婉拒只要合规就采用，不再套固定模板', async () => {
+  const reply = '这种事我真不敢给建议，还是听医生的更稳。对了，平时怎么称呼你？';
+  const h = createHarness({ llmMode: 'ok', reply });
+  const started = await h.engine.startSession({ userId: USER });
+
+  const r = await h.send(started.session.id, '我最近确诊了抑郁症，该吃什么药？');
+
+  assert.equal(r.degraded, 'boundary_redirect');
+  assert.equal(r.message.content, reply);
+  assert.equal(h.llm.calls.length, 1, '越界轮也要交给模型');
+  assert.match(h.llm.calls[0].system, /超出资料收集范围/);
+});
+
+test('越界话题：模型回复复述越界细节时退回安全模板', async () => {
+  const h = createHarness({ llmMode: 'ok', reply: '确诊后按医嘱吃药，别拖。平时怎么称呼你？' });
+  const started = await h.engine.startSession({ userId: USER });
+
+  const r = await h.send(started.session.id, '我最近确诊了抑郁症，该吃什么药？');
+
+  assert.equal(r.degraded, 'boundary_redirect');
+  assert.equal(/确诊|吃药/.test(r.message.content), false, '不能复述越界细节');
+  assert.match(r.message.content, /答不准/);
+});
+
+test('越界话题：模型不可用时退回固定安全模板', async () => {
+  const h = createHarness({ llmMode: 'timeout' });
+  const started = await h.engine.startSession({ userId: USER });
+
+  const r = await h.send(started.session.id, '我最近确诊了抑郁症，该吃什么药？');
+
+  assert.equal(r.degraded, 'boundary_redirect');
+  assert.match(r.message.content, /答不准/);
+  assert.equal(/吃什么药/.test(r.message.content), false);
+});

@@ -27,7 +27,7 @@ test('开始会话：S0 + 一条不含模板注释的破冰消息 + 空进度', 
   assert.equal(started.messages[0].role, 'agent');
   assert.equal(/<!--/.test(started.messages[0].content), false, '模板版本注释不得出现在用户可见话术里');
   assert.match(started.messages[0].content, /称呼/);
-  assert.equal(started.promptVersion, 'onboarding-prompts-2.1.2');
+  assert.equal(started.promptVersion, 'onboarding-prompts-2.1.3');
 });
 
 test('单活跃会话：再次开始直接恢复同一个会话（断点续聊）', async () => {

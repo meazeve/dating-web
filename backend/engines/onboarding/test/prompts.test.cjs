@@ -27,7 +27,7 @@ test('模板文件齐全且不含未渲染占位符残留（加载时已 trim/�
   assert.equal(opening.startsWith('<!--'), false, '模板版本注释要被剥掉');
   assert.equal(opening.includes('{{'), true, '模板里应当保留占位符写法');
 
-  for (const name of ['system', 'probe', 'converge', 'confirmSummary', 'boundary', 'extractSystem']) {
+  for (const name of ['system', 'probe', 'converge', 'confirmSummary', 'boundary', 'boundaryTurn', 'extractSystem']) {
     const tpl = prompts.template(name);
     assert.equal(tpl.trim().length > 0, true, `${name} 为空`);
     assert.equal(tpl.includes('<!--'), false, `${name} 仍有 HTML 注释`);
@@ -53,6 +53,10 @@ test('render 注入变量：全部替换', () => {
 
   const boundary = prompts.render('boundary', { topic: '医疗诊断', question: '我们继续聊资料吧。' });
   assert.match(boundary, /医疗诊断/);
+
+  const boundaryTurn = prompts.render('boundaryTurn', { topic: '医疗诊断' });
+  assert.match(boundaryTurn, /医疗诊断/);
+  assert.match(boundaryTurn, /自然婉拒|不套固定句式/);
 });
 
 test('缺变量必须抛错，而不是把 {{x}} 发给模型', () => {
@@ -102,5 +106,5 @@ test('确定性：同一 seed 的 ack 稳定，schema 可直接给适配器', ()
   assert.equal(typeof schema, 'object');
   assert.equal(typeof schema.properties, 'object');
   assert.equal(schema.properties.extractedFields === undefined ? false : true, true);
-  assert.equal(prompts.PROMPT_VERSION, 'onboarding-prompts-2.1.2');
+  assert.equal(prompts.PROMPT_VERSION, 'onboarding-prompts-2.1.3');
 });
