@@ -4,7 +4,7 @@
  * 纯环境变量读取 + 校验。不做任何网络调用，不读文件，方便单测注入 env。
  *
  * 设计约束：
- *  - 密钥只从 env 读，缺失就抛错，绝不给默认值（与 backend/matching/supabase.cjs 一致）
+ *  - 密钥只从 env 读（OpenMinds 由加密供应商设置并入 env），缺失就抛错，绝不给默认值
  *  - base url 必须是 HTTPS，或 loopback 上的 HTTP（本地推理服务）
  *  - LLM_BUDGET_CNY 默认空 = 不封顶；设了值才启用熔断。但「不封顶」不等于「不记账」，
  *    记账由 usage.cjs 无条件执行。
@@ -142,6 +142,22 @@ const PROVIDERS = Object.freeze({
     apiKeyRequired: true,
     // 第三个 key，同样只用于故障转移链
     defaultRoutes: Object.freeze({}),
+  }),
+  openminds: Object.freeze({
+    baseUrlEnv: 'OPENMINDS_BASE_URL',
+    apiKeyEnv: 'LLM_API_KEY_OPENMINDS',
+    defaultBaseUrl: 'https://openminds.one/v1',
+    apiKeyRequired: true,
+    settingsManaged: true,
+    wireApi: 'responses',
+    headers: Object.freeze({ 'x-openai-actor-authorization': 'local-image-extension' }),
+    defaultRoutes: Object.freeze({
+      extract: 'gpt-6.1-sol',
+      dialogue: 'gpt-6.1-sol',
+      dialogue_judge: 'gpt-6.1-sol',
+      dialogue_express: 'gpt-6.1-sol',
+      reason_card: 'gpt-6.1-sol',
+    }),
   }),
 });
 
@@ -526,6 +542,8 @@ function resolveCredentials(env, providerName, spec) {
     apiKey,
     apiKeyEnv: spec.apiKeyEnv,
     baseUrlEnv: spec.baseUrlEnv,
+    wireApi: spec.wireApi || 'chat',
+    headers: spec.headers || Object.freeze({}),
   };
 }
 
@@ -716,6 +734,8 @@ function resolveChainEntry(env, { known, specFor, providers }, raw) {
     model: modelId,
     baseUrl: credentials.baseUrl,
     apiKey: credentials.apiKey,
+    wireApi: credentials.wireApi || 'chat',
+    headers: credentials.headers || Object.freeze({}),
   };
 }
 

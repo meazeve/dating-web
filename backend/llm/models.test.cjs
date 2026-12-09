@@ -60,6 +60,7 @@ test('deepseek models are registered with peak, cache-miss split pricing', () =>
     'glm-5',
     'glm-5.2',
     'glm-5.3-flash',
+    'gpt-6.1-sol',
     // 腾讯 TokenHub
     'hunyuan-role-latest',
     'hy-role',

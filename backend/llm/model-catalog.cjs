@@ -19,9 +19,9 @@ function normalizeModels(rows, provider, secret) {
   return Array.from(result.values());
 }
 
-async function discoverModels({ baseUrl, apiKey, provider, fetchImpl = fetch, maxModels = 1000 }) {
+async function discoverModels({ baseUrl, apiKey, provider, headers: providerHeaders = {}, fetchImpl = fetch, maxModels = 1000 }) {
   const start = new URL(baseUrl.replace(/\/+$/, '') + '/models');
-  const headers = { Accept: 'application/json' };
+  const headers = { ...providerHeaders, Accept: 'application/json' };
   if (apiKey) headers.Authorization = 'Bearer ' + apiKey;
   let next = start;
   const seen = new Set();

@@ -461,7 +461,7 @@ test('the vocabularies match what p3_admin declares', () => {
     'timeout',
     'unknown_model',
   ]);
-  assert.deepEqual([...ENDPOINT_VALUES], ['chat/completions', 'embeddings']);
+  assert.deepEqual([...ENDPOINT_VALUES], ['chat/completions', 'responses', 'embeddings']);
   assert.deepEqual([...USAGE_STATUSES], ['ok', 'error']);
 });
 

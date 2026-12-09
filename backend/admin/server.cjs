@@ -581,7 +581,8 @@ function createAdminServer(options = {}) {
     const registered = await store.providers.list(session.accessToken);
     const alreadyRegistered = (Array.isArray(registered) ? registered : []).some(row => row && row.name === name);
     const managed = providerSettings.publicView(name).managed === true;
-    if ((require('../llm/config.cjs').PROVIDERS[name] || alreadyRegistered) && !managed) return json(res, 409, { error: 'existing_provider_protected', message: '该供应商在接入新供应商功能之前已存在，按只读保护处理；不会修改其密钥、地址、模型或原有路由' });
+    const builtIn = require('../llm/config.cjs').PROVIDERS[name];
+    if ((builtIn && builtIn.settingsManaged !== true && !managed) || (!builtIn && alreadyRegistered && !managed)) return json(res, 409, { error: 'existing_provider_protected', message: '该供应商在接入新供应商功能之前已存在，按只读保护处理；不会修改其密钥、地址、模型或原有路由' });
     const apiKey = body.api_key;
     if (apiKey !== undefined && (typeof apiKey !== 'string' || apiKey.length > 8192 || Array.from(apiKey).some(c => c.charCodeAt(0) < 32))) return json(res, 400, { error: 'bad_request', message: '密钥格式不合法' });
     if (apiKey && !credentialWritable(req)) return json(res, 403, { error: 'https_required', message: '请使用 HTTPS 或本机回环地址更新密钥，禁止在公网 HTTP 上传输密钥' });

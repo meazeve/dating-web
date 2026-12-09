@@ -158,7 +158,8 @@ function createLlmBridge(options = {}) {
   function load(overrides) {
     // 停用（is_active=false）的 provider 不参与路由。
     const active = registryRows.filter(entry => entry.is_active !== false);
-    return configModule.toPublicView(configModule.loadConfig(env, overrides || null, active));
+    const settings = require('../llm/provider-settings.cjs').createProviderSettings(env);
+    return configModule.toPublicView(configModule.loadConfig(settings.mergeEnv(env), overrides || null, active));
   }
 
   return {
@@ -219,18 +220,18 @@ function createLlmBridge(options = {}) {
       let creds;
       try {
         const settings = require('../llm/provider-settings.cjs').createProviderSettings(env);
-        const source = configModule.PROVIDERS[name] ? env : settings.mergeEnv(env);
+        const source = settings.mergeEnv(env);
         creds = configModule.resolveProviderCredentials(source, name, registryRows.filter(row => row.is_active !== false));
       } catch (error) {
         return { ok: false, ...toPublic(error) };
       }
       if (kind === 'models') {
         const started = Date.now();
-        const result = await require('../llm/model-catalog.cjs').discoverModels({ baseUrl: creds.baseUrl, apiKey: creds.apiKey, provider: name, fetchImpl });
+        const result = await require('../llm/model-catalog.cjs').discoverModels({ baseUrl: creds.baseUrl, apiKey: creds.apiKey, provider: name, headers: creds.headers, fetchImpl });
         return { ...result, latencyMs: Date.now() - started };
       }
       const baseUrl = String(creds.baseUrl || '').replace(/\/+$/, '');
-      const headers = { Accept: 'application/json' };
+      const headers = { ...(creds.headers || {}), Accept: 'application/json' };
       if (creds.apiKey) headers.Authorization = `Bearer ${creds.apiKey}`;
 
       const startedAt = Date.now();
@@ -241,7 +242,9 @@ function createLlmBridge(options = {}) {
       async function recordProbe(status, errorKind, json) {
         if (kind === 'models' || !sink) return;
         const raw = (json && json.usage) || {};
-        await tracker.record({ purpose: 'admin_probe', provider: name, model, endpoint: 'chat/completions', status, errorKind, usageKnown: Number.isInteger(raw.prompt_tokens) && Number.isInteger(raw.completion_tokens), promptTokens: Math.max(0, Number(raw.prompt_tokens) || 0), completionTokens: Math.max(0, Number(raw.completion_tokens) || 0), latencyMs: Date.now() - startedAt, attempts: 1 });
+        const input = creds.wireApi === 'responses' ? raw.input_tokens : raw.prompt_tokens;
+        const output = creds.wireApi === 'responses' ? raw.output_tokens : raw.completion_tokens;
+        await tracker.record({ purpose: 'admin_probe', provider: name, model, endpoint: creds.wireApi === 'responses' ? 'responses' : 'chat/completions', status, errorKind, usageKnown: Number.isInteger(input) && Number.isInteger(output), promptTokens: Math.max(0, Number(input) || 0), completionTokens: Math.max(0, Number(output) || 0), latencyMs: Date.now() - startedAt, attempts: 1 });
       }
       let response;
       try {
@@ -249,15 +252,14 @@ function createLlmBridge(options = {}) {
           response = await fetchImpl(`${baseUrl}/models`, { headers, signal: AbortSignal.timeout(15000) });
         } else {
           if (!model) return { ok: false, kind: 'config', message: '缺少 model' };
-          response = await fetchImpl(`${baseUrl}/chat/completions`, {
+          const responses = creds.wireApi === 'responses';
+          response = await fetchImpl(`${baseUrl}/${responses ? 'responses' : 'chat/completions'}`, {
             method: 'POST',
             signal: AbortSignal.timeout(15000),
             headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              model,
-              messages: [{ role: 'user', content: 'This is a connectivity test. Reply with just: OK' }],
-              max_tokens: 8,
-            }),
+            body: JSON.stringify(responses
+              ? { model, input: [{ role: 'user', content: 'This is a connectivity test. Reply with just: OK' }], max_output_tokens: 8, store: false, stream: false }
+              : { model, messages: [{ role: 'user', content: 'This is a connectivity test. Reply with just: OK' }], max_tokens: 8 }),
           });
         }
       } catch {
@@ -290,8 +292,9 @@ function createLlmBridge(options = {}) {
           .map(id => id.slice(0, 300));
         return { ok: true, models, latencyMs };
       }
-      const choice = json && json.choices && json.choices[0];
-      const content = choice && choice.message ? choice.message.content : null;
+      const content = creds.wireApi === 'responses'
+        ? require('../llm/chat-wire.cjs').readChatContent({ wireApi: 'responses' }, json)
+        : (json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content);
       if (typeof content !== 'string') {
         await recordProbe('error', 'invalid_response', json);
         return { ok: false, kind: 'invalid_response', message: '上游返回缺少有效内容', latencyMs };

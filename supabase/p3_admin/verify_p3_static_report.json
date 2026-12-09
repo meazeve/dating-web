@@ -547,7 +547,7 @@
       "detail": ""
     },
     {
-      "name": "用户侧 RPC p3_my_tickets 以 auth.uid() 限定范围且未登录报 42501",
+      "name": "用户侧 RPC p3_reply_ticket 以 auth.uid() 限定范围且未登录报 42501",
       "ok": true,
       "detail": ""
     },
@@ -557,17 +557,12 @@
       "detail": ""
     },
     {
+      "name": "用户侧 RPC p3_my_tickets 以 auth.uid() 限定范围且未登录报 42501",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "用户侧 RPC p3_close_ticket 以 auth.uid() 限定范围且未登录报 42501",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "用户侧 RPC p3_reply_ticket 以 auth.uid() 限定范围且未登录报 42501",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_revoke_role 只允许 super_admin",
       "ok": true,
       "detail": ""
     },
@@ -577,12 +572,12 @@
       "detail": ""
     },
     {
-      "name": "p3_audit_query 只允许 super_admin",
+      "name": "p3_revoke_role 只允许 super_admin",
       "ok": true,
       "detail": ""
     },
     {
-      "name": "p3_support_reply 允许 support/super_admin（客服可用）",
+      "name": "p3_audit_query 只允许 super_admin",
       "ok": true,
       "detail": ""
     },
@@ -592,17 +587,12 @@
       "detail": ""
     },
     {
+      "name": "p3_support_reply 允许 support/super_admin（客服可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "p3_support_ticket_detail 允许 support/super_admin（客服可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_ban_user 允许 ops/super_admin（客服不可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_ops_user_snapshot 允许 ops/super_admin（客服不可用）",
       "ok": true,
       "detail": ""
     },
@@ -612,17 +602,7 @@
       "detail": ""
     },
     {
-      "name": "p3_audit_query_self 允许 ops/super_admin（客服不可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_set_model_config 允许 ops/super_admin（客服不可用）",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "p3_unban_user 允许 ops/super_admin（客服不可用）",
+      "name": "p3_ban_user 允许 ops/super_admin（客服不可用）",
       "ok": true,
       "detail": ""
     },
@@ -632,7 +612,27 @@
       "detail": ""
     },
     {
+      "name": "p3_export_llm_usage 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_audit_query_self 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_unban_user 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "p3_get_model_config 允许 ops/super_admin（客服不可用）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "p3_set_model_config 允许 ops/super_admin（客服不可用）",
       "ok": true,
       "detail": ""
     },
@@ -642,7 +642,7 @@
       "detail": ""
     },
     {
-      "name": "p3_export_llm_usage 允许 ops/super_admin（客服不可用）",
+      "name": "p3_ops_user_snapshot 允许 ops/super_admin（客服不可用）",
       "ok": true,
       "detail": ""
     },
@@ -1092,7 +1092,7 @@
       "detail": ""
     },
     {
-      "name": "llm_usage 有 endpoint 约束（chat/completions | embeddings）",
+      "name": "llm_usage 有 endpoint 约束（chat/completions | responses | embeddings）",
       "ok": true,
       "detail": ""
     },

@@ -105,13 +105,13 @@ test('带点的 token（主机名 / 文件名）被形状规则挡住，无点�
 });
 
 test('已登记的 endpoint 相对值不被误伤', () => {
-  const view = toPublicError(new Error('endpoint "chat/completions" not in (chat/completions, embeddings)'));
+  const view = toPublicError(new Error('endpoint "responses" not in (chat/completions, responses, embeddings)'));
   // 固定模板里没有 <内部路径> 之类的占位符 —— 白名单方案不需要占位符
   assert.equal(view.message.includes('<内部路径>'), false);
   assert.equal(view.message.includes('<地址>'), false);
   assert.equal(view.message.includes('<内部文件>'), false);
-  // 'chat/completions' 与 'embeddings' 都在受控词表（ENDPOINT_VALUES）里，
-  // 是公开 API 相对路径、不是内部路径，必须原样保留
+  // 所有已登记 endpoint 都是公开 API 相对路径、不是内部路径，必须原样保留
+  assert.match(view.message, /responses/);
   assert.match(view.message, /chat\/completions/);
   assert.match(view.message, /embeddings/);
 });

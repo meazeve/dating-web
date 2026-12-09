@@ -32,7 +32,8 @@ function createProviderSettings(env = process.env) {
   }
   function save(name, input) {
     if (!validName(name)) throw new Error('invalid provider name');
-    if (require('./config.cjs').PROVIDERS[name]) throw new Error('existing provider is protected');
+    const provider = require('./config.cjs').PROVIDERS[name];
+    if (provider && provider.settingsManaged !== true) throw new Error('existing provider is protected');
     const all = read();
     const next = { ...(all[name] || {}) };
     if (input.managed) next.managed = true;
@@ -79,7 +80,7 @@ function createProviderSettings(env = process.env) {
     for (const [name, row] of Object.entries(read())) {
       const key = 'LLM_API_KEY_' + name.toUpperCase();
       // 环境变量里已有的密钥优先：本地文件永远不能替换原有供应商的凭据。
-      if (validName(name) && !PROVIDERS[name] && row.secret && result[key] === undefined) result[key] = decrypt(row.secret);
+      if (validName(name) && (!PROVIDERS[name] || PROVIDERS[name].settingsManaged === true) && row.secret && result[key] === undefined) result[key] = decrypt(row.secret);
     }
     return result;
   }

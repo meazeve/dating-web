@@ -177,7 +177,7 @@ function assertLedgerInvariants(row) {
  * @property {string} purpose         extract / dialogue / reason_card / embedding
  * @property {string} provider        zhipu / deepseek / local
  * @property {string} model           model id
- * @property {string} endpoint        chat/completions | embeddings
+ * @property {string} endpoint        chat/completions | responses | embeddings
  * @property {'ok'|'error'} status
  * @property {string|null} errorKind  失败时的错误分类
  * @property {number} promptTokens

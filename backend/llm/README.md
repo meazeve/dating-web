@@ -450,7 +450,7 @@ sink 默认失败即抛错（`sinkFailureMode: 'throw'`）：宁可让调用失�
 | `requestId` | `request_id` / `p_request_id` | 幂等唯一键。**永不为空** —— 缺省自动生成 UUID，所以幂等去重始终生效 |
 | `userId` | `user_id` / `p_user_id` | 可空，无外键 |
 | `purpose` / `provider` / `model` | 同名 | |
-| `endpoint` | `endpoint` / `p_endpoint` | 只允许 `chat/completions` / `embeddings` |
+| `endpoint` | `endpoint` / `p_endpoint` | 只允许 `chat/completions` / `responses` / `embeddings` |
 | `promptTokens` / `completionTokens` | `prompt_tokens` / `p_prompt_tokens` 等 | |
 | `totalTokens` | `total_tokens` / `p_total_tokens` | **恒等于 prompt + completion**（表上有 CHECK 约束） |
 | `costCny` | `cost_cny` / `p_cost_cny` | **可为 NULL**，见下 |

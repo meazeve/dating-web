@@ -155,7 +155,7 @@ create table if not exists public.llm_usage (
   purpose text not null check (char_length(purpose) between 1 and 60),
   provider text not null check (char_length(provider) between 1 and 60),
   model text not null check (char_length(model) between 1 and 120),
-  endpoint text not null check (endpoint in ('chat/completions', 'embeddings')),
+  endpoint text not null check (endpoint in ('chat/completions', 'responses', 'embeddings')),
   prompt_tokens int not null check (prompt_tokens >= 0),
   completion_tokens int not null check (completion_tokens >= 0),
   total_tokens int not null check (total_tokens >= 0),

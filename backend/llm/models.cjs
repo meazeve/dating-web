@@ -468,6 +468,20 @@ const MODELS = Object.freeze({
     note: '智谱官方 · GLM-5.3-Flash（2026-12 实测可用，推理型，content 在 reasoning 之后返回）。价格未核价，按 glm-4-flashx 档估算。',
     priceVerifiedAt: null,
   }),
+  'gpt-6.1-sol': Object.freeze({
+    id: 'gpt-6.1-sol',
+    provider: 'openminds',
+    kind: 'chat',
+    pricing: Object.freeze({ type: 'flat', cnyPerMillionTokens: null }),
+    priceCnyPerMillionTokens: null,
+    contextTokens: null,
+    maxOutputTokens: null,
+    dimensions: null,
+    concurrencyLimit: null,
+    tier: 'unpriced',
+    note: 'OpenMinds Responses API。价格和上下文上限尚未核实，cost_cny 保持 null。',
+    priceVerifiedAt: null,
+  }),
 });
 
 /**
@@ -481,7 +495,7 @@ const DEPRECATED_MODEL_IDS = Object.freeze({
 });
 
 /** 已知 provider 名单（与 config.cjs 的 PROVIDERS 保持一致）。 */
-const KNOWN_PROVIDERS = Object.freeze(['zhipu', 'deepseek', 'local', 'qwen', 'amd', 'tokenhub', 'tokenhub2', 'tokenhub3']);
+const KNOWN_PROVIDERS = Object.freeze(['zhipu', 'deepseek', 'local', 'qwen', 'amd', 'tokenhub', 'tokenhub2', 'tokenhub3', 'openminds']);
 
 /**
  * 错误分类的权威取值表。
@@ -503,7 +517,7 @@ const ERROR_KINDS = Object.freeze([
 /**
  * 端点路径的权威取值表（落库契约 llm_usage.endpoint 的 check 约束）。
  */
-const ENDPOINT_VALUES = Object.freeze(['chat/completions', 'embeddings']);
+const ENDPOINT_VALUES = Object.freeze(['chat/completions', 'responses', 'embeddings']);
 
 /** 本层 entry.status 的取值（落库契约 llm_usage.status 的 check 约束）。 */
 const USAGE_STATUSES = Object.freeze(['ok', 'error']);

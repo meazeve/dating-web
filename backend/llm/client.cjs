@@ -17,6 +17,7 @@
  */
 
 const { randomUUID } = require('node:crypto');
+const { buildChatRequest, readChatContent, readUsage } = require('./chat-wire.cjs');
 const {
   PURPOSES,
   PURPOSE_KIND,
@@ -172,6 +173,8 @@ function createClient(config, deps = {}) {
       model: modelId,
       baseUrl: credentials.baseUrl,
       apiKey: credentials.apiKey,
+      wireApi: credentials.wireApi || 'chat',
+      headers: credentials.headers || {},
     };
   }
 
@@ -187,8 +190,8 @@ function createClient(config, deps = {}) {
     }
   }
 
-  function buildHeaders(apiKey) {
-    const headers = { 'Content-Type': 'application/json', Accept: 'application/json' };
+  function buildHeaders(apiKey, providerHeaders = {}) {
+    const headers = { ...providerHeaders, 'Content-Type': 'application/json', Accept: 'application/json' };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     return headers;
   }
@@ -197,11 +200,11 @@ function createClient(config, deps = {}) {
    * 发送一次 HTTP（不做重试决策），返回 { status, ok, json, text, headers }。
    * @param {number} attemptTimeoutMs 本次尝试的超时（已被总时长上限裁剪）
    */
-  async function sendOnce(url, body, attemptTimeoutMs, apiKey) {
+  async function sendOnce(url, body, attemptTimeoutMs, route) {
     const signal = AbortSignal.timeout(attemptTimeoutMs);
     const response = await fetchImpl(url, {
       method: 'POST',
-      headers: buildHeaders(apiKey),
+      headers: buildHeaders(route.apiKey, route.headers),
       body: JSON.stringify(body),
       signal,
     });
@@ -217,7 +220,7 @@ function createClient(config, deps = {}) {
     return { status: response.status, ok: response.ok, json, text, headers: response.headers };
   }
 
-  async function call({ purpose, kind, route, body, requestId, userId }) {
+  async function call({ purpose, kind, route, body, path: requestPath, requestId, userId }) {
     // 两道熔断，**或**关系。必须在发请求前判定 —— 熔断的意义就是不要再花钱。
     if (usage) {
       const reason = usage.overBudgetReason();
@@ -243,7 +246,7 @@ function createClient(config, deps = {}) {
       }
     }
 
-    const path = endpoints[kind];
+    const path = requestPath || endpoints[kind];
     const url = endpointUrl(route.baseUrl, path);
     const startedAt = now();
     // 总墙钟截止点：覆盖首次尝试 + 全部重试 + 退避等待（项目文档：单轮 8s）
@@ -269,7 +272,7 @@ function createClient(config, deps = {}) {
 
       let outcome;
       try {
-        outcome = await sendOnce(url, body, Math.min(timeoutMs, remaining), route.apiKey);
+        outcome = await sendOnce(url, body, Math.min(timeoutMs, remaining), route);
       } catch (error) {
         const kindOfError = classifyThrown(error);
         const message = (error && error.message) || String(error);
@@ -362,41 +365,6 @@ function createClient(config, deps = {}) {
     return BASE_BACKOFF_MS * 2 ** attemptIndex + Math.floor(random() * JITTER_MS);
   }
 
-  /**
-   * 归一化 provider 的 usage。
-   *
-   * `totalTokens` 一律由 prompt + completion 推导，**不使用** provider 报的 total_tokens ——
-   * 因为落库契约（supabase/p3_admin）有硬约束 total_tokens = prompt_tokens + completion_tokens，
-   * 报的值一旦不一致会被 DB 拒。provider 报的值保留在 `reportedTotalTokens` 供数据质量排查。
-   *
-   * `promptCacheHitTokens` 仅供人工参考，**不参与 cost 计算**
-   * （输入一律按缓存未命中计价，保守方向，见 models.cjs 文件头）。
-   */
-  function readUsage(json) {
-    const raw = (json && json.usage) || {};
-    const promptTokens = Number(raw.prompt_tokens) || 0;
-    const completionTokens = Number(raw.completion_tokens) || 0;
-    const reportedTotalTokens =
-      raw.total_tokens === undefined || raw.total_tokens === null
-        ? null
-        : Number(raw.total_tokens) || 0;
-    // DeepSeek 在 usage 里带 prompt_cache_hit_tokens / prompt_cache_miss_tokens
-    const promptCacheHitTokens = Number(raw.prompt_cache_hit_tokens) || 0;
-    const promptCacheMissTokens =
-      raw.prompt_cache_miss_tokens === undefined || raw.prompt_cache_miss_tokens === null
-        ? null
-        : Number(raw.prompt_cache_miss_tokens) || 0;
-    return {
-      usageKnown: Boolean(json && json.usage && Number.isInteger(raw.prompt_tokens) && raw.prompt_tokens >= 0 && Number.isInteger(raw.completion_tokens) && raw.completion_tokens >= 0),
-      promptTokens,
-      completionTokens,
-      totalTokens: promptTokens + completionTokens,
-      reportedTotalTokens,
-      promptCacheHitTokens,
-      promptCacheMissTokens,
-    };
-  }
-
   async function recordSuccess({
     purpose,
     route,
@@ -406,8 +374,9 @@ function createClient(config, deps = {}) {
     latencyMs,
     requestId,
     userId,
+    wireApi = route.wireApi || 'chat',
   }) {
-    const tokens = readUsage(json);
+    const tokens = readUsage(json, wireApi);
     if (!usage) return tokens;
     await usage.record({
       purpose,
@@ -470,14 +439,14 @@ function createClient(config, deps = {}) {
     config,
 
     /**
-     * chat/completions 调用。
+     * Chat Completions 或 Responses API 调用。
      * @param {Object} options
      * @param {string} [options.purpose] extract / dialogue / reason_card
      * @param {Array<{role:string,content:string}>} options.messages
      * @param {string} [options.model] 覆盖用途路由
      * @param {number} [options.temperature]
      * @param {number} [options.maxTokens]
-     * @param {'text'|'json'} [options.responseFormat] 'json' → response_format.type=json_object
+     * @param {'text'|'json'} [options.responseFormat] 'json' → provider-specific JSON mode
      * @param {string} [options.requestId] 幂等 id；缺省自动生成 UUID（落库契约要求非空唯一）
      * @param {string} [options.userId] 业务用户 id，透传给 usage（可空）
      * @param {Object} [options.extraBody] 透传给 provider 的额外字段
@@ -498,25 +467,17 @@ function createClient(config, deps = {}) {
       const requestId = options.requestId || newRequestId();
       const userId = options.userId === undefined ? null : options.userId;
 
-      const body = { model: route.model, messages: options.messages };
-      if (options.temperature !== undefined) body.temperature = options.temperature;
-      if (options.maxTokens !== undefined) body.max_tokens = options.maxTokens;
-      if (options.responseFormat === 'json') body.response_format = { type: 'json_object' };
-      if (options.extraBody) Object.assign(body, options.extraBody);
-      /* glm-5.x 是推理型：默认思考常 20s+ 且挤占 max_tokens；实测低思考 ~3s，JSON 与回复质量一致。 */
-      if (route.provider === 'zhipu' && /^glm-5/.test(route.model) && body.reasoning_effort === undefined) {
-        body.reasoning_effort = 'low';
-      }
-
-      const path = endpoints.chat;
+      const { body, path } = buildChatRequest(route, options, endpoints.chat);
       let result;
       let effectiveRoute = route;
+      let effectivePath = path;
       try {
         result = await call({
           purpose,
           kind: 'chat',
           route,
           body,
+          path,
           requestId,
           userId,
         });
@@ -532,20 +493,20 @@ function createClient(config, deps = {}) {
         let lastFallbackError = null;
         let recovered = false;
         for (const fb of candidates) {
-          const fbRoute = { provider: fb.provider, model: fb.model, baseUrl: fb.baseUrl, apiKey: fb.apiKey };
-          const fbBody = Object.assign({}, body, { model: fb.model });
-          // reasoning_effort 是智谱专有参数，备用 provider 不认
-          if (fbRoute.provider !== 'zhipu') delete fbBody.reasoning_effort;
+          const fbRoute = { provider: fb.provider, model: fb.model, baseUrl: fb.baseUrl, apiKey: fb.apiKey, wireApi: fb.wireApi || 'chat', headers: fb.headers || {} };
+          const { body: fbBody, path: fbPath } = buildChatRequest(fbRoute, { ...options, model: fb.model }, endpoints.chat);
           try {
             result = await call({
               purpose,
               kind: 'chat',
               route: fbRoute,
               body: fbBody,
+              path: fbPath,
               requestId,
               userId,
             });
             effectiveRoute = fbRoute;
+            effectivePath = fbPath;
             recovered = true;
             break;
           } catch (fallbackError) {
@@ -563,18 +524,18 @@ function createClient(config, deps = {}) {
       const { json, attempts, latencyMs } = result;
 
       const choice = Array.isArray(json.choices) ? json.choices[0] : null;
-      const rawContent = choice && choice.message ? choice.message.content : undefined;
+      const rawContent = readChatContent(effectiveRoute, json);
       if (typeof rawContent !== 'string') {
         throw await recordShapeError({
           purpose,
           route: effectiveRoute,
-          path,
+          path: effectivePath,
           json,
           attempts,
           latencyMs,
           requestId,
           userId,
-          message: 'chat response is missing choices[0].message.content',
+          message: 'chat response is missing valid assistant text',
         });
       }
       // TokenHub 的推理型模型会把思维链写进正文（<think>…</think>），不能直接展示给用户。
@@ -585,12 +546,13 @@ function createClient(config, deps = {}) {
       const tokens = await recordSuccess({
         purpose,
         route: effectiveRoute,
-        path,
+        path: effectivePath,
         json,
         attempts,
         latencyMs,
         requestId,
         userId,
+        wireApi: effectiveRoute.wireApi,
       });
 
       return {
@@ -598,7 +560,9 @@ function createClient(config, deps = {}) {
         model: json.model || effectiveRoute.model,
         provider: effectiveRoute.provider,
         requestId,
-        finishReason: choice.finish_reason === undefined ? null : choice.finish_reason,
+        finishReason: effectiveRoute.wireApi === 'responses'
+          ? (json.status === 'incomplete' ? 'length' : 'stop')
+          : (choice.finish_reason === undefined ? null : choice.finish_reason),
         usage: tokens,
         attempts,
         latencyMs,

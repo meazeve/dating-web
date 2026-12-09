@@ -590,8 +590,8 @@ def main() -> int:
         check(f"llm_usage error_kind 枚举含 {kind}", f"'{kind}'" in usage_body)
     check("llm_usage 的 error_kind 用 text + check（不用 enum 类型，便于加值）",
           "error_kind text check" in usage_body and "create type" not in code_l)
-    check("llm_usage 有 endpoint 约束（chat/completions | embeddings）",
-          "endpoint text not null check (endpoint in ('chat/completions', 'embeddings'))" in usage_body)
+    check("llm_usage 有 endpoint 约束（chat/completions | responses | embeddings）",
+          "endpoint text not null check (endpoint in ('chat/completions', 'responses', 'embeddings'))" in usage_body)
     check("llm_usage 有 attempts（>=1，含重试的实际请求次数）",
           "attempts int not null default 1 check (attempts >= 1)" in usage_body)
     check("llm_usage 有 latency_ms", re.search(r"latency_ms int", usage_body) is not None)

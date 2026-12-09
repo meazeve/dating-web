@@ -43,6 +43,15 @@ test('defaults to zhipu with official base url, default timeouts and no budget c
   assert.deepEqual(config.endpoints, { chat: 'chat/completions', embedding: 'embeddings' });
 });
 
+test('OpenMinds resolves its built-in Responses route and requires its key', () => {
+  assert.throws(() => loadConfig({ LLM_PROVIDER_DIALOGUE: 'openminds', ZHIPU_API_KEY: KEY2 }), /LLM_API_KEY_OPENMINDS is required/);
+  const config = loadConfig({ LLM_PROVIDER_DIALOGUE: 'openminds', LLM_API_KEY_OPENMINDS: KEY, ZHIPU_API_KEY: KEY2 });
+  assert.equal(config.providers.openminds.baseUrl, 'https://openminds.one/v1');
+  assert.equal(config.providers.openminds.wireApi, 'responses');
+  assert.deepEqual(config.routes.dialogue, { provider: 'openminds', model: 'gpt-6.1-sol' });
+  assert.equal(config.providers.openminds.apiKey, KEY);
+});
+
 test('missing api key is an error, never a default', () => {
   assert.throws(() => loadConfig({}), /ZHIPU_API_KEY is required to use provider "zhipu"/);
   assert.throws(

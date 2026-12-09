@@ -253,6 +253,17 @@ test('product API startup calls a supplier registered in the ops console, origin
   assert.throws(() => createLlmFromEnv(relayEnv, { registry: rows }), /LLM_API_KEY_RELAY_NEW/);
 });
 
+test('OpenMinds key is encrypted in managed provider settings and merged only at runtime', t => {
+  const { env, settings } = fixture(t);
+  const secret = 'fixture-openminds-only';
+  settings.save('openminds', { apiKey: secret, managed: true });
+  assert.equal(fs.readFileSync(env.LLM_PROVIDER_SETTINGS_FILE, 'utf8').includes(secret), false);
+  assert.equal(settings.publicView('openminds').credential_configured, true);
+  assert.equal(settings.mergeEnv(env).LLM_API_KEY_OPENMINDS, secret);
+  assert.equal(env.LLM_API_KEY_OPENMINDS, undefined);
+  assert.throws(() => settings.save('zhipu', { apiKey: 'replacement' }), /protected/);
+});
+
 test('new-provider settings cannot change original credentials, routes or fallback chain', async t => {
   const { env, settings } = fixture(t);
   Object.assign(env, {
