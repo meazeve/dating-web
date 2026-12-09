@@ -294,3 +294,56 @@ test('checkin=cancel 取消约会、回到 mutual_yes 并通知对方', async ()
     assert.equal(complete.status, 409);
   });
 });
+
+test('取消约会接口：confirmed 后任何一方随时可取消，不受签到窗口影响，可重新提案', async () => {
+  const clock = () => new Date('2026-12-04T10:00:00.000Z');
+  await withApi({ clock }, async api => {
+    await completeOnboarding(api, USER_A);
+    const { matchId } = await createMutualMatch(api, USER_A, USER_B);
+    const date = await propose(api, matchId, USER_A, '2026-12-20T10:00:00.000Z');
+    await select(api, date.id, USER_B, date.proposals[0].id);
+    const confirmed = await confirm(api, date.id, USER_A, true);
+    assert.equal(confirmed.status, 200);
+
+    const res = await api.request('POST', '/api/dates/' + date.id + '/cancel', { user: USER_B });
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.body.data.date.status, 'cancelled');
+    assert.equal(res.body.data.date.cancelReason, 'user_cancelled');
+
+    const match = await api.repos.matching.getMatch(matchId);
+    assert.equal(match.status, 'mutual_yes');
+    const notes = await api.repos.notifications.list({ userId: USER_A, limit: 20 });
+    assert.ok(notes.items.some(item => item.title === '约会已取消'));
+
+    const again = await api.request('POST', '/api/dates/' + date.id + '/cancel', { user: USER_A });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error.code, 'STATE_INVALID');
+
+    const repropose = await api.request('POST', '/api/matches/' + matchId + '/dates/proposals', {
+      user: USER_A,
+      body: { proposals: defaultProposals('2026-12-22T15:00:00.000Z') }
+    });
+    assert.equal(repropose.status, 200, repropose.text);
+    assert.equal(repropose.body.data.date.status, 'proposed');
+  });
+});
+
+test('取消约会接口：selected 阶段非提案方也能取消，取消后不能再选方案', async () => {
+  const clock = () => new Date('2026-12-04T10:00:00.000Z');
+  await withApi({ clock }, async api => {
+    await completeOnboarding(api, USER_A);
+    const { matchId } = await createMutualMatch(api, USER_A, USER_B);
+    const date = await propose(api, matchId, USER_A, '2026-12-20T10:00:00.000Z');
+    await select(api, date.id, USER_B, date.proposals[0].id);
+
+    const res = await api.request('POST', '/api/dates/' + date.id + '/cancel', { user: USER_B });
+    assert.equal(res.status, 200, res.text);
+    assert.equal(res.body.data.date.status, 'cancelled');
+
+    const selectAgain = await api.request('POST', '/api/dates/' + date.id + '/select', {
+      user: USER_B,
+      body: { proposalId: date.proposals[0].id }
+    });
+    assert.equal(selectAgain.status, 409);
+  });
+});

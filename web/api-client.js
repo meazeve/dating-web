@@ -601,6 +601,9 @@
       confirmDate: function (dateId, confirm) {
         return client.post('/api/dates/' + encodeURIComponent(dateId) + '/confirm', { confirm: confirm !== false });
       },
+      cancelDate: function (dateId) {
+        return client.post('/api/dates/' + encodeURIComponent(dateId) + '/cancel');
+      },
       completeDate: function (dateId, occurred, note) {
         return client.post('/api/dates/' + encodeURIComponent(dateId) + '/complete', { occurred: occurred !== false, note: note || null });
       },

@@ -171,6 +171,7 @@ const ROUTES = Object.freeze([
   { method: 'GET', path: '/api/dates/:id', handler: datesRoutes.getDate },
   { method: 'POST', path: '/api/dates/:id/select', write: true, handler: datesRoutes.selectProposal },
   { method: 'POST', path: '/api/dates/:id/confirm', write: true, handler: datesRoutes.confirmDate },
+  { method: 'POST', path: '/api/dates/:id/cancel', write: true, handler: datesRoutes.cancelDate },
   { method: 'POST', path: '/api/dates/:id/complete', write: true, handler: datesRoutes.completeDate },
 
   { method: 'POST', path: '/api/feedback', write: true, idempotent: true, handler: datesRoutes.createFeedback },

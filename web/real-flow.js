@@ -1716,28 +1716,29 @@
     const statusText = DATE_TEXT[date.status] || date.status || '';
 
     let actions = '';
+    const cancelBtn = '<button class="btn btn-outline" id="date-cancel">取消约会</button>';
     if (date.status === 'proposed') {
       actions = isProposer
-        ? `<p class="small muted">方案已提交，等待对方选择。</p><button class="btn btn-outline" data-go="date-sent">查看我的方案</button>`
-        : `<button class="btn btn-primary" data-go="date-pick">去选择方案</button>`;
+        ? `<p class="small muted">方案已提交，等待对方选择。</p><button class="btn btn-outline" data-go="date-sent">查看我的方案</button>${cancelBtn}`
+        : `<button class="btn btn-primary" data-go="date-pick">去选择方案</button>${cancelBtn}`;
     } else if (date.status === 'selected') {
       if (isProposer) {
-        actions = `<button class="btn btn-primary" id="date-confirm">确认这个安排</button><button class="btn btn-outline" id="date-cancel-by-proposer">取消约会</button>`;
+        actions = `<button class="btn btn-primary" id="date-confirm">确认这个安排</button>${cancelBtn}`;
       } else if (date.proposerId) {
-        actions = `<p class="small muted">已选择方案，等待对方确认。</p><button class="btn btn-outline" data-retry="dateDetail">刷新状态</button>`;
+        actions = `<p class="small muted">已选择方案，等待对方确认。</p><button class="btn btn-outline" data-retry="dateDetail">刷新状态</button>${cancelBtn}`;
       } else {
         /* 契约暂未回传 proposerId（约会行只存在提案行上）：不能判定谁提案，
            给提案方留确认入口，非提案方会收到「只有提案方可确认」的明确错误。 */
         actions = `<p class="small muted">已选择方案，需要提出方案的一方确认。如果方案是你提出的，点下面确认。</p>
           <button class="btn btn-primary" id="date-confirm">确认这个安排</button>
-          <button class="btn btn-outline" data-retry="dateDetail">刷新状态</button>`;
+          <button class="btn btn-outline" data-retry="dateDetail">刷新状态</button>${cancelBtn}`;
       }
     } else if (date.status === 'confirmed') {
       const started = startAt && new Date(startAt).getTime() <= Date.now();
       actions = `${started ? `<button class="btn btn-primary" id="date-complete">标记已完成</button>` : ''}
         <button class="btn btn-soft btn-sm" id="checkin-safe">我已安全到达</button>
         <button class="btn btn-soft btn-sm" id="checkin-help">我需要帮助</button>
-        <button class="btn btn-outline" id="checkin-cancel">取消约会</button>
+        ${cancelBtn}
         <button class="btn btn-ghost" data-go="safety">举报 / 拉黑</button>`;
     } else if (date.status === 'completed' || date.status === 'no_show') {
       actions = `<button class="btn btn-primary" data-go="feedback-list">填写见面反馈</button>
@@ -1797,10 +1798,12 @@
     };
     document.getElementById('checkin-safe')?.addEventListener('click', () => checkin('safe'));
     document.getElementById('checkin-help')?.addEventListener('click', () => checkin('need_help'));
-    document.getElementById('checkin-cancel')?.addEventListener('click', () => checkin('cancel'));
-    document.getElementById('date-cancel-by-proposer')?.addEventListener('click', async () => {
-      try { await API.confirmDate(RS.dateId, false); done('约会已取消'); }
+    document.getElementById('date-cancel')?.addEventListener('click', async event => {
+      if (!window.confirm('确定取消这次约会吗？取消后可以重新提案。')) return;
+      event.target.disabled = true;
+      try { await API.cancelDate(RS.dateId); done('约会已取消'); }
       catch (err) { toastError(errText(err), err); }
+      finally { event.target.disabled = false; }
     });
   }
 

@@ -212,6 +212,32 @@ test('签到 cancel：约会取消、匹配回到 mutual_yes、通知对方', as
   assert.equal(notes.items.some(item => item.title === '约会已取消'), true);
 });
 
+test('签到 cancel 不受时间窗限制：很久以后的约会也能取消，safe 仍受限', async () => {
+  const ctx = setup();
+  const match = await seedMatch(ctx, 'mutual_yes');
+  const start = new Date(FIXED_NOW.getTime() + 72 * 3600_000);
+  const date = await ctx.repos.dates.createProposals({
+    matchId: match.id,
+    proposerId: USER_A,
+    proposals: [{
+      startAt: start.toISOString(),
+      endAt: new Date(start.getTime() + 3600_000).toISOString(),
+      placeName: '静安寺星巴克',
+      placeArea: '静安区'
+    }]
+  });
+  const selected = await ctx.repos.dates.selectProposal({ dateId: date.id, userId: USER_B, proposalId: date.proposals[0].id });
+  const confirmed = await ctx.repos.dates.confirmDate({ dateId: selected.id, userId: USER_A });
+
+  await errorCode(async () => ctx.engine.checkin({ userId: USER_A, dateId: confirmed.id, status: 'safe' }), 'STATE_INVALID');
+  const result = await ctx.engine.checkin({ userId: USER_A, dateId: confirmed.id, status: 'cancel' });
+  assert.equal(result.checkin.status, 'cancel');
+  const updated = await ctx.repos.dates.getDate(confirmed.id);
+  assert.equal(updated.status, 'cancelled');
+  const matchAfter = await ctx.repos.matching.getMatch(match.id);
+  assert.equal(matchAfter.status, 'mutual_yes');
+});
+
 test('签到只允许 confirmed 且在窗口内', async () => {
   const ctx = setup();
   const match = await seedMatch(ctx, 'mutual_yes');

@@ -359,7 +359,8 @@ function createSafetyEngine(opts) {
 
     const windowHours = await configNumber('safety.checkin_window_hours', 'hours', 24);
     const startAt = resolveDateStart(date);
-    if (startAt) {
+    /* 窗口只限制安全签到；取消约会不受时间限制（开始前任何时候都能取消） */
+    if (status !== 'cancel' && startAt) {
       const windowMs = windowHours * 3600_000;
       const current = clock().getTime();
       if (current < startAt.getTime() - windowMs || current > startAt.getTime() + windowMs) {

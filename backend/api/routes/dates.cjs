@@ -165,8 +165,46 @@ async function confirmDate(ctx) {
   return { date: await buildDateView({ repos: ctx.repos, date: updated, viewerId: ctx.userId }) };
 }
 
-async function completeDate(ctx) {
+async function cancelDate(ctx) {
   const { date, match } = await loadDateForParticipant(ctx);
+  const status = pick(date, 'status');
+  if (!['proposed', 'selected', 'confirmed'].includes(status)) {
+    throw new ApiError('STATE_INVALID', '当前约会状态不可取消', { status });
+  }
+  let cancelled;
+  try {
+    cancelled = await ctx.repos.dates.cancelDate({ dateId: pick(date, 'id'), reason: 'user_cancelled' });
+  } catch (error) {
+    if (error && error.code === 'CONFLICT') throw new ApiError('STATE_INVALID', '当前约会状态不可取消', { status });
+    throw error;
+  }
+  try {
+    await ctx.repos.matching.updateMatchStatus({
+      matchId: pick(match, 'id'),
+      status: 'mutual_yes',
+      reason: 'date_cancelled'
+    });
+  } catch (error) {
+    if (!error || error.code !== 'CONFLICT') ctx.logger.warn('回退匹配状态失败', { code: error && error.code });
+  }
+  await notify(ctx.repos, ctx.logger, {
+    userId: peerIdOf(match, ctx.userId),
+    type: 'system',
+    title: '约会已取消',
+    body: '对方已取消本次约会，可以重新提案。',
+    payload: { matchId: pick(match, 'id'), dateId: pick(date, 'id') }
+  });
+  await audit(ctx.repos, ctx.logger, {
+    actorId: ctx.userId,
+    action: 'date.cancel',
+    targetType: 'date',
+    targetId: pick(date, 'id'),
+    meta: { reason: 'user_cancelled', fromStatus: status }
+  });
+  return { date: await buildDateView({ repos: ctx.repos, date: cancelled, viewerId: ctx.userId }) };
+}
+
+async function completeDate(ctx) {  const { date, match } = await loadDateForParticipant(ctx);
   if (pick(date, 'status') !== DATE_STATUSES.CONFIRMED) {
     throw new ApiError('STATE_INVALID', '只有 confirmed 的约会可以结案', { status: pick(date, 'status') });
   }
@@ -351,6 +389,7 @@ module.exports = {
   getDate,
   selectProposal,
   confirmDate,
+  cancelDate,
   completeDate,
   createFeedback,
   listFeedback,
