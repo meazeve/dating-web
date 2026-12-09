@@ -718,6 +718,18 @@ function createSupabaseRepositories(deps) {
       return projection;
     },
 
+    async getProjections({ viewerId, targetUserIds, stage = 'match_card' } = {}) {
+      requireUuid(viewerId, 'viewerId');
+      if (!Array.isArray(targetUserIds)) throw repoError('VALIDATION_ERROR', 'targetUserIds 必须是数组', { field: 'targetUserIds' });
+      return Promise.all(targetUserIds.map(async targetUserId => {
+        try {
+          return await profiles.getProjection({ viewerId, targetUserId, stage });
+        } catch {
+          return null;
+        }
+      }));
+    },
+
     async listEligible({ limit, excludeUserIds } = {}) {
       const size = clampLimit(limit, 50);
       const excluded = Array.isArray(excludeUserIds) ? excludeUserIds.map((id) => String(id).toLowerCase()) : [];
@@ -1306,6 +1318,17 @@ function createSupabaseRepositories(deps) {
     async getMatch(matchId) {
       requireUuid(matchId, 'matchId');
       return map.match(await getMatchRow(matchId));
+    },
+
+    async getMatches(matchIds) {
+      if (!Array.isArray(matchIds)) throw repoError('VALIDATION_ERROR', 'matchIds 必须是数组', { field: 'matchIds' });
+      const ids = matchIds.map(matchId => requireUuid(matchId, 'matchId'));
+      if (ids.length === 0) return [];
+      const rows = await rest('GET', '/mvp_match', {
+        query: { id: `in.${inList(ids)}`, select: '*' }
+      });
+      const matches = new Map((rows || []).map(row => [row.id, map.match(row)]));
+      return ids.map(id => matches.get(id) || null);
     },
 
     /**

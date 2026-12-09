@@ -435,6 +435,18 @@ function createMemoryRepositories(deps) {
       return toProjection(decorateProfile(target), stage === 'after_mutual' && extra ? 'after_mutual' : 'match_card');
     },
 
+    async getProjections({ viewerId, targetUserIds, stage = 'match_card' } = {}) {
+      requireUuid(viewerId, 'viewerId');
+      if (!Array.isArray(targetUserIds)) throw repoError('VALIDATION_ERROR', 'targetUserIds 必须是数组', { field: 'targetUserIds' });
+      return Promise.all(targetUserIds.map(async targetUserId => {
+        try {
+          return await profiles.getProjection({ viewerId, targetUserId, stage });
+        } catch {
+          return null;
+        }
+      }));
+    },
+
     async listEligible({ limit, excludeUserIds } = {}) {
       return listEligibleInternal({ limit, excludeUserIds });
     }
@@ -884,6 +896,12 @@ function createMemoryRepositories(deps) {
     async getMatch(matchId) {
       requireUuid(matchId, 'matchId');
       return clone(db.matches.get(matchId) || null);
+    },
+
+    async getMatches(matchIds) {
+      if (!Array.isArray(matchIds)) throw repoError('VALIDATION_ERROR', 'matchIds 必须是数组', { field: 'matchIds' });
+      const ids = matchIds.map(matchId => requireUuid(matchId, 'matchId'));
+      return ids.map(matchId => clone(db.matches.get(matchId) || null));
     },
 
     /** 终态配对重开：同一对用户再来一轮（旧对话、旧表态一并清掉）。 */

@@ -37,6 +37,20 @@ async function computeEligibility(ctx) {
 }
 
 /** 配对初筛通过、分身替用户去聊时缺资料，会在首页露出「和分身的对话」入口。 */
+async function getMatches(repos, matchIds) {
+  if (typeof repos.matching.getMatches === 'function') return repos.matching.getMatches(matchIds);
+  return Promise.all(matchIds.map(matchId => repos.matching.getMatch(matchId)));
+}
+
+async function getProjections(repos, viewerId, targetUserIds) {
+  if (typeof repos.profiles.getProjections === 'function') {
+    return repos.profiles.getProjections({ viewerId, targetUserIds, stage: 'match_card' });
+  }
+  return Promise.all(targetUserIds.map(targetUserId => repos.profiles.getProjection({
+    viewerId, targetUserId, stage: 'match_card'
+  }).catch(() => null)));
+}
+
 async function pendingAgentQuestion(repos, userId) {
   if (!repos.agent || typeof repos.agent.listThreads !== 'function') return null;
   try {
@@ -46,12 +60,14 @@ async function pendingAgentQuestion(repos, userId) {
       && row.status === 'open'
       && !row.hasOwnerReply
       && row.lastMessage
-      && row.lastMessage.role === 'agent');
-    for (const item of candidates) {
+      && row.lastMessage.role === 'agent'
+      && row.matchId);
+    if (typeof repos.matching.getMatches !== 'function' && typeof repos.matching.getMatch !== 'function') return null;
+    const matches = await getMatches(repos, candidates.map(item => item.matchId));
+    for (let index = 0; index < candidates.length; index += 1) {
+      const item = candidates[index];
       // 配对已结束（declined/cancelled/expired…）的旧线程不再打扰
-      if (!item.matchId || typeof repos.matching.getMatch !== 'function') continue;
-      const match = await repos.matching.getMatch(item.matchId);
-      const status = pick(match || {}, 'status');
+      const status = pick(matches[index] || {}, 'status');
       if (![MATCH_STATUSES.PENDING_DIALOGUE, MATCH_STATUSES.DIALOGUE_RUNNING].includes(status)) continue;
       return {
         threadId: item.id,
@@ -82,50 +98,70 @@ async function getHome(ctx) {
     scope: 'upcoming',
     limit: 5
   });
-  const upcoming = [];
-  for (const date of upcomingResult.items || []) {
-    if (pick(date, 'status') !== DATE_STATUSES.CONFIRMED) continue;
-    const match = await ctx.repos.matching.getMatch(pick(date, 'matchId', 'match_id'));
-    const peer = match
-      ? await ctx.repos.profiles.getProjection({
-        viewerId: ctx.userId,
-        targetUserId: peerIdOf(match, ctx.userId),
-        stage: 'match_card'
-      }).catch(() => null)
-      : null;
-    upcoming.push({
+  const upcomingDates = (upcomingResult.items || [])
+    .filter(date => pick(date, 'status') === DATE_STATUSES.CONFIRMED);
+  const upcomingMatches = await getMatches(ctx.repos, [...new Set(
+    upcomingDates.map(date => pick(date, 'matchId', 'match_id'))
+  )]);
+  const upcomingMatchesById = new Map(upcomingMatches
+    .filter(Boolean)
+    .map(match => [pick(match, 'id'), match]));
+  const upcomingPeerIds = [...new Set(upcomingDates
+    .map(date => upcomingMatchesById.get(pick(date, 'matchId', 'match_id')))
+    .filter(Boolean)
+    .map(match => peerIdOf(match, ctx.userId)))];
+  const upcomingProjections = await getProjections(ctx.repos, ctx.userId, upcomingPeerIds);
+  const upcomingProjectionsById = new Map(upcomingProjections
+    .filter(Boolean)
+    .map(peer => [peer.userId, peer]));
+  const upcoming = upcomingDates.map(date => {
+    const matchId = pick(date, 'matchId', 'match_id');
+    const match = upcomingMatchesById.get(matchId);
+    const peer = match ? upcomingProjectionsById.get(peerIdOf(match, ctx.userId)) : null;
+    return {
       id: pick(date, 'id'),
-      matchId: pick(date, 'matchId', 'match_id'),
+      matchId,
       status: pick(date, 'status'),
       startAt: startIso(date),
       peer: peer ? { userId: peer.userId, displayName: peer.displayName, ageBand: peer.ageBand, city: peer.city } : null
-    });
-  }
+    };
+  });
 
   const completedResult = await listDatesCompat(ctx.repos, {
     userId: ctx.userId,
     scope: 'completed',
     limit: 20
   });
-  const pendingFeedback = [];
-  for (const date of completedResult.items || []) {
-    if (![DATE_STATUSES.COMPLETED, DATE_STATUSES.NO_SHOW].includes(pick(date, 'status'))) continue;
-    const feedback = await ctx.repos.feedback.getByDateAndUser({ dateId: pick(date, 'id'), userId: ctx.userId });
-    if (feedback) continue;
-    const match = await ctx.repos.matching.getMatch(pick(date, 'matchId', 'match_id'));
-    pendingFeedback.push({
+  const completedDates = (completedResult.items || [])
+    .filter(date => [DATE_STATUSES.COMPLETED, DATE_STATUSES.NO_SHOW].includes(pick(date, 'status')));
+  const feedbackResults = await Promise.all(completedDates.map(date =>
+    ctx.repos.feedback.getByDateAndUser({ dateId: pick(date, 'id'), userId: ctx.userId })));
+  const pendingDates = completedDates.filter((_date, index) => !feedbackResults[index]);
+  const completedMatches = await getMatches(ctx.repos, [...new Set(
+    pendingDates.map(date => pick(date, 'matchId', 'match_id'))
+  )]);
+  const completedMatchesById = new Map(completedMatches
+    .filter(Boolean)
+    .map(match => [pick(match, 'id'), match]));
+  const completedPeerIds = [...new Set(pendingDates
+    .map(date => completedMatchesById.get(pick(date, 'matchId', 'match_id')))
+    .filter(Boolean)
+    .map(match => peerIdOf(match, ctx.userId)))];
+  const completedProjections = await getProjections(ctx.repos, ctx.userId, completedPeerIds);
+  const completedProjectionsById = new Map(completedProjections
+    .filter(Boolean)
+    .map(peer => [peer.userId, peer]));
+  const pendingFeedback = pendingDates.map(date => {
+    const matchId = pick(date, 'matchId', 'match_id');
+    const match = completedMatchesById.get(matchId);
+    const peer = match ? completedProjectionsById.get(peerIdOf(match, ctx.userId)) : null;
+    return {
       dateId: pick(date, 'id'),
-      matchId: pick(date, 'matchId', 'match_id'),
+      matchId,
       status: pick(date, 'status'),
-      peerDisplayName: match
-        ? (await ctx.repos.profiles.getProjection({
-          viewerId: ctx.userId,
-          targetUserId: peerIdOf(match, ctx.userId),
-          stage: 'match_card'
-        }).catch(() => null) || {}).displayName || null
-        : null
-    });
-  }
+      peerDisplayName: peer ? peer.displayName || null : null
+    };
+  });
 
   const unread = await ctx.repos.notifications.countUnread(ctx.userId);
   const agentQuestion = await pendingAgentQuestion(ctx.repos, ctx.userId);
